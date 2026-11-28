@@ -231,10 +231,11 @@ async function remove(body, env) {
 }
 
 // ---------- 全体玩家的汇总（GET /v1/summary）----------
-// 范围（全部 / 近 7 天 / 本赛季）× 模式（排位 / 匹配）× 段位（排位才分：全部 / 白金及以下 / 钻石 / 大师以上），共 15 份，
-// 键是 "范围.模式.段位"，如 "all.ranked.all"、"7d.ranked.diamond"、"season.pubs.all"。
-// "匹配"是不是排位的局：匹配、其他模式，和没认出模式的局（简体中文的匹配开局画面还没加进识别规则，
-// 匹配局的模式都是空的；排位局有段位分数，几乎都认得出）。每份里：
+// 范围（全部 / 近 7 天 / 本赛季）× 模式（排位 / 匹配 / 外卡 / 其他）× 段位（排位才分：全部 / 白金及以下 / 钻石 / 大师以上），共 21 份，
+// 键是 "范围.模式.段位"，如 "all.ranked.all"、"7d.ranked.diamond"、"season.pubs.all"、"all.wildcard.all"、"all.other.all"。
+// 模式和 Evo 的 code/modes.py 一样（2026-11-28 用户定的，见 modeGroup）：排位、匹配、外卡照原样，其余的都算"其他"：
+// 没认出模式的局（mode 是空的）、认出是别的玩法的（other；0.7.4、0.7.5b 把外卡也记成 other），和不认识的值。
+// 以前是"不是排位就算匹配"（连没认出模式的局一起），2026-11-28 改的。每份里：
 // - players、matches：多少个编号、多少局
 // - legends：每个传奇一行，按出场次数从多到少。全队三个人都算（队友多半是随机匹配到的；名次全队一样）：
 //   n 出场次数、pick 选用率（n ÷ 所有出场次数）、win 胜率、top5 前五率、place 场均名次、kills 场均击杀、
@@ -265,12 +266,13 @@ async function remove(body, env) {
 // 每天还挑一天从 matches 从头重算、和存着的比（verifyDay），对不上就换成重算的、记在状态里：万一增量算漏了什么，也会自己纠正。
 // 第一次、DAYS_VERSION 改了时从头重建（rebuildDays，每小时建 REBUILD_DAYS 天，建完以前照旧给上一次的汇总）；
 // /v1/delete 删了数据时只重建这个编号打过的那几天
+// 汇总格式版本须与客户端 global_stats.FORMAT 一致。
 const SUMMARY_NAME = "v1";
 // 定时任务（wrangler.toml 的 crons 里也写着；另一个 "* * * * *" 是地图轮换）：每小时第 7 分钟一次。汇总每个 UTC 日子只出一次
 const SUMMARY_CRON = "7 * * * *";
 const DAYS_STATE = "v1_days";  // summary 表里记增量算到哪了的那一行（body 见 refreshSummary）
 const DAYS_DIRTY = "v1_dirty";  // /v1/delete 删过数据：body 是要重建的日子（JSON 数组），下一个小时重建
-const DAYS_VERSION = 1;  // summary_pairs、summary_days 的格式或者算法改了就加 1：部署以后下一个小时从头重建
+const DAYS_VERSION = 2;  // summary_pairs、summary_days 的格式或者算法改了就加 1：部署以后下一个小时从头重建（2：分出外卡、其他，2026-11-28）
 const OVERLAP = 10 * 60 * 1000;  // 每次往前多读 10 分钟收到的局，和正在写进来的请求错开（同一局再算一遍，结果不变）
 // 一次最多读这么多新收到的局（Evo 出新版本、大家重发旧局时会多），剩下的下一个小时接着读，读完才出汇总。
 // 一个请求的局收到时间都一样（最多 100 局），所以每次都能往前读
@@ -309,7 +311,13 @@ function ratio(part, whole, digits) {
   return whole ? round(part / whole, digits) : null;
 }
 
-// 这一行（某个模式 m、段位组 g、是不是近 7 天、是不是本赛季）算进哪几份汇总
+// 这一局算哪种模式（和 Evo 的 modes.group 一样）：排位、匹配、外卡照原样，其余的（空的、other、不认识的值）都算"其他"
+const MODES = ["ranked", "pubs", "wildcard", "other"];
+function modeGroup(mode) {
+  return MODES.includes(mode) ? mode : "other";
+}
+
+// 这一行（某个模式 m（modeGroup 分好的）、段位组 g、是不是近 7 天、是不是本赛季）算进哪几份汇总
 function sliceKeys(row) {
   const ranges = ["all", ...(row.recent ? ["7d"] : []), ...(row.season ? ["season"] : [])];
   const groups = row.m === "ranked" && row.g ? ["all", row.g] : ["all"];
@@ -320,7 +328,7 @@ function emptySlices() {
   const out = {};
   for (const r of RANGES) {
     for (const g of ["all", "low", "diamond", "master"]) out[`${r}.ranked.${g}`] = {};
-    out[`${r}.pubs.all`] = {};
+    for (const m of MODES.slice(1)) out[`${r}.${m}.all`] = {};
   }
   return out;
 }
@@ -357,7 +365,7 @@ function points(values, digits) {
 const GAME_COLUMNS = `id, k, day, mode, tier, review, placement, legend, mate1, mate2, kills, assists, damage, mate1_kills, mate1_damage,
   mate2_kills, mate2_damage, weapons`;
 function snapshot(r) {
-  return [r.mode === "ranked" ? 1 : 0, r.tier, r.review, r.placement, r.legend, r.mate1, r.mate2, r.kills, r.assists, r.damage,
+  return [modeGroup(r.mode), r.tier, r.review, r.placement, r.legend, r.mate1, r.mate2, r.kills, r.assists, r.damage,
           r.mate1_kills, r.mate1_damage, r.mate2_kills, r.mate2_damage, r.weapons === null ? null : JSON.parse(r.weapons)];
 }
 
@@ -365,7 +373,8 @@ const newGroup = () => ({ l: {}, c: {}, w: {}, wg: 0 });
 const emptyDay = () => ({ g: {}, p: {}, t: {} });
 
 // 一名玩家一天的局（{k: snapshot}）→ 部分和，每一项和原来的 SQL 一样算（见上面的说明：表现只算不是待确认的局，击杀、伤害只算读到了的……）：
-// - g（全体的）：按"模式|段位组"（如 "ranked|diamond"、"pubs|"）分，l 传奇 {名字: LEGEND_FIELDS}（全队三个人都算）、
+// - g（全体的）：按"模式|段位组"（如 "ranked|diamond"、"pubs|"、"wildcard|"）分，段位组只有排位才有，
+//   l 传奇 {名字: LEGEND_FIELDS}（全队三个人都算）、
 //   c 组合 {"a|b|z": COMBO_FIELDS}、w 武器 {编号: WEAPON_FIELDS}、wg 记下了武器的局数
 // - p（这名玩家的）：按"模式|段位组"分，s 自己的 PEOPLE_FIELDS、l 自己每个传奇用了几局（英雄池）
 // - t：这一天排位局里的段位（排好序）
@@ -373,9 +382,9 @@ function pairParts(games) {
   const g = {};
   const p = {};
   const t = new Set();
-  for (const [ranked, tier, review, place, legend, mate1, mate2, kills, assists, damage, k1, d1, k2, d2, weapons]
+  for (const [mode, tier, review, place, legend, mate1, mate2, kills, assists, damage, k1, d1, k2, d2, weapons]
     of Object.values(games)) {
-    const mg = `${ranked ? "ranked" : "pubs"}|${tierGroup(tier)}`;
+    const mg = `${mode}|${mode === "ranked" ? tierGroup(tier) : ""}`;
     const ok = review === 0;  // 不是待确认的局（SQL 里 review = 0）
     const placed = ok && place !== null;
     const G = (g[mg] ??= newGroup());
@@ -425,7 +434,7 @@ function pairParts(games) {
       s[13] += kills + k1 + k2;
     }
     if (legend !== null) P.l[legend] = (P.l[legend] ?? 0) + 1;
-    if (ranked && tier !== null) t.add(tier);
+    if (mode === "ranked" && tier !== null) t.add(tier);
   }
   return { g, p, t: [...t].sort() };
 }

@@ -36,6 +36,7 @@ import game_lang
 import global_stats
 import map_rotation
 import mirrorchyan
+import modes
 import notice_check
 import panel_esports
 import panel_recordings
@@ -67,7 +68,7 @@ PER_PAGE = 20
 # 顶部导航：(页面, 显示名)。顺序也决定切换页面时，选中标签的底色从哪边滑过来
 NAV = (("overview", "总览"), ("matches", "战绩"), ("recordings.page", "录像"), ("stats", "数据"), ("seasons.page", "赛季"),
        ("esports.page", "电竞"), ("settings", "设置"))
-MODES ={"ranked": "排位", "pubs": "匹配", "other": "其他"}
+MODES = modes.LABELS  # 模式的值 → 显示的名字（排位、匹配、外卡、其他；见 modes.py）
 # 修正表单里可以改的字段：(显示名, 最小值, 最大值)
 EDITABLE = {
     "placement": ("名次", 1, 20),
@@ -147,6 +148,31 @@ def range_scope(rows, lobby, range_key):
     number = range_season(range_key)
     in_season = seasons.pick(rows, number)
     return in_season, in_season, seasons.pick(lobby, number, key="read_at")
+
+
+# 战绩页和数据页"我的"共用模式筛选：全部（网址里不写 mode）、排位、匹配、外卡、其他（见 modes.py）
+def choose_mode(args):
+    """网址里的模式筛选 → 模式；没写、不认识的返回 None（全部）。"""
+    key = args.get("mode")
+    return key if key in MODES else None
+
+
+def mode_rows(rows, mode_key):
+    """按模式筛选（和战绩页的 SQL 筛选 storage._where 同一套口径，见 modes.group）；None = 全部。"""
+    if mode_key is None:
+        return rows
+    return [r for r in rows if modes.group(r["mode"]) == mode_key]
+
+
+def mode_scope(rows, range_key, mode_key):
+    """数据页"我的"：先筛模式，再从这个模式的局里取所选范围。
+    返回 (范围里的局, 段位用的局)：段位、RP 只在排位下用，选了别的模式返回空，那几块就不画。"""
+    in_range, rank_rows, _ = range_scope(mode_rows(rows, mode_key), [], range_key)
+    return in_range, rank_rows if mode_key in (None, modes.RANKED) else []
+
+
+# 模式按钮悬停时的说明
+MODE_TITLES = {"other": "没认出模式的局，和别的玩法"}
 
 # ---- 传奇头像（战绩页、总览页）----
 
@@ -1189,7 +1215,7 @@ def merge_calibration(rows, raw, cals, above, last_page):
 
 @app.route("/matches")
 def matches():
-    mode = request.args.get("mode") if request.args.get("mode") in MODES else None
+    mode = choose_mode(request.args)  # 和数据页同一套（排位 / 匹配 / 外卡 / 其他），storage 的 SQL 也认这些键
     only_review = request.args.get("review") == "1"
     legend = request.args.get("legend") or None
     page = max(1, request.args.get("page", 1, type=int))
@@ -1236,6 +1262,7 @@ def matches():
         last=min(page * PER_PAGE, total),
         mode=mode,
         modes=MODES,
+        mode_titles=MODE_TITLES,
         only_review=only_review,
         legend=legend,
         legends=storage.distinct_values(db(), "legend", names),
@@ -1290,9 +1317,12 @@ def stats(part=None):
     if part is not None and part not in STATS_PARTS:
         abort(404)
     range_key = choose_range(request.args)
+    mode_key = choose_mode(request.args)
     names = account_view()["names"]
     rows = storage.all_matches(db(), names)
-    in_range, rank_rows, rank_lobby = range_scope(rows, storage.lobby_readings(db(), names), range_key)
+    in_range, rank_rows = mode_scope(rows, range_key, mode_key)
+    rank_lobby = range_scope(rows, storage.lobby_readings(db(), names), range_key)[2] \
+        if mode_key in (None, "ranked") else []
     all_mates = storage.all_teammates(db(), names)
     mates = teammate_table(in_range, all_mates)
     curves = None
@@ -1309,6 +1339,9 @@ def stats(part=None):
         range_key=range_key,
         ranges=ranges_now(),
         range_titles=range_titles(),
+        mode_key=mode_key,
+        modes=MODES,
+        mode_titles=MODE_TITLES,
         season_label=seasons.label(range_season(range_key)) if range_season(range_key) else None,
         total=len(rows),
         in_range_count=len(in_range),
@@ -1325,8 +1358,8 @@ def stats(part=None):
         weapons=weapons,
         weapon_all=weapon_all,
         buckets=PLACE_BUCKETS,
-        # 六维图只在卡片那页（完整的表格页没有）
-        radar=None if part else radar_card(rank_rows, in_range, rank_lobby),
+        # 六维图只在卡片那页（完整的表格页没有）；只算排位局，选了匹配、外卡、其他时不画
+        radar=None if part or mode_key not in (None, modes.RANKED) else radar_card(rank_rows, in_range, rank_lobby),
         review_count=storage.count_review(db(), names),
     )
 

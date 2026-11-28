@@ -75,7 +75,7 @@ function randomGame(day = pick(DAYS)) {
   const num = (list) => pick(list);
   const w = rand();
   return {
-    k: hex(20), day, version: "0.6.1", mode: pick(["ranked", "ranked", "pubs", null, "other"]), map: null,
+    k: hex(20), day, version: "0.6.1", mode: pick(["ranked", "ranked", "pubs", null, "other", "wildcard", "tdm"]), map: null,
     legend: pick(LEGENDS), mates: [pick(LEGENDS), pick(LEGENDS)],
     mate_stats: [0, 1].map(() => ({ kills: num([null, 0, 2, 5]), assists: num([null, 1]), knockdowns: null, damage: num([null, 300, 1500]) })),
     placement: num([null, 1, 1, 2, 4, 5, 6, 13, 20]), kills: num([null, 0, 1, 3, 9]), assists: num([null, 0, 2]),
@@ -158,6 +158,28 @@ await cron(env);
 check(summaryOf(db) === (await reference()), "第二天 0 点：增量更新以后出的汇总和从头建的一字不差");
 check(!db.rows("SELECT 1 FROM summary_days WHERE day NOT IN (SELECT DISTINCT coalesce(day, '') FROM matches)").length,
       "没有对不上 matches 的日子");
+
+// ---------- 模式：排位、匹配、外卡照原样，其余的（没认出的 null、other、不认识的值）都算"其他"（2026-11-28 用户定的）----------
+const modeBody = JSON.parse(await (await worker.fetch(new Request("https://stats.test/v1/summary"), env, {})).text());
+const bySlice = modeBody.slices;
+const groupOf = (g) => (["ranked", "pubs", "wildcard"].includes(g.mode) ? g.mode : "other");
+const allGames = [...games.values()];
+for (const m of ["ranked", "pubs", "wildcard", "other"]) {
+  const want = allGames.filter(([, g]) => groupOf(g) === m).length;
+  check(want > 0 && bySlice[`all.${m}.all`]?.matches === want, `${m} 那一份的局数对（${bySlice[`all.${m}.all`]?.matches} / ${want}）`);
+}
+const nullGames = allGames.filter(([, g]) => g.mode === null || g.mode === undefined).length;
+const otherGames = allGames.filter(([, g]) => g.mode === "other").length;
+check(nullGames > 0 && otherGames > 0, `造的局里有没认出模式的（${nullGames} 局）和 other（${otherGames} 局），都算进"其他"`);
+check(["ranked", "pubs", "wildcard", "other"].reduce((n, m) => n + bySlice[`all.${m}.all`].matches, 0) === allGames.length,
+      "四份加起来等于总局数（没认出模式的局不再算进匹配）");
+check(!("all.wildcard.diamond" in bySlice) && !("all.other.low" in bySlice) && !("all.pubs.master" in bySlice),
+      "只有排位分段位");
+check(!Object.keys(bySlice).some((key) => ["all", "br", "unknown"].includes(key.split(".")[1])), "没有全部模式、大逃杀、未知这几份");
+check(Object.keys(bySlice).length === 21, `一共 21 份（3 个范围 × (排位 4 档 + 匹配、外卡、其他)）：${Object.keys(bySlice).length}`);
+const since = (from) => allGames.filter(([, g]) => Boolean(g.day) && g.day >= from && groupOf(g) === "wildcard").length;
+check(bySlice["7d.wildcard.all"]?.matches === since(modeBody.recent_from)
+      && bySlice["season.wildcard.all"]?.matches === since(modeBody.season_from), "近 7 天、本赛季也按各自的起始日期分出外卡");
 
 // ---------- /v1/delete：只重建这个编号打过的那几天，中间结果里不留它 ----------
 const gone = ids[3];
