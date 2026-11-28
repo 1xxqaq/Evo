@@ -17,6 +17,7 @@ import sqlite3
 from difflib import SequenceMatcher
 from pathlib import Path
 
+import modes
 from paths import DB_PATH
 
 APP_VERSION = "0.7.4"
@@ -240,7 +241,8 @@ def recent_matches(conn, limit=20):
 def _where(mode=None, only_review=False, legend=None, names=None, between=None):
     """把筛选条件拼成 SQL 的 WHERE 部分。值用 ? 占位，单独传入。
     names：只要这几个玩家名的局（一个账号用过的所有写法，见 accounts 的 raw）；None = 不按账号分。
-    between：(开始, 结束) 只要这段时间里结束的局（结束为 None = 到现在；战绩页按赛季筛选，见 seasons.bounds）。"""
+    between：(开始, 结束) 只要这段时间里结束的局（结束为 None = 到现在；战绩页按赛季筛选，见 seasons.bounds）。
+    mode：modes.MODES 里的一个（"other" 其他 = 没认出模式的和别的玩法，见 modes.group）。"""
     clauses, params = [], []
     if between is not None:
         clauses.append("ended_at >= ?")
@@ -252,8 +254,9 @@ def _where(mode=None, only_review=False, legend=None, names=None, between=None):
         clauses.append(f"player_name IN ({', '.join('?' for _ in names)})" if names else "0")
         params.extend(names)
     if mode:
-        clauses.append("mode = ?")
-        params.append(mode)
+        clause, values = modes.where(mode)
+        clauses.append(clause)
+        params.extend(values)
     if only_review:
         clauses.append("needs_review = 1")
     if legend:
