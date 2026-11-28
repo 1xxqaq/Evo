@@ -3,6 +3,7 @@
 不开游戏、不抓屏幕：画面用 ffmpeg 自带的测试画面（testsrc2，按真实时间出帧），声音用假的录音（按给定的时刻写 WAV）。
 - 算码率、对齐声音（audio_offset、align_wav）、起文件名、读进度、抓屏滤镜、超过上限删最旧的：不用 ffmpeg
 - B 帧：按显卡厂家开几个，老显卡开了编不了时退回不开（假的 ffmpeg）；真录出来的 MP4 里有 B 帧
+- 检测编码器（2026-11-28，假的 ffmpeg）：用真的抓法抓一张、重复成 20 帧；记下各编码器的报错，认出 N 卡驱动太旧
 - 录 3 秒拼成 MP4：时长、大小、.json 里事件的时刻（MP4 里的位置）
 - 中途 ffmpeg 退出：自己重开，断掉的那段记进 .json，MP4 里空档原样保留（断 11 秒也保留：ffmpeg 默认会把 10 秒以上的空档挤掉）
 - 声音：假录音在第 2 秒"嘀"一声，MP4 里嘀声的位置对得上画面（30 毫秒以内）
@@ -165,6 +166,54 @@ def b_frame_checks(rules):
     return out
 
 
+# nvenc 说驱动太旧时 ffmpeg 的原话（ffmpeg 9.0.2 的 libavcodec/nvenc.c），后面跟着一串"打不开编码器"之类
+NVENC_OLD_DRIVER = """[h264_nvenc @ 000001d2] Driver does not support the required nvenc API version. Required: 12.1 Found: 12.0
+[h264_nvenc @ 000001d2] The minimum required Nvidia driver for nvenc is 531.61 or newer
+[vost#0:0/h264_nvenc @ 000001d3] [enc:h264_nvenc @ 000001d4] Error while opening encoder - maybe incorrect parameters
+[fc#0 @ 000001d5] Error sending frames to consumers: Function not implemented
+[fc#0 @ 000001d5] Task finished with error code: -40 (Function not implemented)
+[vost#0:0/h264_nvenc @ 000001d3] Could not open encoder before EOF"""
+
+
+def encoder_error_checks(rules):
+    """检测编码器（不用 ffmpeg，2026-11-28）：真的抓法抓一张、重复成 20 帧；记下各编码器的报错；认出 N 卡驱动太旧。"""
+    out = {}
+    graphs = []
+
+    def run(ffmpeg, args, timeout=30, cwd=None):  # N 卡驱动太旧，AMD 用不了 N 卡上的画面，没有 Intel
+        graphs.append(args[args.index("-filter_complex") + 1])
+        encoder = args[args.index("-c:v") + 1]
+        if encoder == "h264_nvenc":
+            return 1, NVENC_OLD_DRIVER
+        return 1, "[D3D11VA @ 0000026f] AMF failed to initialise on the given D3D11 device: 4." if encoder == "h264_amf" else ""
+    real = recorder.run_ffmpeg
+    recorder.run_ffmpeg = run
+    try:
+        screen = recorder.Options(source="screen")
+        enc = recorder.pick_encoder("假ffmpeg_老驱动", screen, rules)
+        errors = recorder.encoder_errors("假ffmpeg_老驱动", screen)
+        lavfi = recorder.Options(source="lavfi:color=black")
+        recorder.pick_encoder("假ffmpeg_老驱动", lavfi, rules)
+    finally:
+        recorder.run_ffmpeg = real
+        recorder.forget_encoders("假ffmpeg_老驱动")
+    shot = recorder.source_filter(screen, rules)
+    out[f"检测用的抓屏：和只抓窗口一样是 Windows Graphics Capture（{shot}）；真的抓法抓一张重复成 20 帧，内存里的测试画面不用重复"] = (
+        shot.startswith("gfxcapture=monitor_idx=0:") and "capture_cursor=0" in shot
+        and all(g.startswith("gfxcapture=") and ",loop=loop=19:size=1" in g for g in graphs[:3])
+        and graphs[-1].startswith("color=black") and "loop" not in graphs[-1])
+    text = recorder.no_encoder_text(errors)
+    out[f"都不能用：记下各编码器报的开头几行（去掉内存地址），认出 N 卡驱动太旧、要 531.61（{text[:90]}…）"] = (
+        enc is None and set(errors) == {"h264_nvenc", "h264_amf", "h264_qsv"}
+        and "minimum required Nvidia driver for nvenc is 531.61" in errors["h264_nvenc"] and "@ 0000" not in errors["h264_nvenc"]
+        and errors["h264_qsv"] == "退出码 1"
+        and recorder.nvenc_driver_needed(errors) == "531.61"
+        and text.startswith("这台电脑上没有能用的显卡硬件编码器（NVIDIA 显卡驱动太旧，要 531.61 以上）；ffmpeg 的报错：h264_nvenc：")
+        and recorder.nvenc_driver_needed({"h264_amf": "AMF failed"}) is None
+        and recorder.nvenc_driver_needed({"h264_amf": "minimum required Nvidia driver for nvenc is 1.0"}) is None)
+    return out
+
+
 def pure_checks(tmp):
     out = {}
     rules = recorder.load_rules()
@@ -174,6 +223,7 @@ def pure_checks(tmp):
         and round(recorder.bitrate(rules, 1920, 1080, 60, "h264", "standard") / 1e5) == 56
         and recorder.bitrate(rules, 1920, 1080, 60, "av1", "best") == int(1920 * 1080 * 60 * 0.1 * 0.6))
     out.update(b_frame_checks(rules))
+    out.update(encoder_error_checks(rules))
     default = recorder.options_from({}, rules)
     old = recorder.options_from({"recording_quality": "low", "recording_size": "4k", "recording_fps": "144",
                                  "recording_codec": "h265"}, rules)

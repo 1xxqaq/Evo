@@ -495,13 +495,16 @@ def highlight_settings_checks(client, token):
 def settings_checks(client, token, base):
     """设置页的"录像"一栏。base：现在的录像文件夹（里面有一个录像）。"""
     out = {}
-    real_find, real_pick = recorder.find_ffmpeg, recorder.pick_encoder
+    real_find, real_pick, real_grab = recorder.find_ffmpeg, recorder.pick_encoder, recorder.capture_size
     ffmpeg = {"path": None}
     recorder.find_ffmpeg = lambda *_, **__: ffmpeg["path"]
+    recorder.capture_size = fake_grab
     tried = []
+    sources = []
 
     def fake_pick(path, options, rules, hwnd=None):  # 这台电脑：NVIDIA，编得了 H.264、编不了 AV1
         tried.append(options.codec)
+        sources.append(options.source)
         return {"h264": "h264_nvenc"}.get(options.codec)
     recorder.pick_encoder = fake_pick
     try:
@@ -523,9 +526,12 @@ def settings_checks(client, token, base):
         ffmpeg["path"] = "ffmpeg.exe"
         box, said = note(client, "/settings/recording", {"on": "1"}, token)
         check = app_settings.get(panel_recordings.CHECK_KEY) or {}
-        out[f"有 ffmpeg 时显示这一栏，标着\"实验\"；打开：检测了编码器、记住了；写着用 NVIDIA 显卡；显示画质、上限、位置（{said}）"] = (
+        out[f"有 ffmpeg 时显示这一栏，标着\"实验\"；打开：用抓屏画面（不是内存里的测试画面，{set(sources)}）检测了编码器、记住了；"
+            f"写着用 NVIDIA 显卡；显示画质、上限、位置（{said}）"] = (
             app_settings.get("recording_enabled") is True and said.startswith("status:打开了") and ">实验<" in box
-            and check == {"ffmpeg": "ffmpeg.exe", "h264": "h264_nvenc", "av1": None}
+            and check == {"ffmpeg": "ffmpeg.exe", "version": panel_recordings.CHECK_VERSION, "source": "screen", "why": None,
+                          "h264": "h264_nvenc", "av1": None} and set(sources) == {"screen"}
+            and "重新检测" not in box
             and "NVIDIA 显卡" in box and 'aria-checked="true"' in box and 'id="rec-size"' in box
             and "硬盘上限" in box and "保存位置" in box)
         tried.clear()
@@ -614,7 +620,8 @@ def settings_checks(client, token, base):
             and '<option value="av1" selected>AV1' in box and want in box)
         note(client, "/settings/recording/quality", good, token)  # 改回 H.264
         recorder.pick_encoder = fake_pick
-        app_settings.set_value(panel_recordings.CHECK_KEY, {"ffmpeg": "ffmpeg.exe", "h264": "h264_nvenc", "av1": None})
+        app_settings.set_value(panel_recordings.CHECK_KEY, {"ffmpeg": "ffmpeg.exe", "version": panel_recordings.CHECK_VERSION,
+                                                            "h264": "h264_nvenc", "av1": None})
         real_rules = recorder.load_rules
         one = {**real_rules(), "encoders": {"h264": real_rules()["encoders"]["h264"]}}
         recorder.load_rules = lambda: one  # 配置里只有一种时
@@ -663,7 +670,91 @@ def settings_checks(client, token, base):
         out[f"关掉：只剩开关，说录好的还在（{said}）"] = (
             app_settings.get("recording_enabled") is False and "录好的还在" in said and "rec-size" not in box)
     finally:
-        recorder.find_ffmpeg, recorder.pick_encoder = real_find, real_pick
+        recorder.find_ffmpeg, recorder.pick_encoder, recorder.capture_size = real_find, real_pick, real_grab
+    return out
+
+
+def fake_grab(ffmpeg, options, rules, hwnd=None):
+    """假的抓画面：抓屏抓得到（2560×1440），别的抓法不用。"""
+    return ((2560, 1440), None) if options.source == "screen" else (None, "没试")
+
+
+# nvenc 说驱动太旧时 ffmpeg 的原话（ffmpeg 9.0.2 的 libavcodec/nvenc.c；后面还有一串"打不开编码器"之类跟着报的）
+NVENC_OLD_DRIVER = """[h264_nvenc @ 000001d2] Driver does not support the required nvenc API version. Required: 12.1 Found: 12.0
+[h264_nvenc @ 000001d2] The minimum required Nvidia driver for nvenc is 531.61 or newer
+[vost#0:0/h264_nvenc @ 000001d3] [enc:h264_nvenc @ 000001d4] Error while opening encoder - maybe incorrect parameters
+[fc#0 @ 000001d5] Error sending frames to consumers: Function not implemented
+[fc#0 @ 000001d5] Task finished with error code: -40 (Function not implemented)"""
+AMF_ON_NVIDIA = """[D3D11VA @ 0000026f] AMF failed to initialise on the given D3D11 device: 4.
+[h264_amf @ 0000026f] Failed to create derived AMF device context: No such device"""
+
+
+def encoder_check_checks(client, token):
+    """设置页检测编码器（2026-11-28）：以前记着的结果作废；N 卡驱动太旧时写原因、放"重新检测"；重新检测通过了能打开。
+    这里换掉的是假 ffmpeg 的输出（recorder.run_ffmpeg），pick_encoder、encoder_errors 用真的。"""
+    out = {}
+    real_find, real_grab, real_run = recorder.find_ffmpeg, recorder.capture_size, recorder.run_ffmpeg
+    recorder.find_ffmpeg = lambda *_, **__: "ffmpeg.exe"
+    recorder.capture_size = fake_grab
+    machine = {"driver_ok": False}
+    graphs = []
+
+    def fake_run(ffmpeg, args, timeout=30, cwd=None):  # N 卡（驱动新不新看 machine）+ 锐龙核显，画面在 N 卡上
+        graph = args[args.index("-filter_complex") + 1]
+        encoder = args[args.index("-c:v") + 1]
+        graphs.append(graph)
+        if encoder.endswith("_nvenc"):
+            return (0, "") if machine["driver_ok"] else (1, NVENC_OLD_DRIVER)
+        if encoder.endswith("_amf") and graph.startswith("color="):  # 内存里的测试画面：AMD 核显编得了（以前就是这样误判的）
+            return 0, ""
+        return 1, AMF_ON_NVIDIA if encoder.endswith("_amf") else "[h264_qsv @ 01] Error creating a MFX session: -9."
+    recorder.run_ffmpeg = fake_run
+    try:
+        app_settings.set_value("recording_enabled", False)
+        # 2026-11-28 以前用内存画面检测、把 N 卡说成 AMD 的结果：不算（没开录像时打开设置页不跑 ffmpeg）
+        app_settings.set_value(panel_recordings.CHECK_KEY, {"ffmpeg": "ffmpeg.exe", "h264": "h264_amf", "av1": None})
+        box = section(client.get("/settings").get_data(as_text=True))
+        out["以前（没有 version）记着的\"AMD\"不算：设置页不写用 AMD 显卡、开关能点"] = (
+            "AMD" not in box and graphs == [] and "rec-blocked" not in box)
+        box, said = note(client, "/settings/recording", {"on": "1"}, token)
+        check = app_settings.get(panel_recordings.CHECK_KEY) or {}
+        tried_on = {g.split("=")[0] for g in graphs}
+        out[f"打开：用抓屏画面检测（{tried_on}，重复成 20 帧），N 卡驱动太旧、AMD 核显用不了 N 卡上的画面 → 打不开，"
+            f"不再说成 AMD（{said}）"] = (
+            said == "alert:打不开：NVIDIA 显卡驱动太旧，请更新至 531.61 以上，更新以后请点击重新检测"
+            and app_settings.get("recording_enabled") is not True and check.get("h264") is None
+            and tried_on == {"gfxcapture"} and all("loop=loop=19:size=1" in g for g in graphs))
+        blocked = re.findall(r'id="rec-blocked">([^<]*)<', box)
+        switch = re.findall(r'<button type="submit" class="switch"[^>]*aria-labelledby="rec-name"[^>]*>', box)
+        out[f"开关下面写原因（{blocked}），开关不能点，下面有\"重新检测\"按钮（点了显示\"正在检测…\"）"] = (
+            blocked == ["NVIDIA 显卡驱动太旧，请更新至 531.61 以上，更新以后请点击重新检测"]
+            and bool(switch) and "disabled" in switch[0]
+            and 'action="/settings/recording/recheck"' in box and 'data-busy="正在检测…"' in box and ">重新检测</button>" in box)
+        box, said = note(client, "/settings/recording/recheck", {}, token)
+        out[f"驱动还没更新就点重新检测：还是用不了（{said}），原因和按钮照旧"] = (
+            said == "alert:重新检测了一遍，还是用不了" and ">重新检测</button>" in box and "531.61" in box)
+        machine["driver_ok"] = True  # 玩家更新了驱动
+        box, said = note(client, "/settings/recording/recheck", {}, token)
+        switch = re.findall(r'<button type="submit" class="switch"[^>]*aria-labelledby="rec-name"[^>]*>', box)
+        out[f"更新驱动以后点重新检测：通过，写着用 NVIDIA 显卡（{said}），原因、按钮不见了，开关能点"] = (
+            said == "status:检测通过：这台电脑用 NVIDIA 显卡编码，可以打开录像了"
+            and (app_settings.get(panel_recordings.CHECK_KEY) or {}).get("h264") == "h264_nvenc"
+            and "rec-blocked" not in box and "重新检测</button>" not in box and bool(switch) and "disabled" not in switch[0])
+        _, said = note(client, "/settings/recording", {"on": "1"}, token)
+        out[f"然后就能打开（{said}）"] = said.startswith("status:打开了") and app_settings.get("recording_enabled") is True
+        # N 卡、AMD、Intel 都用不了、报错里没有认得出的原因：照旧的说法
+        recorder.run_ffmpeg = lambda ffmpeg, args, timeout=30, cwd=None: (1, AMF_ON_NVIDIA)
+        app_settings.set_value("recording_enabled", False)
+        _, said = note(client, "/settings/recording", {"on": "1"}, token)
+        box = section(client.get("/settings").get_data(as_text=True))
+        out[f"认不出原因时：照旧说没有能用的显卡硬件编码器（{said}），也有重新检测"] = (
+            said == "alert:打不开：这台电脑上没有能用的显卡硬件编码器"
+            and panel_recordings.NO_ENCODER in box and ">重新检测</button>" in box)
+    finally:
+        recorder.find_ffmpeg, recorder.capture_size, recorder.run_ffmpeg = real_find, real_grab, real_run
+        recorder.forget_encoders("ffmpeg.exe")
+        app_settings.set_value(panel_recordings.CHECK_KEY, None)
+        app_settings.set_value("recording_enabled", False)
     return out
 
 
@@ -782,6 +873,7 @@ def checks():
         and "看第" in rows.get(linked, ""))
 
     out.update(settings_checks(client, token, base))
+    out.update(encoder_check_checks(client, token))
     out.update(clip_checks(client, token, base, conn))
     out.update(edit_page_checks(client, token, base))
     out.update(show_checks(client, token, base))

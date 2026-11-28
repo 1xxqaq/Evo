@@ -24,7 +24,8 @@
 设置页的"录像"一栏（_settings_recording.html，模板里调 recording_settings()）：找不到 ffmpeg、也没开着时整栏不显示（0.7.0b 只有测试版
 带 ffmpeg；0.7.0 起正式版也带，2026-11-21 用户定的，照旧标"实验"）。开关（默认关，原则 2）；打开以后才显示画质
 （分辨率、帧数、画质、编码格式，下面估一局多大）、硬盘上限、保存位置。打开时检测一次这台电脑能用哪些显卡硬件编码器
-（CHECK_KEY，记在 settings.json），没有 ffmpeg、没有硬件编码器时打不开。编码格式（H.264 / AV1，AV1 2026-11-26 加回来）只有一种时
+（CHECK_KEY，记在 settings.json；用真的抓屏画面检测，check_encoders），没有 ffmpeg、没有硬件编码器时打不开，开关下面写原因
+（N 卡驱动太旧时说要更新到哪一版）、放"重新检测"按钮（/settings/recording/recheck，2026-11-28）。编码格式（H.264 / AV1，AV1 2026-11-26 加回来）只有一种时
 不显示那一项；有几种时显卡编不了的那种不能选，Evo 窗口放不了 AV1 时（页面脚本问 WebView2）AV1 也不能选。录制模式（整局录像 / 只录高光）、高光包括哪些事件、每种事件前后录几秒
 （滑块，2026-11-21 用户要的），一起保存（/settings/recording/highlights）。
 改了从下一局开始生效（match_recording 每局开录时才读设置）。保存的结果写在那一项下面（NOTE_KEY），不用页面最上面的提示
@@ -78,9 +79,15 @@ DEFAULT_LIMIT_GB = 30  # 和 match_recording.DEFAULT_LIMIT_GB 一样（那个文
 
 # ---- 设置页"录像"一栏 ----
 ENABLED_KEY = "recording_enabled"  # 和 match_recording.SETTING 一样
-CHECK_KEY = "recording_check"  # {"ffmpeg": 路径, "h264": 能用的编码器或 None, …（config 里每种编码格式一项）}：打开录像时检测，ffmpeg 换了重新检测
+CHECK_KEY = "recording_check"  # {"ffmpeg": 路径, "version": CHECK_VERSION, "source": 用什么画面检测的, "why": 都不能用时给玩家看的原因,
+# "h264": 能用的编码器或 None, …（config 里每种编码格式一项）}：打开录像时检测，ffmpeg 换了、检测的做法变了（version）重新检测
+CHECK_VERSION = 2  # 2026-11-28 改成用真的画面检测（CHECK_SOURCES）：以前记着的结果不算，重新检测（以前会把 N 卡说成 AMD）
 NOTE_KEY = "recording_note"  # 刚保存的结果 {"where": 哪一项, "text": …, "error": 是不是出错}，显示在那一项下面一次
-CHECK_SOURCE = "lavfi:color=black:s=640x360:r=30"  # 检测编码器用的测试画面（不用抓屏、不用开着游戏，约 0.5 秒）
+# 检测编码器用什么画面，按顺序用第一个抓得到的（不用开着游戏，一种编码格式约 0.5 秒）：抓一张屏幕（和录的时候一样是
+# Windows Graphics Capture、放在默认显卡上）→ 桌面复制 → 都抓不到才用内存里的测试画面（这样 AMD 核显也过得了，可能不准）
+CHECK_SOURCES = ("screen", "desktop", "lavfi:color=black:s=640x360:r=30")
+DRIVER_TOO_OLD = "NVIDIA 显卡驱动太旧，请更新至 {} 以上，更新以后请点击重新检测"  # 2026-11-28 用户定的说法
+NO_ENCODER = "这台电脑上没有能用的显卡硬件编码器（NVIDIA、AMD、Intel 的都试过了），录不了"
 SIZE_NAMES = {"native": "原画面", "1080p": "1080p（推荐）", "720p": "720p"}
 QUALITY_NAMES = {"best": "很高", "high": "高", "standard": "标准（推荐）", "small": "省空间"}
 CODEC_NAMES = {"h264": "H.264", "av1": "AV1"}
@@ -505,22 +512,39 @@ def _ffmpeg():
 
 
 def check_encoders(ffmpeg):
-    """检测这台电脑上每种编码格式能用的硬件编码器（用测试画面编 20 帧），记进设置里。"""
+    """检测这台电脑上每种编码格式能用的硬件编码器，记进设置里。和录的时候走同一条路：抓到的画面在显卡里
+    （CHECK_SOURCES 第一个抓得到的），重复成 20 帧交给编码器（recorder.pick_encoder）。每次都重新试（玩家可能刚更新了驱动）。
+    2026-11-28 以前只用内存里的测试画面：N 卡那一项没过时，锐龙核显的 AMF 收内存里的画面过得了，设置页就说"AMD 显卡"，
+    真录的时候 AMF 用不了 N 卡上的画面，一局也录不了（docs/录屏实测.md 最后一节）。"""
     rules = recorder.load_rules()
-    found = {"ffmpeg": ffmpeg}
+    recorder.forget_encoders(ffmpeg)
+    source = next((s for s in CHECK_SOURCES[:-1] if recorder.capture_size(ffmpeg, recorder.Options(source=s), rules)[0]),
+                  CHECK_SOURCES[-1])
+    found = {"ffmpeg": ffmpeg, "version": CHECK_VERSION, "source": source, "why": None}
     for codec in rules["encoders"]:
-        found[codec] = recorder.pick_encoder(ffmpeg, recorder.Options(source=CHECK_SOURCE, codec=codec), rules)
+        found[codec] = recorder.pick_encoder(ffmpeg, recorder.Options(source=source, codec=codec), rules)
+    if not found.get(recorder.FALLBACK_CODEC):
+        errors = recorder.encoder_errors(ffmpeg, recorder.Options(source=source, codec=recorder.FALLBACK_CODEC))
+        driver = recorder.nvenc_driver_needed(errors)
+        found["why"] = DRIVER_TOO_OLD.format(driver) if driver else None
+        current_app.logger.warning("录像：%s（检测用的画面：%s）", recorder.no_encoder_text(errors), source)
     app_settings.set_value(CHECK_KEY, found)
     return found
 
 
 def encoders(ffmpeg, run=False):
-    """记着的检测结果（ffmpeg 换了、配置里多了一种编码格式的不算：2026-11-26 加回 AV1 以前检测的结果里没有 AV1）；
-    没有时 run=True 就现在检测，否则返回 None（不知道）。"""
+    """记着的检测结果（ffmpeg 换了、检测的做法变了、配置里多了一种编码格式的不算：2026-11-26 加回 AV1 以前检测的结果里
+    没有 AV1）；没有时 run=True 就现在检测，否则返回 None（不知道）。"""
     found = app_settings.get(CHECK_KEY)
-    if isinstance(found, dict) and found.get("ffmpeg") == ffmpeg and all(c in found for c in recorder.load_rules()["encoders"]):
+    if (isinstance(found, dict) and found.get("ffmpeg") == ffmpeg and found.get("version") == CHECK_VERSION
+            and all(c in found for c in recorder.load_rules()["encoders"])):
         return found
     return check_encoders(ffmpeg) if run and ffmpeg else None
+
+
+def no_encoder_why(found):
+    """检测下来一个能用的都没有时给玩家看的原因。"""
+    return (found or {}).get("why") or NO_ENCODER
 
 
 def current_options(rules=None):
@@ -583,7 +607,7 @@ def settings_view():
     if not ffmpeg:
         blocked = "找不到录像要用的组件（ffmpeg）"
     elif found and not found.get(recorder.FALLBACK_CODEC):
-        blocked = "这台电脑上没有能用的显卡硬件编码器（NVIDIA、AMD、Intel 的都试过了），录不了"
+        blocked = no_encoder_why(found)
     encoder = found.get(recorder.FALLBACK_CODEC) if found else None
     native = screen_size() or (1920, 1080)  # 原画面按屏幕分辨率估（全屏时游戏窗口就这么大）
     limit = limit_gb()
@@ -605,7 +629,8 @@ def settings_view():
         "hl_max": highlights.config(rules).get("max_seconds", 60),
         "shown": bool(ffmpeg) or enabled,  # 正式版不带 ffmpeg：没开着就整栏不显示（开着时照样显示，能关掉）
         "enabled": enabled, "blocked": blocked,
-        "encoder": f"{FAMILY_NAMES.get(encoder.rsplit('_', 1)[-1], encoder)} 显卡" if encoder else None,
+        "encoder": f"{family_name(encoder)} 显卡" if encoder else None,
+        "recheck": bool(blocked and ffmpeg),  # 检测不过：开关下面放"重新检测"按钮
         "sizes": [{"value": k, "name": SIZE_NAMES.get(k, k)} for k in rules["sizes"]],
         "fps": rules["fps"],
         "qualities": [{"value": k, "name": QUALITY_NAMES.get(k, k)} for k in rules["bits_per_pixel"]],
@@ -692,14 +717,32 @@ def toggle():
         ffmpeg = _ffmpeg()
         if not ffmpeg:
             return _done("toggle", "打不开：找不到录像要用的组件（ffmpeg）", error=True)
-        if not check_encoders(ffmpeg).get(recorder.FALLBACK_CODEC):
-            return _done("toggle", "打不开：这台电脑上没有能用的显卡硬件编码器", error=True)
+        found = check_encoders(ffmpeg)
+        if not found.get(recorder.FALLBACK_CODEC):
+            return _done("toggle", "打不开：" + (found.get("why") or "这台电脑上没有能用的显卡硬件编码器"), error=True)
     app_settings.set_value(ENABLED_KEY, on)
     if on:
         return _done("toggle", "打开了：从下一局开始录，录好的在左边的“录像”页看")
     if any(_videos(folder())):
         return _done("toggle", "关掉了：以后不录。已经录好的还在，“录像”页照样能看")
     return _done("toggle", "关掉了：以后不录")
+
+
+@bp.post("/settings/recording/recheck")
+def recheck():
+    """重新检测显卡硬件编码器：检测不过时开关下面有这个按钮（2026-11-28：玩家更新了驱动以后点，不用等 ffmpeg 换了）。"""
+    ffmpeg = _ffmpeg()
+    if not ffmpeg:
+        return _done("toggle", "找不到录像要用的组件（ffmpeg）", error=True)
+    encoder = check_encoders(ffmpeg).get(recorder.FALLBACK_CODEC)
+    if not encoder:
+        return _done("toggle", "重新检测了一遍，还是用不了", error=True)
+    return _done("toggle", f"检测通过：这台电脑用 {family_name(encoder)} 显卡编码，可以打开录像了")
+
+
+def family_name(encoder):
+    """h264_nvenc → NVIDIA。"""
+    return FAMILY_NAMES.get(encoder.rsplit("_", 1)[-1], encoder)
 
 
 @bp.post("/settings/recording/quality")

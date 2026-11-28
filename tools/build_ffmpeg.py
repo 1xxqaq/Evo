@@ -5,7 +5,8 @@
 
 1. 装编译要用的 MSYS2 包（PACKAGES）
 2. 下载 ffmpeg 的源码（ffmpeg.org），核对 SHA-256（SOURCE_SHA256：2026-11-20 下载时用 FFmpeg 的发布密钥
-   FCF9 86EA 15E6 E293 A564 4F10 B432 2F04 D676 58D8 核对过签名），解压到 build/ffmpeg/
+   FCF9 86EA 15E6 E293 A564 4F10 B432 2F04 D676 58D8 核对过签名），解压到 build/ffmpeg/，补上 PATCHES。
+   NVIDIA 的头文件不用 MSYS2 的包（它跟着升级，13.0 要驱动 570 以上），下载固定的版本（NV_HEADERS）装进 build/ffmpeg/
 3. configure：LGPL（不带 x264 等 GPL 的部分），全部静态链接（只有一个 ffmpeg.exe，不带 dll），先 --disable-everything，
    再只打开录像用得到的（ENABLE：按 recorder.py、panel_recordings.py、tests/test_recorder.py 用到的列；那边加了新的
    滤镜、编码器、格式，这里也要加，不然 test_recorder 会报错）→ make
@@ -35,11 +36,36 @@ VERSION = "9.0.2"  # 和第 0 步实测用的 Gyan 版一样（docs/录屏实测
 SOURCE_URL = f"https://ffmpeg.org/releases/ffmpeg-{VERSION}.tar.xz"
 SOURCE_SHA256 = "8c3850283eb25fa026482078a04051e0be17347b09ef81a0849bec15a96e002e"
 
+# NVIDIA 显卡编码（NVENC）的头文件：只有头文件，运行时用显卡驱动里的。头文件的版本决定玩家的驱动最低要多新：
+# 13.0 要 570.0 以上（2026-11-26 RTX 3060 的群友驱动更旧，检测不过），12.1 只要 531.61（2023 年 4 月）。
+# 12.1 已经有我们用的全部（H.264、AV1、B 帧当参照），ffmpeg 9.0.2 的 configure 也认（>= 12.1.14.0）。
+# SHA-256 是 2026-11-28 下载时算的；里面的文件和 FFmpeg 官方代码站 code.ffmpeg.org、GitHub 上 n12.1.14.0 那个标签的一样
+NV_HEADERS = "12.1.14.0"
+NV_HEADERS_URL = (f"https://github.com/FFmpeg/nv-codec-headers/releases/download/n{NV_HEADERS}/"
+                  f"nv-codec-headers-{NV_HEADERS}.tar.gz")
+NV_HEADERS_SHA256 = "62b30ab37e4e9be0d0c5b37b8fee4b094e38e570984d56e1135a6b6c2c164c9f"
+NV_MIN_DRIVER = "531.61"  # 这个版本的头文件编出来，nvenc 要求的最低驱动（自检时在 ffmpeg.exe 里找这个数）
+
+# 对 ffmpeg 源码的改动（LGPL：改过的文件里写明谁、哪天、改了什么；BUILD.txt 里也列出来）。每一项：(文件, 原来的, 改成的)。
+# 原来的那几行找不到（换了 ffmpeg 版本）就停下：要重新看还要不要改、怎么改，不要悄悄漏掉。
+# 2026-11-28（docs/录屏实测.md 最后一节）：抓到的画面（显卡里的纹理）只能当"渲染目标"、不能读。NVIDIA 的编码器不在乎；
+# AMD 的编码器（AMF）要先在显卡上把 BGRA 转成 NV12，读不了就报 SubmitInput() failed with error 18，A 卡一局都录不了。
+# 加上 D3D11_BIND_SHADER_RESOURCE（能读）就好，N 卡照旧。ffmpeg 的开发版（2026-11-28 看的）也还没改
+EVO_NOTE = "    /* Evo 2026-11-28: add SHADER_RESOURCE so the AMD encoder (AMF) can read it (https://github.com/Evo-Apex/Evo) */\n"
+PATCHES = [
+    ("libavfilter/vsrc_gfxcapture_winrt.cpp",
+     "    ctx->frames_hwctx->BindFlags = D3D11_BIND_RENDER_TARGET;\n",
+     EVO_NOTE + "    ctx->frames_hwctx->BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;\n"),
+    ("libavfilter/vsrc_ddagrab.c",
+     "    if (dda->draw_mouse)\n        dda->frames_hwctx->BindFlags |= D3D11_BIND_RENDER_TARGET;\n",
+     "    if (dda->draw_mouse)\n        dda->frames_hwctx->BindFlags |= D3D11_BIND_RENDER_TARGET;\n"
+     + EVO_NOTE + "    dda->frames_hwctx->BindFlags |= D3D11_BIND_SHADER_RESOURCE;\n"),
+]
+
 PACKAGES = [  # MSYS2 的 UCRT64 环境
     "make", "diffutils",
     "mingw-w64-ucrt-x86_64-gcc", "mingw-w64-ucrt-x86_64-nasm", "mingw-w64-ucrt-x86_64-pkgconf",
-    "mingw-w64-ucrt-x86_64-ffnvcodec-headers",  # NVIDIA 显卡编码（NVENC）：只有头文件，运行时用显卡驱动里的
-    "mingw-w64-ucrt-x86_64-amf-headers",  # AMD 显卡编码（AMF）：同上
+    "mingw-w64-ucrt-x86_64-amf-headers",  # AMD 显卡编码（AMF）：只有头文件，运行时用显卡驱动里的
     "mingw-w64-ucrt-x86_64-libvpl",  # Intel 显卡编码（QSV）：静态链进去
     "mingw-w64-ucrt-x86_64-dav1d",  # AV1 解码（截缩略图、读第一帧的时刻）：静态链进去
 ]
@@ -51,6 +77,7 @@ ENABLE = {  # configure 的 --enable-<种类>=…（--disable-everything 以后�
         "settb", "setpts", "showinfo",  # 时间戳 = 抓到的时刻；读第一帧的时刻、画面大小
         "scale", "null", "anull", "aresample", "aformat",  # 缩略图缩小；ffmpeg 自己插的格式转换
         "color", "testsrc2", "realtime",  # 测试画面（检测编码器、tests/test_recorder.py）
+        "loop",  # 检测编码器：抓一张真的画面，重复成几十帧交给编码器（画面不变时 Windows 不出新帧，2026-11-28）
         "amix", "volume",  # 开了麦克风时把两路声音混成第 1 条音轨（2026-11-21）
     ],
     "encoder": [
@@ -84,7 +111,7 @@ LICENSES = {  # dist/ffmpeg/licenses 里的文件名 → 从哪里复制（源�
     "ffmpeg-LICENSE.md": "src:LICENSE.md",
     "ffmpeg-COPYING.LGPLv2.1": "src:COPYING.LGPLv2.1",
     "libvpl-LICENSE": "msys:ucrt64/share/licenses/libvpl/LICENSE",
-    "ffnvcodec-headers-LICENSE": "msys:ucrt64/share/licenses/ffnvcodec-headers/LICENSE",
+    "ffnvcodec-headers-LICENSE": "nv:LICENSE",  # nv_headers 从头文件开头那段许可证生成
     "amf-headers-LICENSE": "msys:ucrt64/share/licenses/amf-headers/LICENSE",
     "dav1d-COPYING": "msys:ucrt64/share/licenses/dav1d/COPYING",
     "dav1d-PATENTS": "msys:ucrt64/share/licenses/dav1d/PATENTS",
@@ -111,20 +138,54 @@ def sha256(path):
     return digest.hexdigest()
 
 
+def download(url, path, digest):
+    """下载到 path（已经有了就不下），核对 SHA-256。"""
+    if not path.exists():
+        path.parent.mkdir(parents=True, exist_ok=True)
+        print(f"下载 {url}")
+        part = path.with_suffix(".part")
+        urllib.request.urlretrieve(url, part)
+        part.replace(path)
+    if sha256(path) != digest:
+        raise SystemExit(f"{path.name} 的 SHA-256 不对：删掉它重新下载；还不对就别用（文件可能被改过）")
+
+
 def get_source():
     tarball = WORK / "download" / f"ffmpeg-{VERSION}.tar.xz"
-    if not tarball.exists():
-        tarball.parent.mkdir(parents=True, exist_ok=True)
-        print(f"下载 {SOURCE_URL}")
-        part = tarball.with_suffix(".part")
-        urllib.request.urlretrieve(SOURCE_URL, part)
-        part.replace(tarball)
-    if sha256(tarball) != SOURCE_SHA256:
-        raise SystemExit(f"{tarball.name} 的 SHA-256 不对：删掉它重新下载；还不对就别用（源码可能被改过）")
+    download(SOURCE_URL, tarball, SOURCE_SHA256)
     src = WORK / f"ffmpeg-{VERSION}"
     if not (src / "configure").exists():
         bash(f"tar -xJf {msys_path(tarball)}", WORK)
+    apply_patches(src)
     return src
+
+
+def apply_patches(src):
+    """把 PATCHES 补进源码（补过的不再补）。"""
+    for rel, old, new in PATCHES:
+        path = src / rel
+        text = path.read_text(encoding="utf-8")
+        if new in text:
+            continue
+        if text.count(old) != 1:
+            raise SystemExit(f"{rel} 里找不到要改的那几行（ffmpeg 换版本了？）：看 PATCHES 还要不要、怎么改")
+        path.write_text(text.replace(old, new), encoding="utf-8", newline="")
+        print(f"  改了 {rel}")
+
+
+def nv_headers():
+    """固定版本（NV_HEADERS）的 NVIDIA 头文件装进 build/ffmpeg/nv-headers，返回这个文件夹；顺便生成它的许可证文件。"""
+    tarball = WORK / "download" / f"nv-codec-headers-{NV_HEADERS}.tar.gz"
+    download(NV_HEADERS_URL, tarball, NV_HEADERS_SHA256)
+    prefix = WORK / f"nv-headers-{NV_HEADERS}"
+    header = prefix / "include" / "ffnvcodec" / "nvEncodeAPI.h"
+    if not header.exists():
+        bash(f"tar -xzf {msys_path(tarball)}", WORK)
+        bash(f"make install PREFIX={msys_path(prefix)}", WORK / f"nv-codec-headers-{NV_HEADERS}")
+    notice = re.match(r"/\*(.*?)\*/", header.read_text(encoding="utf-8"), re.S)[1]  # 开头那段：MIT 许可证
+    lines = [re.sub(r"^ ?\* ?", "", line).rstrip() for line in notice.strip().splitlines()]
+    (prefix / "LICENSE").write_text("\n".join(lines).strip() + "\n", encoding="utf-8")
+    return prefix
 
 
 def configure_args():
@@ -148,6 +209,8 @@ def self_check(exe):
         missing += [f"{kind} {name}" for name in ENABLE[kind] if LISTED_AS.get((kind, name), name) not in words]
     if missing:
         raise SystemExit("编好的 ffmpeg 里缺了：" + "、".join(missing))
+    if NV_MIN_DRIVER.encode() not in Path(exe).read_bytes():  # nvenc 报"驱动太旧"时说的最低版本
+        raise SystemExit(f"编好的 ffmpeg 要求的 NVIDIA 驱动不是 {NV_MIN_DRIVER}：没用上 {NV_HEADERS} 的头文件？")
 
 
 def main():
@@ -156,12 +219,16 @@ def main():
         raise SystemExit(f"找不到 MSYS2（{MSYS2}）：winget install MSYS2.MSYS2 --location E:\\msys64，或设 MSYS2_ROOT")
     print("1. 装编译要用的 MSYS2 包")
     bash("pacman -S --needed --noconfirm " + " ".join(PACKAGES), ROOT)
-    print("2. 源码")
+    print("2. 源码、NVIDIA 的头文件")
     src = get_source()
+    nv = nv_headers()
     print("3. configure、make（几分钟到十几分钟）")
     args = configure_args()
     quoted = " ".join(f"'{a}'" for a in args)
-    bash(f"./configure {quoted} && make -j{os.cpu_count() or 4}", src)
+    # 固定版本的 NVIDIA 头文件排在最前面（MSYS2 里以前装过 ffnvcodec-headers 包也不会用到它）
+    pkg = msys_path(nv / "lib" / "pkgconfig")
+    bash(f"export PKG_CONFIG_PATH={pkg}${{PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}} && "
+         f"./configure {quoted} && make -j{os.cpu_count() or 4}", src)
     exe = src / "ffmpeg.exe"
     print("4. 放进 dist/ffmpeg")
     shutil.rmtree(OUT, ignore_errors=True)
@@ -169,7 +236,7 @@ def main():
     shutil.copy2(exe, OUT / "ffmpeg.exe")
     for name, where in LICENSES.items():
         kind, rel = where.split(":", 1)
-        source = (src if kind == "src" else MSYS2) / rel
+        source = {"src": src, "nv": nv, "msys": MSYS2}[kind] / rel
         if not source.exists():
             raise SystemExit(f"找不到许可证 {source}")
         shutil.copy2(source, OUT / "licenses" / name)
@@ -178,7 +245,11 @@ def main():
         f"源码：{SOURCE_URL}（SHA-256 {SOURCE_SHA256}）\n"
         f"怎么编的：Evo 的 tools/build_ffmpeg.py（https://github.com/Evo-Apex/Evo），MSYS2 UCRT64、gcc，静态链接 "
         "libvpl（Intel）、dav1d（AV1 解码）；NVIDIA、AMD 的编码器只用头文件，运行时调用显卡驱动。只带 H.264 和 AV1。\n"
-        f"configure 参数：\n  " + "\n  ".join(args) + "\n", encoding="utf-8")
+        f"NVIDIA 的头文件：nv-codec-headers {NV_HEADERS}（{NV_HEADERS_URL}，SHA-256 {NV_HEADERS_SHA256}），"
+        f"NVIDIA 显卡驱动要 {NV_MIN_DRIVER} 以上。\n"
+        "对 ffmpeg 源码的改动（改过的地方写着 \"Evo 2026-11-28\"）：\n"
+        + "".join(f"  {rel}：抓到的画面加上 D3D11_BIND_SHADER_RESOURCE（AMD 的编码器才读得了）\n" for rel, _, _ in PATCHES)
+        + "configure 参数：\n  " + "\n  ".join(args) + "\n", encoding="utf-8")
     print("5. 自检")
     self_check(OUT / "ffmpeg.exe")
     size = (OUT / "ffmpeg.exe").stat().st_size

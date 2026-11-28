@@ -11,7 +11,8 @@
 - 抓画面：默认 Windows Graphics Capture 只抓 Apex 的窗口（ffmpeg 的 gfxcapture，抓的时候就能缩放）；抓不到换桌面复制
   （ddagrab，只能录原画面）。两种都是 Windows 的被动接口，不碰游戏（原则 1）。Apex 的窗口由 find_window 按进程号找，
   只问 Windows 窗口归哪个进程，不打开游戏进程
-- 编码：显卡硬件编码（NVENC / AMF / QSV），画面不出显卡；没有硬件编码器就不录。H.264（默认）或 AV1（2026-11-26 加回来，
+- 编码：显卡硬件编码（NVENC / AMF / QSV），画面不出显卡；没有硬件编码器就不录。AMD 的 AMF 要能读抓到的纹理，
+  精简版 ffmpeg 补了一行（tools/build_ffmpeg.py 的 PATCHES，2026-11-28；没补的 ffmpeg 上 A 卡录不了）。H.264（默认）或 AV1（2026-11-26 加回来，
   RTX 40、RX 7000、Arc 及以后的显卡才编得了，选了编不了时改用 H.264）。开 B 帧（config 的 b_frames，
   2026-11-21 实测同样码率略清楚、文件不变大；显卡不支持时自动不开）
 - 时间：每一帧的时间戳 = 抓到它时电脑的时钟 − 开始的时刻 t0（微秒；-enc_time_base filter 不取整，取整会丢帧），
@@ -98,7 +99,8 @@ def run_ffmpeg(ffmpeg, args, timeout=30, cwd=None):
 @dataclass
 class Options:
     """怎么录（设置页的选项，没设过的用 config/recording.json 的默认）。"""
-    source: str = "window"  # window = 只抓游戏窗口（Windows Graphics Capture）；desktop = 桌面复制；lavfi:… = 测试用的画面
+    source: str = "window"  # window = 只抓游戏窗口（Windows Graphics Capture）；desktop = 桌面复制；lavfi:… = 测试用的画面；
+    # screen = 抓整个屏幕（Windows Graphics Capture，只给设置页检测编码器用：不用开着游戏）
     size: str = "1080p"  # config 里 sizes 的一项：native / 1080p / 720p（默认 1080p 60 帧标准：2026-11-20 用户看样片选的）
     fps: int = 60
     codec: str = "h264"  # config 里 encoders 的一项：h264（默认，2026-11-26 用户定的：先在游戏里试过 AV1 再说）/ av1
@@ -187,6 +189,8 @@ def source_filter(options, rules, size=None, hwnd=None):
         return options.source[len("lavfi:"):] + ",format=nv12"
     if options.source == "desktop":
         return f"ddagrab=framerate={options.fps}:draw_mouse=0"
+    if options.source == "screen":  # 只给设置页检测编码器用：和只抓游戏窗口一样的抓法、一样放在默认显卡上
+        return f"gfxcapture=monitor_idx=0:max_framerate={options.fps}:capture_cursor=0"
     if not hwnd:
         return None
     scale = f":width={size[0]}:height={size[1]}:resize_mode=scale_aspect:scale_mode=bicubic" if size else ""
@@ -245,28 +249,76 @@ def gpu_chain(encoder, source):
 
 
 _encoder_cache = {}
+_encoder_errors = {}  # 和 _encoder_cache 一样的键 → {编码器: 不能用时 ffmpeg 的报错}
 _no_b_frames = set()  # (ffmpeg, 编码器)：开 B 帧时编不了、不开才行的（老显卡）
+CHECK_FRAMES = 20  # 检测编码器时编几帧
+# 抓到的画面重复成 CHECK_FRAMES 帧再交给编码器（2026-11-28）：Windows Graphics Capture 画面不变就不出新帧，
+# 等不够 20 帧会一直卡到超时；只编 1 帧也不行（AMF 只编 1 帧会报 timestamp_list is empty）
+REPEAT = f",loop=loop={CHECK_FRAMES - 1}:size=1"
+NVENC_DRIVER = re.compile(r"minimum required Nvidia driver for nvenc is ([\d.]+)")  # nvenc 说驱动太旧时的原话
 
 
 def pick_encoder(ffmpeg, options, rules, hwnd=None):
     """这台电脑上这种编码格式能用的硬件编码器（按 config 里的顺序试，结果记住），都不能用返回 None。
+    用真的抓法（显卡里的画面）试，不用内存里的测试画面：AMD 核显的 AMF 收内存里的画面编得了，收 N 卡上的画面编不了
+    （2026-11-28，docs/录屏实测.md 最后一节）。不能用的编码器 ffmpeg 报了什么记着（encoder_errors）。
     每个编码器先按 config 开 B 帧试，编不了再不开 B 帧试一次（不开才行的记进 _no_b_frames，见 b_frames）。"""
     key = (ffmpeg, options.source, options.codec)
     if key not in _encoder_cache:
         _encoder_cache[key] = None
+        errors = _encoder_errors[key] = {}
+        repeat = "" if options.source.startswith("lavfi:") else REPEAT
         for encoder in rules["encoders"].get(options.codec, []):  # 配置里没有这种格式：当作编不了
-            graph = source_filter(options, rules, hwnd=hwnd) + gpu_chain(encoder, options.source)
+            graph = source_filter(options, rules, hwnd=hwnd) + repeat + gpu_chain(encoder, options.source)
             for bf in dict.fromkeys([b_frames_wanted(rules, encoder), 0]):
-                code, _ = run_ffmpeg(ffmpeg, ["-loglevel", "error", "-filter_complex", graph, "-frames:v", "20",
-                                              *encoder_args(encoder, 30, 4_000_000, 2, bf), "-f", "null", "-"], timeout=20)
+                code, err = run_ffmpeg(ffmpeg, ["-loglevel", "error", "-filter_complex", graph, "-frames:v", str(CHECK_FRAMES),
+                                                *encoder_args(encoder, 30, 4_000_000, 2, bf), "-f", "null", "-"], timeout=20)
                 if code == 0:
                     _encoder_cache[key] = encoder
+                    errors.pop(encoder, None)
                     if bf == 0 and b_frames_wanted(rules, encoder):
                         _no_b_frames.add((ffmpeg, encoder))
                     break
+                errors[encoder] = short_error(err, code)
             if _encoder_cache[key]:
                 break
     return _encoder_cache[key]
+
+
+def forget_encoders(ffmpeg):
+    """忘掉这个 ffmpeg 的检测结果（设置页"重新检测"：玩家可能刚更新了驱动）。"""
+    for key in [k for k in _encoder_cache if k[0] == ffmpeg]:
+        _encoder_cache.pop(key, None)
+        _encoder_errors.pop(key, None)
+    _no_b_frames.difference_update({k for k in _no_b_frames if k[0] == ffmpeg})
+
+
+def encoder_errors(ffmpeg, options):
+    """pick_encoder 试过、不能用的编码器各报了什么：{编码器: 报错}。"""
+    return dict(_encoder_errors.get((ffmpeg, options.source, options.codec), {}))
+
+
+def short_error(err, code=None):
+    """ffmpeg 报错的开头几行（记进日志用）：原因都在开头（如"驱动太旧"），后面是"打不开编码器""线程退出"这类跟着报的。
+    去掉每行里的内存地址（[h264_amf @ 0000020f…] → [h264_amf]）。"""
+    lines = [re.sub(r" @ [0-9A-Fa-f]+\]", "]", line.strip()) for line in (err or "").splitlines() if line.strip()]
+    return " | ".join(lines[:3])[:500] if lines else f"退出码 {code}"
+
+
+def nvenc_driver_needed(errors):
+    """NVIDIA 的编码器是因为显卡驱动太旧才不能用的：返回它要的最低驱动版本（如 "531.61"），不是返回 None。"""
+    for encoder, err in errors.items():
+        m = NVENC_DRIVER.search(err or "") if encoder.endswith("_nvenc") else None
+        if m:
+            return m[1]
+    return None
+
+
+def no_encoder_text(errors):
+    """没有能用的编码器时怎么说（记进日志）：认得出原因的写上原因，后面附上每个编码器的报错。"""
+    driver = nvenc_driver_needed(errors)
+    text = "这台电脑上没有能用的显卡硬件编码器" + (f"（NVIDIA 显卡驱动太旧，要 {driver} 以上）" if driver else "")
+    return text + ("；ffmpeg 的报错：" + "；".join(f"{e}：{why}" for e, why in errors.items()) if errors else "")
 
 
 def b_frames(ffmpeg, encoder, rules):
@@ -446,8 +498,8 @@ class Recording:
             self.log(f"录像：这台电脑编不了 {opts.codec}，改用 {FALLBACK_CODEC}")
             opts.codec = FALLBACK_CODEC
             self.encoder = pick_encoder(self.ffmpeg, opts, self.rules, hwnd)
-        if not self.encoder:
-            raise RecordingUnavailable("这台电脑上没有能用的显卡硬件编码器")
+        if not self.encoder:  # 记录程序把这句记进日志（同样的只记一次）：带上原因和 ffmpeg 的报错，玩家发日志来时看得出为什么
+            raise RecordingUnavailable(no_encoder_text(encoder_errors(self.ffmpeg, opts)))
         self.b_frames = b_frames(self.ffmpeg, self.encoder, self.rules)
         self.size = tuple(size) if size and opts.source == "window" else grabbed
         self.bitrate = opts.extra.get("bitrate") or bitrate(self.rules, *self.size, opts.fps, opts.codec, opts.quality)
