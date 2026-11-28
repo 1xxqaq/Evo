@@ -47,6 +47,7 @@ import process_info
 
 CONFIG_NAME = "recording.json"
 FALLBACK_CODEC = "h264"  # 选的编码格式这台电脑编不了时改用它（哪里都能放）
+CUSTOM = "custom"  # 画质"自定义"：按玩家选的码率（kbps）录（2026-11-28）
 WORK_DIR_NAME = "_recording"  # 录的时候的分段文件放在录像文件夹里的这个子文件夹（结束后删掉）
 # 每种编码格式的分段文件写成什么（没写的 .ts）。AV1 写 MKV：ffmpeg 的 TS 读写里没有 AV1（2026-11-20 看源码）。
 # H.264 照旧 .ts（2026-11-26 用户定的：0.7 验证过的不动；H.264 写进 MKV 时间只到毫秒，开头几帧会撞在同一个时刻）。
@@ -104,7 +105,8 @@ class Options:
     size: str = "1080p"  # config 里 sizes 的一项：native / 1080p / 720p（默认 1080p 60 帧标准：2026-11-20 用户看样片选的）
     fps: int = 60
     codec: str = "h264"  # config 里 encoders 的一项：h264（默认，2026-11-26 用户定的：先在游戏里试过 AV1 再说）/ av1
-    quality: str = "standard"  # config 里 bits_per_pixel 的一项：best / high / standard / small
+    quality: str = "standard"  # config 里 bits_per_pixel 的一项：best / high / standard / small；或 custom（按 kbps 录）
+    kbps: int = 12000  # 画质选 custom 时的码率（config 的 custom_kbps 里的一项，2026-11-28）
     audio: bool = True
     audio_source: str = "game"  # 声音：game = 只录 Apex；system = 电脑上所有的声音（系统内录，2026-11-21 用户要的两档）
     mic: bool = False  # 同时录麦克风（默认关）：开了以后第 1 条音轨是混好的，原声各自另存一条
@@ -142,7 +144,8 @@ def options_from(settings, rules=None):
                    size=pick("recording_size", rules["sizes"], default.size),
                    fps=pick("recording_fps", rules["fps"], default.fps, int),
                    codec=pick("recording_codec", rules["encoders"], default.codec),
-                   quality=pick("recording_quality", rules["bits_per_pixel"], default.quality),
+                   quality=pick("recording_quality", [*rules["bits_per_pixel"], CUSTOM], default.quality),
+                   kbps=pick("recording_kbps", rules["custom_kbps"], rules["custom_kbps_default"], int),
                    audio=bool(settings.get("recording_audio", default.audio)),
                    audio_source=pick("recording_audio_source", AUDIO_SOURCES, default.audio_source),
                    mic=settings.get("recording_mic") is True,
@@ -212,8 +215,11 @@ def capture_size(ffmpeg, options, rules, hwnd=None):
     return None, lines[-1] if lines else f"退出码 {code}"
 
 
-def bitrate(rules, width, height, fps, codec, quality):
-    """码率（bps）= 宽 × 高 × 帧数 × 每像素的位数 × 编码格式的系数（见 config/recording.json）。"""
+def bitrate(rules, width, height, fps, codec, quality, kbps=None):
+    """码率（bps）= 宽 × 高 × 帧数 × 每像素的位数 × 编码格式的系数（见 config/recording.json）。
+    画质选自定义（CUSTOM）时就是玩家选的 kbps，不管分辨率、帧数、编码格式（像 Outplayed 那样，2026-11-28）。"""
+    if quality == CUSTOM:
+        return int((kbps or rules["custom_kbps_default"]) * 1000)
     return int(width * height * fps * rules["bits_per_pixel"][quality] * rules["codec_factor"][codec])
 
 
@@ -502,7 +508,7 @@ class Recording:
             raise RecordingUnavailable(no_encoder_text(encoder_errors(self.ffmpeg, opts)))
         self.b_frames = b_frames(self.ffmpeg, self.encoder, self.rules)
         self.size = tuple(size) if size and opts.source == "window" else grabbed
-        self.bitrate = opts.extra.get("bitrate") or bitrate(self.rules, *self.size, opts.fps, opts.codec, opts.quality)
+        self.bitrate = opts.extra.get("bitrate") or bitrate(self.rules, *self.size, opts.fps, opts.codec, opts.quality, opts.kbps)
         self.started = datetime.now()
         self.t0_us, self.t0_qpc = time.time_ns() // 1000, time.perf_counter()
         self.work = self.out_dir / WORK_DIR_NAME / self.started.strftime("%Y%m%d_%H%M%S")

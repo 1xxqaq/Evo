@@ -237,6 +237,15 @@ def pure_checks(tmp):
         (default.size, default.fps, default.quality, default.codec) == ("1080p", 60, "standard", "h264")
         and (old.size, old.fps, old.quality, old.codec) == ("1080p", 60, "standard", "h264")
         and (kept.size, kept.fps, kept.quality) == ("720p", 30, "small"))
+    custom = recorder.options_from({"recording_quality": "custom", "recording_kbps": "100000"}, rules)
+    odd = recorder.options_from({"recording_quality": "custom", "recording_kbps": 12345}, rules)
+    out["自定义码率（2026-11-28）：选了几 kbps 就按几录，不管分辨率、帧数、编码格式；能选 2000 到 100000；"
+        "没选过、不在能选的里面的用默认 12000"] = (
+        (custom.quality, custom.kbps) == ("custom", 100000) and (odd.quality, odd.kbps) == ("custom", 12000)
+        and default.kbps == 12000 and rules["custom_kbps"][0] == 2000 and rules["custom_kbps"][-1] == 100000
+        and recorder.bitrate(rules, 2560, 1440, 60, "h264", "custom", 100000) == 100_000_000
+        and recorder.bitrate(rules, 1280, 720, 30, "av1", "custom", 2000) == 2_000_000
+        and recorder.bitrate(rules, 1920, 1080, 60, "h264", "custom") == 12_000_000)
     window = recorder.source_filter(recorder.Options(source="window", size="1080p"), rules, (1920, 1080), hwnd=123)
     no_window = recorder.source_filter(recorder.Options(source="window"), rules)
     desktop = recorder.source_filter(recorder.Options(source="desktop"), rules)

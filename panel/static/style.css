@@ -1930,6 +1930,7 @@ button.watch-mate:focus-visible { outline: 2px solid var(--p3-bg); outline-offse
 .rec-note-line { margin-top: 4px; }
 .rec-saved { color: var(--good); }
 .rec-recheck { margin-top: 8px; }  /* 检测不过时"重新检测"（2026-11-28） */
+#rec-kbps-row[hidden] { display: none; }  /* 画质没选"自定义"时藏起码率那一行（.setting 的 display: flex 会盖过 hidden） */
 .rec-recheck .btn { padding: 6px 12px; font-size: 13px; }
 .rec-recheck .btn:focus-visible { outline: 2px solid var(--p3-bg); outline-offset: 2px; }
 .rec-limit input[type="number"] { font-family: "Chakra Petch", "Microsoft YaHei UI", sans-serif; font-size: inherit; font-weight: 600;

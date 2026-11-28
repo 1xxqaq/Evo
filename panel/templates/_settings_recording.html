@@ -93,7 +93,7 @@
 
   {# 画质：四项一起保存；下面那一行随选的变（estimates 里先算好了每种组合，脚本只是查表） #}
   <form method="post" action="{{ url_for('recordings.save_quality') }}" class="rec-group" id="rec-quality"
-        data-estimates='{{ rec.estimates | tojson }}'>
+        data-estimates='{{ rec.estimates | tojson }}' data-quality-labels='{{ rec.quality_labels | tojson }}'>
     <input type="hidden" name="token" value="{{ token }}">
     <div class="setting">
       <div class="setting-text">
@@ -113,6 +113,13 @@
       <div class="setting-text"><label class="setting-name" for="rec-quality-select">画质</label></div>
       <select id="rec-quality-select" name="quality">
         {% for one in rec.qualities %}<option value="{{ one.value }}" {{ 'selected' if one.value == rec.current.quality }}>{{ one.name }}</option>{% endfor %}
+      </select>
+    </div>
+    {# 自定义码率（2026-11-28 用户要的，像 Outplayed 那样）：画质选"自定义"时才显示（页面脚本切换）；没选时也一起提交，记住框里的数 #}
+    <div class="setting" id="rec-kbps-row" {{ 'hidden' if not rec.custom }}>
+      <div class="setting-text"><label class="setting-name" for="rec-kbps">码率（kbps）</label></div>
+      <select id="rec-kbps" name="kbps">
+        {% for one in rec.kbps_choices %}<option value="{{ one }}" {{ 'selected' if one == rec.current.kbps }}>{{ one }}</option>{% endfor %}
       </select>
     </div>
     {% if rec.codecs | length > 1 %}
@@ -306,14 +313,19 @@
       var resetBtn = form.querySelector(".rec-hl-reset");
       if (resetBtn) resetBtn.addEventListener("click", function (e) { e.preventDefault(); save(true); });
     })();
-    // 画质那几项一改，下面那一行跟着换（每种组合的估算在 data-estimates 里，panel_recordings.estimate）
+    // 画质那几项一改，下面那一行跟着换（每种组合的估算在 data-estimates 里，panel_recordings.estimate）；
+    // 画质下拉框每一档后面的码率跟着分辨率、帧数、编码格式换（data-quality-labels）；选"自定义"才显示码率那一行（2026-11-28）
     (function () {
       var form = document.getElementById("rec-quality");
       if (!form) return;
       var table = JSON.parse(form.dataset.estimates || "{}"), out = document.getElementById("rec-estimate");
+      var labels = JSON.parse(form.dataset.qualityLabels || "{}"), kbpsRow = document.getElementById("rec-kbps-row");
       form.addEventListener("change", function () {
-        var f = form.elements;
-        var text = table[[f.size.value, f.fps.value, f.quality.value, f.codec.value].join("|")];
+        var f = form.elements, custom = f.quality.value === "custom";
+        var names = labels[[f.size.value, f.fps.value, f.codec.value].join("|")] || {};
+        Array.prototype.forEach.call(f.quality.options, function (o) { if (names[o.value]) o.textContent = names[o.value]; });
+        if (kbpsRow) kbpsRow.hidden = !custom;
+        var text = table[custom ? "custom|" + f.kbps.value : [f.size.value, f.fps.value, f.quality.value, f.codec.value].join("|")];
         if (text) out.textContent = text;
       });
     })();

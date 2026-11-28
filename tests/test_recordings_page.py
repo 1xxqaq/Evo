@@ -333,7 +333,7 @@ def main():
         app_settings.set_value("recording_dir", None)
         shutil.rmtree(panel_recordings.folder(), ignore_errors=True)
         for key in ("recording_enabled", panel_recordings.CHECK_KEY, "recording_size", "recording_fps",
-                    "recording_quality", "recording_codec", "recording_limit_gb", "recording_audio_source", "recording_mic",
+                    "recording_quality", "recording_kbps", "recording_codec", "recording_limit_gb", "recording_audio_source", "recording_mic",
                     "recording_mic_volume", "recording_mode", "recording_highlights"):
             app_settings.set_value(key, None)
 
@@ -559,16 +559,36 @@ def settings_checks(client, token, base):
         out[f"默认那一档（1080p 60 帧标准）约 5.6 Mbps、一局约 800 MB、30 GB 存 38 局（{line}）"] = (
             "约 5.6 Mbps" in line and "约 801 MB" in line and "约 38 局" in line)
         table = json.loads(re.findall(r"data-estimates='([^']*)'", box)[0].replace("&#34;", '"')) if "data-estimates" in box else {}
-        out[f"每种组合都先算好了（{len(table)} 种），页面上改选项时换那一行"] = (
+        out[f"每种组合都先算好了（{len(table)} 种，加上自定义的每种码率），页面上改选项时换那一行"] = (
             len(table) == len(rules["sizes"]) * len(rules["fps"]) * len(rules["bits_per_pixel"]) * len(rules["encoders"])
-            and 'id="rec-estimate"' in box)
+            + len(rules["custom_kbps"]) and 'id="rec-estimate"' in box
+            and table.get("custom|100000", "").startswith("按 100000 kbps 算，一局（20 分钟）约 14.0 GB"))
+        options = re.findall(r'<option value="(\w+)"[^>]*>([^<]*)</option>', box.split('id="rec-quality-select"')[1].split("</select>")[0])
+        out[f"画质下拉框：四档后面写出码率（按 1080p 60 帧 H.264 算），最后是'自定义'；没选自定义时码率那一行藏着（{options}）"] = (
+            options == [("best", "很高 · 12.4 Mbps"), ("high", "高 · 8.7 Mbps"), ("standard", "标准（推荐）· 5.6 Mbps"),
+                        ("small", "省空间 · 3.5 Mbps"), ("custom", "自定义")]
+            and re.search(r'id="rec-kbps-row"\s+hidden', box) is not None and "data-quality-labels" in box)
 
         good = {"size": "720p", "fps": "30", "quality": "small", "codec": "h264"}
         box, said = note(client, "/settings/recording/quality", good, token)
-        out[f"画质四项一起保存（{said}），页面上选着刚保存的"] = (
+        out[f"画质四项一起保存（{said}），页面上选着刚保存的；码率跟着写成 720p 30 帧的（省空间 0.8 Mbps）"] = (
             said.startswith("status:保存了") and app_settings.get("recording_size") == "720p"
             and app_settings.get("recording_fps") == 30 and app_settings.get("recording_quality") == "small"
-            and '<option value="720p" selected>' in box and '<option value="30" selected>' in box)
+            and '<option value="720p" selected>' in box and '<option value="30" selected>' in box
+            and '<option value="small" selected>省空间 · 0.8 Mbps</option>' in box)
+        box, said = note(client, "/settings/recording/quality", {**good, "quality": "custom", "kbps": "50000"}, token)
+        out[f"选自定义、50000 kbps：存下（{said}），码率那一行露出来、选着 50000，估算按 50000 kbps 算"] = (
+            said.startswith("status:保存了") and app_settings.get("recording_quality") == "custom"
+            and app_settings.get("recording_kbps") == 50000 and re.search(r'id="rec-kbps-row"\s+hidden', box) is None
+            and '<option value="50000" selected>50000</option>' in box and "按 50000 kbps 算" in box)
+        wrong = [note(client, "/settings/recording/quality", {**good, "quality": "custom", **extra}, token)[1]
+                 for extra in ({"kbps": "12345"}, {"kbps": "abc"}, {})]
+        out[f"自定义码率乱填的（12345、abc、没填）不保存（{wrong[0]}）"] = (
+            all(w.startswith("alert:没保存") for w in wrong) and app_settings.get("recording_kbps") == 50000)
+        box, said = note(client, "/settings/recording/quality", good, token)
+        out["再改回省空间：存下，码率框里还记着 50000（下次选自定义时还是它）"] = (
+            app_settings.get("recording_quality") == "small" and app_settings.get("recording_kbps") == 50000
+            and '<option value="50000" selected>50000</option>' in box)
         mic_switch = re.findall(r'<button type="submit" class="switch"[^>]*aria-labelledby="rec-mic-name"', box)
         out["声音默认只录 Apex；麦克风单独一个开关，默认关；音量滑块默认 100%、0–200%，有测试按钮"] = (
             '<option value="game" selected>只录 Apex 的声音' in box and app_settings.get("recording_audio_source") == "game"

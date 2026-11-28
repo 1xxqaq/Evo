@@ -23,7 +23,7 @@
 导航上的"录像"：设置里打开了录像、或者已经有录像时才显示（visible）：没打开的玩家看不到这一页（内测中）
 设置页的"录像"一栏（_settings_recording.html，模板里调 recording_settings()）：找不到 ffmpeg、也没开着时整栏不显示（0.7.0b 只有测试版
 带 ffmpeg；0.7.0 起正式版也带，2026-11-21 用户定的，照旧标"实验"）。开关（默认关，原则 2）；打开以后才显示画质
-（分辨率、帧数、画质、编码格式，下面估一局多大）、硬盘上限、保存位置。打开时检测一次这台电脑能用哪些显卡硬件编码器
+（分辨率、帧数、画质（四档后面写码率，或者"自定义"选 kbps，2026-11-28）、编码格式，下面估一局多大）、硬盘上限、保存位置。打开时检测一次这台电脑能用哪些显卡硬件编码器
 （CHECK_KEY，记在 settings.json；用真的抓屏画面检测，check_encoders），没有 ffmpeg、没有硬件编码器时打不开，开关下面写原因
 （N 卡驱动太旧时说要更新到哪一版）、放"重新检测"按钮（/settings/recording/recheck，2026-11-28）。编码格式（H.264 / AV1，AV1 2026-11-26 加回来）只有一种时
 不显示那一项；有几种时显卡编不了的那种不能选，Evo 窗口放不了 AV1 时（页面脚本问 WebView2）AV1 也不能选。录制模式（整局录像 / 只录高光）、高光包括哪些事件、每种事件前后录几秒
@@ -89,7 +89,7 @@ CHECK_SOURCES = ("screen", "desktop", "lavfi:color=black:s=640x360:r=30")
 DRIVER_TOO_OLD = "NVIDIA 显卡驱动太旧，请更新至 {} 以上，更新以后请点击重新检测"  # 2026-11-28 用户定的说法
 NO_ENCODER = "这台电脑上没有能用的显卡硬件编码器（NVIDIA、AMD、Intel 的都试过了），录不了"
 SIZE_NAMES = {"native": "原画面", "1080p": "1080p（推荐）", "720p": "720p"}
-QUALITY_NAMES = {"best": "很高", "high": "高", "standard": "标准（推荐）", "small": "省空间"}
+QUALITY_NAMES = {"best": "很高", "high": "高", "standard": "标准（推荐）", "small": "省空间", recorder.CUSTOM: "自定义"}
 CODEC_NAMES = {"h264": "H.264", "av1": "AV1"}
 CODEC_NEEDS = {"av1": "（要 RTX 40、RX 7000、Intel Arc 及以后的显卡）"}  # 显卡编不了时写在原因后面
 AUDIO_SOURCE_NAMES = {"game": "只录 Apex 的声音", "system": "电脑上所有的声音"}  # 2026-11-21 用户定的两档
@@ -550,7 +550,7 @@ def no_encoder_why(found):
 def current_options(rules=None):
     """设置里现在的画质（和开录时一样按 recorder.options_from：没设过的、配置里已经没有的那一档用默认）。"""
     opts = recorder.options_from(app_settings.load(), rules)
-    return {"size": opts.size, "fps": opts.fps, "quality": opts.quality, "codec": opts.codec,
+    return {"size": opts.size, "fps": opts.fps, "quality": opts.quality, "kbps": opts.kbps, "codec": opts.codec,
             "audio_source": opts.audio_source, "mic": opts.mic, "mic_volume": opts.mic_volume}
 
 
@@ -561,14 +561,26 @@ def limit_gb():
         return float(DEFAULT_LIMIT_GB)
 
 
-def estimate(rules, native, size, fps, quality, codec, limit):
-    """这样设大约多大：码率、一局（MATCH_MINUTES 分钟）多少 GB、上限能存几局。"""
+def estimate(rules, native, size, fps, quality, codec, limit, kbps=None):
+    """这样设大约多大：码率、一局（MATCH_MINUTES 分钟）多少 GB、上限能存几局。自定义码率时不管分辨率、帧数、编码格式。"""
     width, height = rules["sizes"][size] or native
-    rate = recorder.bitrate(rules, width, height, fps, codec, quality)
+    rate = recorder.bitrate(rules, width, height, fps, codec, quality, kbps)
     per_match = rate / 8 * MATCH_MINUTES * 60
     keep = int(limit * 2 ** 30 // per_match)
-    return (f"按 {width} × {height} 算约 {rate / 1e6:.1f} Mbps，一局（{MATCH_MINUTES} 分钟）约 "
-            f"{size_text(per_match)}，{limit:g} GB 能存约 {keep} 局")
+    head = f"按 {rate // 1000} kbps 算" if quality == recorder.CUSTOM else f"按 {width} × {height} 算约 {rate / 1e6:.1f} Mbps"
+    return f"{head}，一局（{MATCH_MINUTES} 分钟）约 {size_text(per_match)}，{limit:g} GB 能存约 {keep} 局"
+
+
+def quality_labels(rules, native, size, fps, codec):
+    """画质下拉框里每一档写的字：四档后面写出这样设的码率（2026-11-28：玩家能和 Outplayed 等别的软件比），自定义不写。"""
+    width, height = rules["sizes"][size] or native
+    labels = {}
+    for quality in [*rules["bits_per_pixel"], recorder.CUSTOM]:
+        name = QUALITY_NAMES.get(quality, quality)
+        if quality != recorder.CUSTOM:  # "标准（推荐）· 5.6 Mbps"：全角括号后面不再空一格
+            name += ("" if name.endswith("）") else " ") + f"· {recorder.bitrate(rules, width, height, fps, codec, quality) / 1e6:.1f} Mbps"
+        labels[quality] = name
+    return labels
 
 
 def folder_problem(raw):
@@ -615,6 +627,14 @@ def settings_view():
     estimates = {f"{size}|{fps}|{quality}|{codec}": estimate(rules, native, size, fps, quality, codec, limit)
                  for size in rules["sizes"] for fps in rules["fps"]
                  for quality in rules["bits_per_pixel"] for codec in rules["encoders"]}
+    # 自定义码率只看 kbps：键是 custom|kbps（页面脚本选了自定义时这样查）
+    estimates.update({f"{recorder.CUSTOM}|{kbps}": estimate(rules, native, opts["size"], opts["fps"], recorder.CUSTOM,
+                                                            opts["codec"], limit, kbps) for kbps in rules["custom_kbps"]})
+    # 画质下拉框每一档的字（四档后面写码率）按分辨率、帧数、编码格式变：先都算好，页面脚本换
+    labels = {f"{size}|{fps}|{codec}": quality_labels(rules, native, size, fps, codec)
+              for size in rules["sizes"] for fps in rules["fps"] for codec in rules["encoders"]}
+    shown_labels = labels[f"{opts['size']}|{opts['fps']}|{opts['codec']}"]
+    custom = opts["quality"] == recorder.CUSTOM
     base = folder()
     videos = _videos(base)
     used = sum(v.stat().st_size for v in videos)
@@ -633,14 +653,16 @@ def settings_view():
         "recheck": bool(blocked and ffmpeg),  # 检测不过：开关下面放"重新检测"按钮
         "sizes": [{"value": k, "name": SIZE_NAMES.get(k, k)} for k in rules["sizes"]],
         "fps": rules["fps"],
-        "qualities": [{"value": k, "name": QUALITY_NAMES.get(k, k)} for k in rules["bits_per_pixel"]],
+        "qualities": [{"value": k, "name": shown_labels[k]} for k in [*rules["bits_per_pixel"], recorder.CUSTOM]],
+        "quality_labels": labels, "kbps_choices": rules["custom_kbps"], "custom": custom,
         "codecs": [{"value": k, "name": CODEC_NAMES.get(k, k), "ready": found is None or bool(found.get(k)),
                     "why": f"这台电脑的显卡编不了 {CODEC_NAMES.get(k, k)}{CODEC_NEEDS.get(k, '')}"}
                    for k in rules["encoders"]],
         "audio_sources": [{"value": k, "name": AUDIO_SOURCE_NAMES.get(k, k)} for k in recorder.AUDIO_SOURCES],
         "mic_volume_range": recorder.MIC_VOLUME, "mic_test_seconds": MIC_TEST_SECONDS,
         "current": opts, "estimates": estimates,
-        "estimate": estimates.get(f"{opts['size']}|{opts['fps']}|{opts['quality']}|{opts['codec']}"),
+        "estimate": estimates.get(f"{recorder.CUSTOM}|{opts['kbps']}" if custom
+                                  else f"{opts['size']}|{opts['fps']}|{opts['quality']}|{opts['codec']}"),
         "limit": f"{limit:g}", "limit_range": LIMIT_RANGE,
         "count": len(videos), "used": size_text(used), "free": _free_text(base),
         "folder": str(base), "custom_folder": bool(app_settings.get("recording_dir")),
@@ -750,10 +772,14 @@ def save_quality():
     rules = recorder.load_rules()
     form = request.form
     size, fps, quality, codec = form.get("size"), form.get("fps", type=int), form.get("quality"), form.get("codec")
+    kbps = form.get("kbps", type=int)  # 画质选自定义时的码率（2026-11-28）
     audio_source = form.get("audio_source", recorder.Options.audio_source)
-    if size not in rules["sizes"] or fps not in rules["fps"] or quality not in rules["bits_per_pixel"] \
-            or codec not in rules["encoders"] or audio_source not in recorder.AUDIO_SOURCES:
+    if size not in rules["sizes"] or fps not in rules["fps"] or quality not in [*rules["bits_per_pixel"], recorder.CUSTOM] \
+            or codec not in rules["encoders"] or audio_source not in recorder.AUDIO_SOURCES \
+            or (quality == recorder.CUSTOM and kbps not in rules["custom_kbps"]):
         return _done("quality", "没保存：选项不对，刷新一下页面再试", error=True)
+    if kbps in rules["custom_kbps"]:  # 没选自定义时也记下码率框里的数：下次选自定义时还是它
+        app_settings.set_value("recording_kbps", kbps)
     found = encoders(_ffmpeg(), run=True)
     if found and not found.get(codec):
         return _done("quality", f"没保存：这台电脑的显卡编不了 {CODEC_NAMES.get(codec, codec)}", error=True)
