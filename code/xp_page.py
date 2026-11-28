@@ -80,6 +80,10 @@ def current_rank(next_text, names=None):
     段位名在这一行里哪儿都行，后面跟着段：第 31 赛季起写成"43 RP ▶ 黄金 IV"（还差多少分 ▶ 下一段位）。
     names：画面上的段位名 → 简体段位名（ranks.tier_names，别的语言如 "Diamond"）；不给就是简体。"""
     text = next_text.split(":")[-1].replace(" ", "")
+    if re.match(r"[0Oo]RP", text, re.IGNORECASE):
+        # 还差 0 分（"0 RP ▶ 黄金 I"）：升段动画播到一半，进度条满了、还没翻到新的一段（2026-11-07、11-08 用户本机两局，
+        # 后来回大厅已经是黄金 II、黄金 I）。这一帧推不出升段以后在哪，留空：等后面翻过去的一帧，或者回大厅时补
+        return None
     name = text.lower()
     tiers, divisions = ranks.TIERS, ranks.DIVISIONS
     names = names or ranks.tier_names()
@@ -116,7 +120,7 @@ def read_field(engine, img, name, spec, cfg):
         if name != "next_rank":  # 数字那几行修正常见误读（英文把"0 RP"读成"O RP"）；段位名不改（"BRONZE"里有 O）
             for wrong, right in cfg.get("replace", {}).items():
                 text = text.replace(wrong, right)
-        text = text if score is not None and score >= cfg["min_score"] else ""
+        text = text if score is not None and score >= spot.get("min_score", cfg["min_score"]) else ""  # 有的行单独定门槛
         if "pattern" not in spot or re.match(spot["pattern"], text):
             return text
     return ""

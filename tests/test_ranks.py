@@ -78,6 +78,10 @@ def xp_checks():
         "下一段位:翡翠II": None,
         "下一段位:白金": None,  # 分段的段位读不到段数（"I"很细，常被漏掉）：不猜成黄金 I（2026-10-24 繁体截图）
         "下一段位:白金！": ("白金", "II"),  # "I"读成"！"
+        "630 RP ▶ 白金1": ("白金", "II"),  # 第 31 赛季的写法，"I"读成"1"（门槛单独放低以后才用得上，见 xp.json）
+        "ORP 黄金！": None,  # 还差 0 分：升段动画播到一半，推不出升段以后在哪（11-08 回大厅已经是黄金 I）
+        "0 RP 黄金Ⅱ": None,
+        "100 RP ▶ 黄金Ⅱ": ("黄金", "III"),  # 开头的数字不是 0 时照常
     }
     wrong = {t: current_rank(t) for t, want in cases.items() if current_rank(t) != want}
     return {f"经验值页由'下一段位'推当前段位（{len(cases)} 种写法）{'' if not wrong else f'：错了 {wrong}'}": not wrong}
