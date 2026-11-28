@@ -807,6 +807,10 @@ table.stats-table { width: 100%; border-collapse: collapse; }
 @keyframes evo-busy { from { transform: translateX(-100%); } to { transform: translateX(290%); } }
 .progress-text { font-size: 13px; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .update-error { color: var(--bad); }
+/* 设置页改了就存（2026-11-28）：那一行下面的"已保存" / 没存上的原因（settings.html 的 data-autosave-status）。
+   一直在页面上（读屏软件才念得到），空着时不占地方 */
+.autosave-status:not(:empty) { margin-top: 4px; }
+.autosave-status.rec-saved { color: var(--good); }
 /* 设置页"匿名统计"：关着时的状态一行 */
 .stats-status { margin-top: 4px; }
 /* 正文里的链接（如顶部提问里的"设置页"）：要看得出是链接 */

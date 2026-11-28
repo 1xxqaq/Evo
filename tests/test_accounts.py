@@ -272,6 +272,23 @@ def switch_checks():
                                                          "display_name": ""}, follow_redirects=True)
     out["display_reset"] = ("已恢复使用识别名 Main" in reset.get_data(as_text=True) and
                             'value="Main"' in reset.get_data(as_text=True))
+    # 设置页改了就存（2026-11-28，去掉"保存"按钮）：展示名填完按回车 / 点别处就存，页面重新打开（reload），结果写在账号标题下面；
+    # "属于哪个账号"是搬战绩，留着按钮，改叫"确定"（用户选的）
+    fetch = {"X-Evo-Fetch": "1"}
+    quick = client.post("/accounts/display-name", data={"token": token, "account": str(ids["Main"]), "display_name": "主号"},
+                        headers=fetch)
+    too_long = client.post("/accounts/display-name", data={"token": token, "account": str(ids["Main"]),
+                                                            "display_name": "x" * 40}, headers=fetch)
+    page = client.get("/settings").get_data(as_text=True)
+    shown = re.sub(r"<noscript>.*?</noscript>", "", page, flags=re.S)
+    out["display_autosave"] = (
+        quick.status_code == 200
+        and quick.get_json() == {"ok": True, "text": "账号展示名已改为 主号；识别和战绩匹配仍使用游戏里的名字", "reload": True}
+        and too_long.status_code == 400 and too_long.get_json()["reload"] is False and "最多 32 个字符" in too_long.get_json()["text"]
+        and panel_app.account_display_names().get(str(ids["Main"])) == "主号"
+        and f'data-autosave-done="account-saved-{ids["Main"]}"' in page and f'id="account-saved-{ids["Main"]}"' in page
+        and ">确定</button>" in shown and ">保存</button>" not in shown)
+    client.post("/accounts/display-name", data={"token": token, "account": str(ids["Main"]), "display_name": ""})
     conn.close()
     return out
 
@@ -398,6 +415,8 @@ def main():
         f"新开的窗口又默认看最近玩的账号（局数 {s['fresh_window']}）": s["fresh_window"] == 2,
         "设置页有\"账号\"一栏，每个账号一块，每个名字一行可以改属于哪个账号": s["settings_card"],
         "账号展示名可自定义；识别名和账号匹配不变；清空后恢复识别名": s["display_name"] and s["display_reset"],
+        "设置页改展示名：改了就存（不用点保存，页面重新打开、结果写在账号标题下面），太长不存；\"属于哪个账号\"留着按钮、叫\"确定\"":
+            s["display_autosave"],
         f"设置页：把小号并到主号（{s['moved']}），再拆回来（{s['split']}）":
             s["moved"] == [("Alt", 5, True)] and s["split"] == [("Main", 3, True), ("Alt", 2, True)],
         "设置页：并在一起的两个名字只占一块，写着用过的名字": s["grouped"],

@@ -524,6 +524,7 @@
           (seasonOpen && seasonOpen.getAttribute("aria-expanded") === "true")) return;
       autoTimer = setTimeout(function () { hideTip(); setCollapsed(true); }, autoSeconds * 1000);
     }
+    window.evoSetAutoSeconds = function (seconds) { autoSeconds = seconds; armAutoCollapse(); };  // 设置页改了秒数，存好了马上按新的算
     side.addEventListener("pointerenter", clearAutoCollapse);
     side.addEventListener("pointerleave", armAutoCollapse);
     document.addEventListener("keydown", function () { keyboardFocus = true; armAutoCollapse(); });

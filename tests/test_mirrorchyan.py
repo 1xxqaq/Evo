@@ -440,6 +440,21 @@ def panel_checks(base):
                               and app_settings.get(mirrorchyan.CDK_KEY) == CDK)
     client.post("/update/channel", data={"token": token, "channel": "global", "clear": "1"})
     out["清除 CDK"] = app_settings.get(mirrorchyan.CDK_KEY) is None and app_settings.get(mirrorchyan.CHECK_KEY) is None
+    # 设置页改了就存（2026-11-28，去掉"保存"按钮）：只换渠道不刷新页面；存了 CDK、清除了 CDK 时页面重新打开（reload）
+    fetch = {"X-Evo-Fetch": "1"}
+    switched = client.post("/update/channel", data={"token": token, "channel": "cn"}, headers=fetch)
+    with mock.patch.object(mirrorchyan, "API", api):
+        Mirror.answer = ok_answer(download={"cdk_expired_time": 1796400000})
+        typed = client.post("/update/channel", data={"token": token, "channel": "cn", "cdk": CDK}, headers=fetch)
+    wrong = client.post("/update/channel", data={"token": token, "channel": "cn", "cdk": "has space"}, headers=fetch)
+    cleared = client.post("/update/channel", data={"token": token, "channel": "global", "clear": "1"}, headers=fetch)
+    out["改了就存（X-Evo-Fetch）：换渠道回 JSON 不刷新；填 CDK 核对后刷新；格式不对回 400 写原因；清除 CDK 刷新"] = (
+        switched.get_json() == {"ok": True, "text": "已改用国内渠道（Mirror酱）", "reload": False}
+        and typed.status_code == 200 and typed.get_json()["reload"] is True and "CDK 有效" in typed.get_json()["text"]
+        and CDK not in typed.get_data(as_text=True)
+        and wrong.status_code == 400 and "格式不对" in wrong.get_json()["text"] and wrong.get_json()["reload"] is False
+        and cleared.get_json() == {"ok": True, "text": "已清除 Mirror酱 CDK", "reload": True}
+        and app_settings.get(mirrorchyan.CDK_KEY) is None and app_settings.get(mirrorchyan.CHANNEL_KEY) == "global")
 
     with App("mirror-panel") as app, mock.patch.object(mirrorchyan, "API", api):
         latest = latest_info(base)

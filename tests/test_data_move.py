@@ -336,6 +336,10 @@ def panel_checks():
         out["正在搬：顶部显示进度，进度接口给出百分比，改别的设置被拦下"] = (
             "data-move-poll=\"copying\"" in page and progress["percent"] == 50
             and "正在搬数据文件夹" in blocked.get_data(as_text=True) and app_settings.get("game_aspect") != "4:3")
+        quick = client.post("/settings/game-aspect", data={"token": token, "aspect": "4:3"}, headers={"X-Evo-Fetch": "1"})
+        out["正在搬：设置页改了就存（X-Evo-Fetch）也被拦下，原因写在那一行下面"] = (
+            quick.status_code == 409 and quick.get_json()["ok"] is False and "正在搬数据文件夹" in quick.get_json()["text"]
+            and app_settings.get("game_aspect") != "4:3")
         with data_move._lock:
             data_move._job.clear()
     finally:

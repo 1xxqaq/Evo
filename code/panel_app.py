@@ -286,7 +286,10 @@ def security_checks():
         abort(403)
     # 正在搬数据文件夹（data_move.py）：这时改的东西会留在旧位置、被删掉，所以先不让改
     if request.method == "POST" and data_move.busy():
-        flash("正在搬数据文件夹，搬完 Evo 会重新打开，到时候再改。", "error")
+        text = "正在搬数据文件夹，搬完 Evo 会重新打开，到时候再改。"
+        if autosave():  # 设置页改了就存：写在那一行下面
+            return jsonify({"ok": False, "text": "没保存：" + text, "error": "没保存：" + text}), 409
+        flash(text, "error")
         return back_to_page()
 
 
@@ -1569,15 +1572,34 @@ def sidebar_auto_seconds():
     return value if type(value) is int and 0 <= value <= 600 else 0
 
 
+def autosave():
+    """设置页改了就存（2026-11-28 用户要的：去掉"保存"按钮）：页面脚本带 X-Evo-Fetch: 1 提交，回 JSON、不刷新页面，
+    结果写在那一行下面（settings.html 的 data-autosave）。不带的（没开脚本）照旧提示 + 跳回设置页。"""
+    return request.headers.get("X-Evo-Fetch") == "1"
+
+
+def setting_saved(text, error=False, anchor="", reload=False, **extra):
+    """一项设置存完（或没存上）：自动保存时回 {ok, text, reload}（reload：页面上别处也要跟着变，脚本重新打开这一页，
+    结果照样写在那一行下面）；不然照旧把 text 放在页面最上面，跳回设置页的 anchor。"""
+    if autosave():
+        return jsonify({"ok": not error, "text": text, "reload": reload, **extra}), (400 if error else 200)
+    flash(text, "error" if error else "ok")
+    return redirect(url_for("settings") + anchor)
+
+
 @app.post("/settings/sidebar")
 def sidebar_setting():
     try:
         seconds = int(request.form.get("seconds", ""))
     except ValueError:
-        abort(400)
-    if not 0 <= seconds <= 600:
+        seconds = None
+    if seconds is None or not 0 <= seconds <= 600:
+        if autosave():
+            return setting_saved("没保存：要填 0 到 600 之间的整数", error=True)
         abort(400)
     app_settings.set_value("sidebar_auto_seconds", seconds)
+    if autosave():  # 脚本把新的秒数交给侧边栏（base.html 的 evoSetAutoSeconds），不用刷新页面
+        return setting_saved("已保存" if seconds else "已保存：不自动收起", seconds=seconds)
     return redirect(url_for("settings"))
 
 
@@ -1690,6 +1712,8 @@ def game_aspect_setting():
     if value != game_aspect.AUTO and value not in game_aspect.ASPECTS:
         abort(400)
     app_settings.set_value(game_aspect.SETTING_KEY, value)
+    if autosave():
+        return setting_saved("已保存：正在记录的话，几秒内就按新的比例识别")
     picked = "自动检测" if value == game_aspect.AUTO else value
     flash(f"游戏画面比例已改成\"{picked}\"：正在记录的话，几秒内就按新的比例识别。", "ok")
     return redirect(url_for("settings"))
@@ -1702,6 +1726,8 @@ def game_language_setting():
     if value != game_lang.AUTO and value not in game_lang.languages():
         abort(400)
     app_settings.set_value(game_lang.SETTING_KEY, value)
+    if autosave():
+        return setting_saved("已保存：正在记录的话，几秒内就按新的设置识别")
     picked = "自动识别" if value == game_lang.AUTO else game_lang.label(value)
     flash(f"游戏语言已改成\"{picked}\"：正在记录的话，几秒内就按新的设置识别。", "ok")
     return redirect(url_for("settings"))
@@ -2005,28 +2031,27 @@ def download_update():
 def update_channel():
     """设置页"更新渠道"（2026-11-04 用户决定，见 mirrorchyan.py）：国际渠道 / 国内渠道（Mirror酱，要 CDK）。
     选国内渠道时可以同时填 CDK：填了就问 Mirror酱 核对一次，结果写在输入框下面；留空就保留原来填的。
-    clear=1：清除 CDK。CDK 只存在本机的设置里，不写进日志、不放回网页。"""
+    clear=1：清除 CDK。CDK 只存在本机的设置里，不写进日志、不放回网页。
+    设置页改了就存（单选一改、CDK 粘贴或填完按回车 / 点到别处）：存了 CDK、清除了 CDK 时页面重新打开（下面那行状态、
+    "清除 CDK"按钮跟着变），只换渠道不用。"""
     choice = "cn" if request.form.get("channel") == "cn" else "global"
     app_settings.set_value(mirrorchyan.CHANNEL_KEY, choice)
     typed = request.form.get("cdk", "").strip()
     if request.form.get("clear") == "1":
         app_settings.set_value(mirrorchyan.CDK_KEY, None)
         app_settings.set_value(mirrorchyan.CHECK_KEY, None)
-        flash("已清除 Mirror酱 CDK", "ok")
-    elif choice == "cn" and typed:
+        return setting_saved("已清除 Mirror酱 CDK", anchor="#h-update", reload=True)
+    if choice == "cn" and typed:
         key = mirrorchyan.clean_cdk(typed)
         if key is None:
-            flash("没有保存：CDK 的格式不对（不能有空格，最长 128 个字符）", "error")
-        else:
-            app_settings.set_value(mirrorchyan.CDK_KEY, key)
-            result = mirrorchyan.check_cdk(key)
-            if result["ok"]:
-                flash("已改用国内渠道，CDK 有效" + (f"，到 {result['expires']} 到期" if result["expires"] else ""), "ok")
-            else:
-                flash(f"CDK 已保存，但没核对通过：{result['error']}", "error")
-    else:
-        flash("已改用国内渠道（Mirror酱）" if choice == "cn" else "已改用国际渠道", "ok")
-    return redirect(url_for("settings") + "#h-update")
+            return setting_saved("没有保存：CDK 的格式不对（不能有空格，最长 128 个字符）", error=True, anchor="#h-update")
+        app_settings.set_value(mirrorchyan.CDK_KEY, key)
+        result = mirrorchyan.check_cdk(key)
+        if result["ok"]:
+            return setting_saved("已改用国内渠道，CDK 有效" + (f"，到 {result['expires']} 到期" if result["expires"] else ""),
+                                 anchor="#h-update", reload=True)
+        return setting_saved(f"CDK 已保存，但没核对通过：{result['error']}", error=True, anchor="#h-update", reload=True)
+    return setting_saved("已改用国内渠道（Mirror酱）" if choice == "cn" else "已改用国际渠道", anchor="#h-update")
 
 
 @app.post("/update/mirror-notice-off")
@@ -2148,19 +2173,16 @@ def rename_account():
     target = next((a for a in storage.accounts(db())
                    if a["confirmed"] and str(a["id"]) == request.form.get("account", "")), None)
     if target is None:
-        flash("没有保存：账号不存在", "error")
-        return redirect(url_for("settings"))
+        return setting_saved("没有保存：账号不存在", error=True)
     name = " ".join(request.form.get("display_name", "").split())
     if len(name) > ACCOUNT_DISPLAY_NAME_MAX:
-        flash(f"没有保存：展示名最多 {ACCOUNT_DISPLAY_NAME_MAX} 个字符", "error")
-        return redirect(url_for("settings"))
+        return setting_saved(f"没有保存：展示名最多 {ACCOUNT_DISPLAY_NAME_MAX} 个字符", error=True)
+    # 改了就存：页面重新打开（账号标题、侧边栏切换账号的下拉框都换成新的名字）
     if not name or name == target["name"]:
         set_account_display_name(target["id"], None)
-        flash(f"已恢复使用识别名 {target['name']}", "ok")
-    else:
-        set_account_display_name(target["id"], name)
-        flash(f"账号展示名已改为 {name}；识别和战绩匹配仍使用游戏里的名字", "ok")
-    return redirect(url_for("settings"))
+        return setting_saved(f"已恢复使用识别名 {target['name']}", reload=True)
+    set_account_display_name(target["id"], name)
+    return setting_saved(f"账号展示名已改为 {name}；识别和战绩匹配仍使用游戏里的名字", reload=True)
 
 
 @app.post("/accounts/delete")

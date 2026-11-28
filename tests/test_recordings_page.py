@@ -668,7 +668,7 @@ def settings_checks(client, token, base):
         out[f"保存位置不是完整路径：不保存，\"更改保存位置\"展开着，填的留在框里，原因写在框下面（{said}）"] = (
             said.startswith("alert:请写完整的路径") and app_settings.get("recording_dir") is None
             and re.search(r'<details class="move-data" id="rec-folder"\s+open>', box) is not None
-            and 'name="folder" value="录像"' in box and 'aria-describedby="rec-note-folder"' in box)
+            and 'name="folder" value="录像"' in box and 'aria-describedby="rec-note-folder rec-folder-status"' in box)
         _, said = note(client, "/settings/recording/folder", {"folder": str(panel_recordings.EXE_DIR / "录像")}, token)
         out[f"保存位置在程序文件夹里：不保存（{said}）"] = (
             "程序文件夹" in said and app_settings.get("recording_dir") is None)
@@ -682,6 +682,36 @@ def settings_checks(client, token, base):
         out[f"改回默认位置（{said}）"] = (
             app_settings.get("recording_dir") is None and said.startswith("status:改回默认位置了")
             and "改回默认位置（" not in box)
+        # 设置页改了就存（2026-11-28 用户要的：去掉"保存"按钮）：脚本带 X-Evo-Fetch 提交，回 JSON，结果写在那一项下面；
+        # 硬盘上限、保存位置存好了页面重新打开（reload：画质下面"能存几局"、上面显示的路径跟着变），画质不用
+        fetch = {"X-Evo-Fetch": "1"}
+
+        def quick(path, data):
+            r = client.post(path, data={**data, "token": token}, headers=fetch)
+            return r.status_code, r.get_json()
+        page = client.get("/settings").get_data(as_text=True)
+        box = section(page)
+        shown = re.sub(r"<noscript>.*?</noscript>", "", box, flags=re.S)
+        forms = re.findall(r'<form [^>]*id="(rec-quality|rec-limit-form|rec-folder-form)"[^>]*data-autosave', box, re.S)
+        results = [quick("/settings/recording/quality", {**good, "fps": "60"}), quick("/settings/recording/quality", {**good, "size": "4k"}),
+                   quick("/settings/recording/limit", {"gb": "40"}), quick("/settings/recording/limit", {"gb": "0.5"}),
+                   quick("/settings/recording/folder", {"folder": "录像"})]
+        out[f"录像一栏改了就存：看不到'保存'按钮；画质存了不刷新、硬盘上限存了刷新、乱填的回 400 写原因（{[r[0] for r in results]}）"] = (
+            ">保存</button>" not in shown and sorted(forms) == ["rec-folder-form", "rec-limit-form", "rec-quality"]
+            and 'data-autosave-done="rec-folder-saved"' in box and 'id="rec-folder-saved"' in box
+            and results[0] == (200, {"ok": True, "text": "保存了：从下一局开始按这个录", "reload": False})
+            and results[1][0] == 400 and results[1][1]["text"].startswith("没保存")
+            and results[2] == (200, {"ok": True, "text": "保存了", "reload": True})
+            and results[3][0] == 400 and results[3][1]["text"].startswith("没保存")
+            and results[4][0] == 400 and results[4][1]["text"].startswith("请写完整的路径")
+            and app_settings.get("recording_fps") == 60 and app_settings.get("recording_limit_gb") == 40
+            and app_settings.get("recording_dir") is None)
+        moved = quick("/settings/recording/folder", {"folder": str(elsewhere)})
+        same = quick("/settings/recording/folder", {"folder": str(elsewhere)})
+        out[f"保存位置改了就存：换了刷新页面（结果写在'保存位置'那一行），没变不刷新（{moved[1]['text'][:20]}…）"] = (
+            moved[0] == 200 and moved[1]["reload"] is True and moved[1]["text"].startswith("保存了")
+            and same == (200, {"ok": True, "text": "保存位置没变", "reload": False}) and app_settings.get("recording_dir") == str(elsewhere))
+        client.post("/settings/recording/folder", data={"reset": "1", "token": token})
         shutil.rmtree(elsewhere, ignore_errors=True)
 
         out.update(highlight_settings_checks(client, token))

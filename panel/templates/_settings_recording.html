@@ -1,6 +1,7 @@
 {# 设置页的"录像"一栏（2026-11-20；panel_recordings.py 的 settings_view 和 /settings/recording…，规则见 docs/面板.md"设置页：录像"）。
    开关默认关（原则 2）；打开以后才显示画质、硬盘上限、保存位置。改了从下一局开始生效。
-   保存的结果写在那一项下面（rec.note，只显示一次），保存完跳回这一栏（#h-video），页面最上面的提示看不到。
+   改了就存（2026-11-28 用户要的：去掉"保存"按钮，settings.html 的 data-autosave），结果写在那一项下面、不刷新页面；
+   开关、"重新检测"这类按钮照旧提交，结果写在那一项下面（rec.note，只显示一次），跳回这一栏（#h-video）。
    找不到 ffmpeg、录像也没开着时整栏不显示（rec.shown）：正式版不带 ffmpeg，只有测试版（0.7.0b，实验功能）有这一栏 #}
 {% set rec = rec_view if rec_view is defined else recording_settings() %}{# settings.html 已经取过（分类栏要知道显示不显示） #}
 {% from "_rec_icons.html" import ev_icon %}
@@ -91,8 +92,8 @@
     </div>
   </form>
 
-  {# 画质：四项一起保存；下面那一行随选的变（estimates 里先算好了每种组合，脚本只是查表） #}
-  <form method="post" action="{{ url_for('recordings.save_quality') }}" class="rec-group" id="rec-quality"
+  {# 画质：几项一起提交，改了哪一项都马上存（settings.html 的 data-autosave，2026-11-28）；下面那一行随选的变（estimates 里先算好了每种组合，脚本只是查表） #}
+  <form method="post" action="{{ url_for('recordings.save_quality') }}" class="rec-group" id="rec-quality" data-autosave
         data-estimates='{{ rec.estimates | tojson }}' data-quality-labels='{{ rec.quality_labels | tojson }}'>
     <input type="hidden" name="token" value="{{ token }}">
     <div class="setting">
@@ -152,8 +153,9 @@
       <div class="setting-text">
         <div class="setting-desc" id="rec-estimate" aria-live="polite">{{ rec.estimate or '' }}</div>
         {{ note(rec, "quality") }}
+        <div class="setting-desc autosave-status" id="rec-quality-status" data-autosave-status role="status" aria-live="polite"></div>
       </div>
-      <button type="submit" class="btn" aria-describedby="rec-estimate">保存</button>
+      <noscript><button type="submit" class="btn">保存</button></noscript>
     </div>
   </form>
 
@@ -193,18 +195,19 @@
     </form>
   </div>
 
-  <form method="post" action="{{ url_for('recordings.save_limit') }}" class="setting rec-group">
+  <form method="post" action="{{ url_for('recordings.save_limit') }}" class="setting rec-group" id="rec-limit-form" data-autosave>
     <input type="hidden" name="token" value="{{ token }}">
     <div class="setting-text">
       <label class="setting-name" for="rec-limit">硬盘上限</label>
-      <div class="setting-desc">当前有 <span class="num">{{ rec.count }}</span> 个录像，共 <span class="num">{{ rec.used }}</span>{% if rec.free %}，{{ rec.free }}{% endif %}。超过上限时，录完一局从最旧的删起</div>
+      <div class="setting-desc" id="rec-limit-desc">当前有 <span class="num">{{ rec.count }}</span> 个录像，共 <span class="num">{{ rec.used }}</span>{% if rec.free %}，{{ rec.free }}{% endif %}。超过上限时，录完一局从最旧的删起</div>
       {{ note(rec, "limit") }}
+      <div class="setting-desc autosave-status" id="rec-limit-status" data-autosave-status role="status" aria-live="polite"></div>
     </div>
     <div class="setting-actions inline rec-limit">
       <input type="number" id="rec-limit" name="gb" value="{{ rec.limit }}" min="{{ rec.limit_range[0] }}" max="{{ rec.limit_range[1] }}"
-             step="any" inputmode="decimal" required>
+             step="any" inputmode="decimal" required aria-describedby="rec-limit-desc rec-limit-status">
       <span class="rec-unit" aria-hidden="true">GB</span>
-      <button type="submit" class="btn">保存</button>
+      <noscript><button type="submit" class="btn">保存</button></noscript>
     </div>
   </form>
 
@@ -215,6 +218,7 @@
       <div class="setting-name">保存位置</div>
       <div class="setting-path">{{ rec.folder }}</div>
       {% if not folder_failed %}{{ note(rec, "folder") }}{% endif %}
+      <div class="setting-desc autosave-status" id="rec-folder-saved" data-autosave-status role="status" aria-live="polite"></div>
     </div>
     <div class="setting-actions">
       <form method="post" action="{{ url_for('recordings.show') }}">
@@ -227,16 +231,21 @@
   <details class="move-data" id="rec-folder" {{ 'open' if folder_failed }}>
     <summary>更改保存位置…</summary>
     <p class="setting-desc">已经录好的不会搬过去，还留在原来的地方。</p>
-    <form method="post" action="{{ url_for('recordings.save_folder') }}" class="move-form">
+    {# 改了就存（2026-11-28）："浏览…"选好、粘贴、填完按回车或点别处；存好了页面重新打开，结果写在上面"保存位置"那一行（rec-folder-saved），
+       不能用写在输入框下面 #}
+    <form method="post" action="{{ url_for('recordings.save_folder') }}" class="move-form" id="rec-folder-form" data-autosave
+          data-autosave-done="rec-folder-saved">
       <input type="hidden" name="token" value="{{ token }}">
       <label class="label" for="rec-folder-input">存到哪个文件夹</label>
       <div class="move-input">
         <input type="text" id="rec-folder-input" name="folder" value="{{ rec.note.chosen if folder_failed and rec.note.chosen else '' }}"
-               placeholder="比如 D:\Evo 录像" autocomplete="off" spellcheck="false" {% if folder_failed %}aria-describedby="rec-note-folder"{% endif %}>
+               placeholder="比如 D:\Evo 录像" autocomplete="off" spellcheck="false"
+               aria-describedby="{{ 'rec-note-folder ' if folder_failed }}rec-folder-status">
         {% if in_app %}<button type="button" class="btn" data-pick-folder>浏览…</button>{% endif %}
-        <button type="submit" class="btn">保存</button>
+        <noscript><button type="submit" class="btn">保存</button></noscript>
       </div>
       {% if folder_failed %}{{ note(rec, "folder") }}{% endif %}
+      <div class="setting-desc autosave-status" id="rec-folder-status" data-autosave-status role="status" aria-live="polite"></div>
     </form>
     {% if rec.custom_folder %}
     <form method="post" action="{{ url_for('recordings.save_folder') }}" class="rec-reset">

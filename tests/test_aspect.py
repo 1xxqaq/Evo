@@ -269,6 +269,11 @@ def panel_checks():
         and "游戏画面比例已改成" in saved.get_data(as_text=True))
     out["不认识的值（21:9）：拒绝"] = client.post("/settings/game-aspect", data={"token": token, "aspect": "21:9"}).status_code == 400
     out["没带口令：拒绝"] = client.post("/settings/game-aspect", data={"aspect": "auto"}).status_code != 302
+    quick = client.post("/settings/game-aspect", data={"token": token, "aspect": "16:9"}, headers={"X-Evo-Fetch": "1"})
+    out["设置页改了就存（X-Evo-Fetch，2026-11-28）：回 JSON、不跳页面，结果写在这一行下面"] = (
+        re.search(r'id="aspect-form" data-autosave', page) is not None and 'id="aspect-status"' in page
+        and quick.status_code == 200 and quick.get_json() == {"ok": True, "text": "已保存：正在记录的话，几秒内就按新的比例识别", "reload": False}
+        and app_settings.get(game_aspect.SETTING_KEY) == "16:9")
     app_settings.set_value(game_aspect.SETTING_KEY, "auto")
     VIDEO_CONFIG.unlink()
     page = client.get("/settings").get_data(as_text=True)

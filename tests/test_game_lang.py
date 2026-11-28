@@ -185,6 +185,12 @@ def panel_checks():
     refused = client.post("/settings/game-language", data={"token": token, "language": "ja"}).status_code
     out["not_ready"] = refused == 400 and app_settings.get(game_lang.SETTING_KEY) == "zh-CN"
     out["no_token"] = client.post("/settings/game-language", data={"language": "auto"}).status_code != 302
+    # 设置页改了就存（2026-11-28，去掉"保存"按钮）：脚本带 X-Evo-Fetch 提交，回 JSON，结果写在那一行下面
+    page = client.get("/settings").get_data(as_text=True)
+    quick = client.post("/settings/game-language", data={"token": token, "language": "en"}, headers={"X-Evo-Fetch": "1"})
+    out["autosave"] = bool(re.search(r'id="language-form" data-autosave', page) and 'id="language-status"' in page
+                           and quick.status_code == 200 and quick.get_json()["ok"] is True
+                           and quick.get_json()["text"].startswith("已保存") and app_settings.get(game_lang.SETTING_KEY) == "en")
     client.post("/settings/game-language", data={"token": token, "language": "auto"})
     out["back_auto"] = app_settings.get(game_lang.SETTING_KEY) == "auto"
     return out
