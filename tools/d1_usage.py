@@ -1,7 +1,8 @@
-"""看 Cloudflare D1 每天读写了多少行、哪几句读写得最多（排查"D1 额度快用完"的提醒用）：问 Cloudflare 的统计接口
-（GraphQL Analytics API），不查数据库本身，一行都不占 D1 的额度。只在开发电脑上用，要 wrangler（已经 wrangler login）。
+"""看 Cloudflare D1 每天读写了多少行、哪几句读写得最多（看用量、排查突然变多）：问 Cloudflare 的统计接口
+（GraphQL Analytics API），不查数据库本身，一行都不读。只在开发电脑上用，要 wrangler（已经 wrangler login）。
 
-免费额度是整个 Cloudflare 账号共用的：一天读 500 万行、写 10 万行，UTC 0 点重算（见 docs/底座.md"汇总怎么算、读多少行"）。
+2026-11-28 起是 Workers 付费版：整个账号每月含读 250 亿行、写 5000 万行，计费周期从每月 28 号算起，超了按量收钱
+（那以前是免费版，一天读 500 万行、写 10 万行，超了停到 UTC 0 点；见 docs/底座.md"汇总怎么算、读多少行"）。
 统计有几分钟延迟：刚跑完的查询要过一会儿才算进去。按查询分的数字是抽样估的（只跑过一两次的会多算），每天的总数是准的。
 
 用法：python tools/d1_usage.py                         最近 14 天每天读写多少（UTC 日期）
@@ -20,7 +21,8 @@ import subprocess
 import sys
 import urllib.request
 
-READ_LIMIT, WRITE_LIMIT = 5_000_000, 100_000  # 免费版每天的额度
+READ_INCLUDED, WRITE_INCLUDED = 25_000_000_000, 50_000_000  # 付费版每月含的量（2026-11-28 起）
+PERIOD_DAY = 28  # 计费周期从每月几号开始（11-28 开通的付费版）
 API = "https://api.cloudflare.com/client/v4/graphql"
 CONFIG = os.path.join(os.environ.get("APPDATA", ""), "xdg.config", ".wrangler", "config", "default.toml")
 
@@ -51,19 +53,29 @@ def ask(token, query, variables):
     return body["data"]["viewer"]["accounts"][0]
 
 
-def by_day(account, token, days):
-    today = dt.datetime.now(dt.timezone.utc).date()
-    rows = ask(token, """query($a:String!,$f:Date!,$t:Date!){viewer{accounts(filter:{accountTag:$a}){
+def daily(account, token, start, end):
+    return ask(token, """query($a:String!,$f:Date!,$t:Date!){viewer{accounts(filter:{accountTag:$a}){
       d1AnalyticsAdaptiveGroups(limit:1000,filter:{date_geq:$f,date_leq:$t},orderBy:[date_ASC]){
         sum{readQueries writeQueries rowsRead rowsWritten} dimensions{date}}}}}""",
-               {"a": account, "f": (today - dt.timedelta(days=days - 1)).isoformat(), "t": today.isoformat()})
-    print(f"{'日期(UTC)':<11}{'读的行数':>12}{'占额度':>7}{'写的行数':>10}{'占额度':>7}{'读查询':>8}{'写查询':>8}")
-    for r in rows["d1AnalyticsAdaptiveGroups"]:
+               {"a": account, "f": start.isoformat(), "t": end.isoformat()})["d1AnalyticsAdaptiveGroups"]
+
+
+def by_day(account, token, days):
+    today = dt.datetime.now(dt.timezone.utc).date()
+    print(f"{'日期(UTC)':<11}{'读的行数':>12}{'写的行数':>10}{'读查询':>8}{'写查询':>8}")
+    for r in daily(account, token, today - dt.timedelta(days=days - 1), today):
         s = r["sum"]
-        print(f"{r['dimensions']['date']:<12}{s['rowsRead']:>12,}{s['rowsRead'] / READ_LIMIT:>8.0%}"
-              f"{s['rowsWritten']:>11,}{s['rowsWritten'] / WRITE_LIMIT:>8.0%}{s['readQueries']:>9}{s['writeQueries']:>9}")
+        print(f"{r['dimensions']['date']:<12}{s['rowsRead']:>12,}{s['rowsWritten']:>11,}"
+              f"{s['readQueries']:>9}{s['writeQueries']:>9}")
+    # 这个计费周期到现在（按 UTC 日期算，和 Cloudflare 账单可能差几个小时）
+    start = today.replace(day=PERIOD_DAY) if today.day >= PERIOD_DAY else \
+        (today.replace(day=1) - dt.timedelta(days=1)).replace(day=PERIOD_DAY)
+    period = daily(account, token, start, today)
+    read = sum(r["sum"]["rowsRead"] for r in period)
+    written = sum(r["sum"]["rowsWritten"] for r in period)
     now = dt.datetime.now(dt.timezone.utc)
-    print(f"\n现在 UTC {now:%H:%M}（今天那一行还在涨），额度在 UTC 0 点重算")
+    print(f"\n现在 UTC {now:%H:%M}（今天那一行还在涨）。这个计费周期（{start} 起）：读 {read:,} 行"
+          f"（含量的 {read / READ_INCLUDED:.2%}），写 {written:,} 行（含量的 {written / WRITE_INCLUDED:.1%}）")
 
 
 def by_hour(account, token, day):
