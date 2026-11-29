@@ -546,6 +546,15 @@ def settings_checks(client, token, base):
         tried.clear()
         client.get("/settings")
         out["记住了就不再检测（打开设置页不跑 ffmpeg）"] = tried == []
+        win11_box = box
+        recorder.window_capture_has_border = lambda build=None: True
+        try:
+            win10_box = section(client.get("/settings").get_data(as_text=True))
+        finally:
+            recorder.window_capture_has_border = lambda build=None: False
+        out["Windows 10：开关下面写明有黄框、已自动改用桌面复制（用户写的原文）；Windows 11 不写"] = (
+            panel_recordings.WIN10_NOTE in win10_box and "黄色边框" not in win11_box
+            and panel_recordings.WIN10_NOTE == "你当前的系统为 Windows 10，使用游戏窗口录制会导致出现黄色边框，已自动使用桌面复制的录制策略。")
         codec = re.findall(r'<option value="av1"[^>]*>[^<]*</option>', box)
         why = re.findall(r'id="rec-codec-why">([^<]*)<', box)
         out[f"H.264、AV1 两种（AV1 2026-11-26 加回来）：显示编码格式那一项，这台电脑的显卡编不了的 AV1 不能选（{codec}），"

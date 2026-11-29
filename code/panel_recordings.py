@@ -96,6 +96,8 @@ def check_sources():
         return tuple(s for s in CHECK_SOURCES if s != "screen")
     return CHECK_SOURCES
 DRIVER_TOO_OLD = "NVIDIA 显卡驱动太旧，请更新至 {} 以上，更新以后请点击重新检测"  # 2026-11-28 用户定的说法
+# Windows 10 上录像改用桌面复制（recorder.window_capture_has_border，2026-11-29）：开着录像时写在开关下面（用户写的原文）
+WIN10_NOTE = "你当前的系统为 Windows 10，使用游戏窗口录制会导致出现黄色边框，已自动使用桌面复制的录制策略。"
 NO_ENCODER = "这台电脑上没有能用的显卡硬件编码器（NVIDIA、AMD、Intel 的都试过了），录不了"
 SIZE_NAMES = {"native": "原画面", "1080p": "1080p（推荐）", "720p": "720p"}
 QUALITY_NAMES = {"best": "很高", "high": "高", "standard": "标准（推荐）", "small": "省空间", recorder.CUSTOM: "自定义"}
@@ -660,6 +662,7 @@ def settings_view():
         "shown": bool(ffmpeg) or enabled,  # 正式版不带 ffmpeg：没开着就整栏不显示（开着时照样显示，能关掉）
         "enabled": enabled, "blocked": blocked,
         "encoder": f"{family_name(encoder)} 显卡" if encoder else None,
+        "win10_note": WIN10_NOTE if recorder.window_capture_has_border() else None,
         "recheck": bool(blocked and ffmpeg),  # 检测不过：开关下面放"重新检测"按钮
         "sizes": [{"value": k, "name": SIZE_NAMES.get(k, k)} for k in rules["sizes"]],
         "fps": rules["fps"],

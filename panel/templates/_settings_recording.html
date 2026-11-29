@@ -16,6 +16,7 @@
     <div class="setting-text">
       <div class="setting-name" id="rec-name">录下每一局</div>
       {% if rec.encoder and rec.enabled %}<div class="setting-desc">这台电脑用 {{ rec.encoder }}编码</div>{% endif %}
+      {% if rec.win10_note and rec.enabled %}<div class="setting-desc">{{ rec.win10_note }}</div>{% endif %}{# Windows 10 上改用桌面复制（2026-11-29） #}
       {% if rec.blocked %}<div class="setting-desc update-hint" id="rec-blocked">{{ rec.blocked }}</div>{% endif %}
       {% if rec.recheck %}{# 检测不过时（2026-11-28）：玩家更新了驱动以后点，重新检测显卡硬件编码器（panel_recordings.recheck） #}
       <form method="post" action="{{ url_for('recordings.recheck') }}" class="rec-recheck" data-busy="正在检测…">
