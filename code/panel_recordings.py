@@ -36,6 +36,7 @@
 import atexit
 import ctypes
 import json
+import logging
 import os
 import re
 import shutil
@@ -55,6 +56,10 @@ import modes
 import recorder
 import storage
 from paths import DATA_DIR, EXE_DIR
+
+# 写进数据文件夹的 logs/evo.log（evo_app 设好的）。不用 Flask 的 current_app.logger：它只输出到控制台，安装版没有控制台，
+# 写了等于没写（2026-11-29：5060 的玩家升到 0.7.5 检测不过，发来的 evo.log 里看不到原因）
+log = logging.getLogger("evo")
 
 bp = Blueprint("recordings", __name__)
 EVENTS = {  # 事件 → (显示名, 样式)：颜色以外还写着名字（时间轴上悬停、下面的列表），不只靠颜色分
@@ -511,7 +516,7 @@ def show():
                 os.startfile(path.parent)
                 flash("已打开录像所在文件夹，但 Windows 未能选中该文件。", "error")
     except OSError:
-        current_app.logger.warning("无法打开录像位置", exc_info=True)
+        log.warning("录像：打不开录像位置", exc_info=True)
         flash("无法打开录像位置，请检查录像保存目录是否可用。", "error")
     return redirect(back)
 
@@ -526,22 +531,39 @@ def check_encoders(ffmpeg):
     """检测这台电脑上每种编码格式能用的硬件编码器，记进设置里。和录的时候走同一条路：抓到的画面在显卡里
     （CHECK_SOURCES 第一个抓得到的），重复成 20 帧交给编码器（recorder.pick_encoder）。每次都重新试（玩家可能刚更新了驱动）。
     2026-11-28 以前只用内存里的测试画面：N 卡那一项没过时，锐龙核显的 AMF 收内存里的画面过得了，设置页就说"AMD 显卡"，
-    真录的时候 AMF 用不了 N 卡上的画面，一局也录不了（docs/录屏实测.md 最后一节）。"""
+    真录的时候 AMF 用不了 N 卡上的画面，一局也录不了（docs/录屏实测.md 最后一节）。
+    每次检测都在 evo.log 里写一行（check_log_text）：玩家说检测不过时，发来日志就看得出用的什么画面、ffmpeg 报了什么。"""
     rules = recorder.load_rules()
     recorder.forget_encoders(ffmpeg)
     sources = check_sources()
-    source = next((s for s in sources[:-1] if recorder.capture_size(ffmpeg, recorder.Options(source=s), rules)[0]),
-                  sources[-1])
+    source, size, skipped = sources[-1], None, []
+    for one in sources[:-1]:
+        size, why = recorder.capture_size(ffmpeg, recorder.Options(source=one), rules)
+        if size:
+            source = one
+            break
+        skipped.append(f"{one} 抓不到（{why}）")
     found = {"ffmpeg": ffmpeg, "version": CHECK_VERSION, "source": source, "why": None}
     for codec in rules["encoders"]:
         found[codec] = recorder.pick_encoder(ffmpeg, recorder.Options(source=source, codec=codec), rules)
+    errors = recorder.encoder_errors(ffmpeg, recorder.Options(source=source, codec=recorder.FALLBACK_CODEC))
     if not found.get(recorder.FALLBACK_CODEC):
-        errors = recorder.encoder_errors(ffmpeg, recorder.Options(source=source, codec=recorder.FALLBACK_CODEC))
         driver = recorder.nvenc_driver_needed(errors)
         found["why"] = DRIVER_TOO_OLD.format(driver) if driver else None
-        current_app.logger.warning("录像：%s（检测用的画面：%s）", recorder.no_encoder_text(errors), source)
+    (log.info if found.get(recorder.FALLBACK_CODEC) else log.warning)(check_log_text(found, rules, size, skipped, errors))
     app_settings.set_value(CHECK_KEY, found)
     return found
+
+
+def check_log_text(found, rules, size, skipped, errors):
+    """检测完记进 evo.log 的一行：用的什么画面（多大、前面哪种抓不到）、每种编码格式用哪个编码器；
+    H.264 也不能用时接上 recorder.no_encoder_text（认得出的原因、每个编码器 ffmpeg 的报错）。"""
+    where = found["source"] + (f" {size[0]}×{size[1]}" if size else "")
+    head = f"录像：检测显卡硬件编码器（用的画面：{where}" + ("；" + "；".join(skipped) if skipped else "") + "）："
+    picked = "、".join(f"{CODEC_NAMES.get(c, c)} 用 {found.get(c) or '不能用'}" for c in rules["encoders"])
+    if found.get(recorder.FALLBACK_CODEC):
+        return head + picked
+    return head + recorder.no_encoder_text(errors)
 
 
 def encoders(ffmpeg, run=False):

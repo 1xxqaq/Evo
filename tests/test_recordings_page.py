@@ -23,6 +23,7 @@
 
 import html
 import json
+import logging
 import re
 import shutil
 import sys
@@ -777,6 +778,13 @@ def encoder_check_checks(client, token):
             return 0, ""
         return 1, AMF_ON_NVIDIA if encoder.endswith("_amf") else "[h264_qsv @ 01] Error creating a MFX session: -9."
     recorder.run_ffmpeg = fake_run
+    # 检测的结果要写进 evo.log（2026-11-29：以前写进 Flask 的 logger，安装版里看不到）：接住 "evo" 这个 logger 写的
+    evo_log, lines = logging.getLogger("evo"), []
+    catcher = logging.Handler()
+    catcher.emit = lambda record: lines.append((record.levelname, record.getMessage()))
+    old_level = evo_log.level
+    evo_log.addHandler(catcher)
+    evo_log.setLevel(logging.INFO)
     try:
         app_settings.set_value("recording_enabled", False)
         # 2026-11-28 以前用内存画面检测、把 N 卡说成 AMD 的结果：不算（没开录像时打开设置页不跑 ffmpeg）
@@ -792,6 +800,11 @@ def encoder_check_checks(client, token):
             said == "alert:打不开：NVIDIA 显卡驱动太旧，请更新至 531.61 以上，更新以后请点击重新检测"
             and app_settings.get("recording_enabled") is not True and check.get("h264") is None
             and tried_on == {"gfxcapture"} and all("loop=loop=19:size=1" in g for g in graphs))
+        said_log = lines[-1] if lines else ("", "")
+        out[f"检测不过：evo.log 里写一行，有用的画面和大小、原因、ffmpeg 的原话（{said_log}）"] = (
+            said_log[0] == "WARNING" and "用的画面：screen 2560×1440" in said_log[1]
+            and "NVIDIA 显卡驱动太旧，要 531.61 以上" in said_log[1]
+            and "minimum required Nvidia driver for nvenc is 531.61" in said_log[1] and "@ 0000" not in said_log[1])
         blocked = re.findall(r'id="rec-blocked">([^<]*)<', box)
         switch = re.findall(r'<button type="submit" class="switch"[^>]*aria-labelledby="rec-name"[^>]*>', box)
         out[f"开关下面写原因（{blocked}），开关不能点，下面有\"重新检测\"按钮（点了显示\"正在检测…\"）"] = (
@@ -808,6 +821,9 @@ def encoder_check_checks(client, token):
             said == "status:检测通过：这台电脑用 NVIDIA 显卡编码，可以打开录像了"
             and (app_settings.get(panel_recordings.CHECK_KEY) or {}).get("h264") == "h264_nvenc"
             and "rec-blocked" not in box and "重新检测</button>" not in box and bool(switch) and "disabled" not in switch[0])
+        said_log = lines[-1] if lines else ("", "")
+        out[f"检测通过：evo.log 里也写一行，每种格式用哪个编码器（{said_log}）"] = said_log == (
+            "INFO", "录像：检测显卡硬件编码器（用的画面：screen 2560×1440）：H.264 用 h264_nvenc、AV1 用 av1_nvenc")
         _, said = note(client, "/settings/recording", {"on": "1"}, token)
         out[f"然后就能打开（{said}）"] = said.startswith("status:打开了") and app_settings.get("recording_enabled") is True
         # N 卡、AMD、Intel 都用不了、报错里没有认得出的原因：照旧的说法
@@ -819,6 +835,8 @@ def encoder_check_checks(client, token):
             said == "alert:打不开：这台电脑上没有能用的显卡硬件编码器"
             and panel_recordings.NO_ENCODER in box and ">重新检测</button>" in box)
     finally:
+        evo_log.removeHandler(catcher)
+        evo_log.setLevel(old_level)
         recorder.find_ffmpeg, recorder.capture_size, recorder.run_ffmpeg = real_find, real_grab, real_run
         recorder.forget_encoders("ffmpeg.exe")
         app_settings.set_value(panel_recordings.CHECK_KEY, None)
