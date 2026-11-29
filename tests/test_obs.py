@@ -569,6 +569,8 @@ def panel_checks(tmp):
             and '<option value="obs" >OBS</option>' in evo_box
             and bad.status_code == 400 and chose.status_code == 200 and chose.get_json()["reload"] is True
             and app_settings.get("recording_strategy") == "obs")
+        out["选 Evo 时录制策略下面提示：不稳定就选 OBS（2026-11-29 用户要的）"] = (
+            "如果出现不稳定的情况，请选择 OBS 方案" in evo_box and 'aria-describedby="rec-evo-desc"' in evo_box)
         r = client.post("/settings/recording", data={"token": token, "on": "1"})
         out[f"选 OBS 时打开录像：不检测显卡编码器（没有编码器也能开，{tried}）"] = (
             r.status_code == 302 and app_settings.get("recording_enabled") is True and tried == [])
@@ -576,7 +578,8 @@ def panel_checks(tmp):
         out["选 OBS：画质、声音、麦克风那几项不显示，写着在 OBS 里设置；OBS 的状态（还没读取）、'从 OBS 读取'按钮；硬盘上限、保存位置、剪高光还在"] = (
             'id="rec-size"' not in box and 'id="rec-audio"' not in box and 'id="rec-mic-form"' not in box
             and "画质、声音和其他参数请直接在 OBS 里设置" in box and "还没读取 OBS 的设置" in box and ">从 OBS 读取</button>" in box
-            and 'id="rec-limit"' in box and "保存位置" in box and 'id="rec-highlights"' in box)
+            and 'id="rec-limit"' in box and "保存位置" in box and 'id="rec-highlights"' in box
+            and "请选择 OBS 方案" not in box)
 
         def read():
             r = client.post("/settings/recording/obs/read", data={"token": token}, follow_redirects=True)

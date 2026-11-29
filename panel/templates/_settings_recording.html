@@ -46,6 +46,9 @@
     <input type="hidden" name="token" value="{{ token }}">
     <div class="setting-text">
       <label class="setting-name" for="rec-strategy">录制策略</label>
+      {% if rec.strategy == 'evo' %}{# 2026-11-29 用户要的：选 Evo 时提示可以换 OBS #}
+      <div class="setting-desc" id="rec-evo-desc">如果出现不稳定的情况，请选择 OBS 方案</div>
+      {% endif %}
       {% if rec.strategy == 'obs' %}
       <div class="setting-desc" id="rec-obs-desc">使用自己的 OBS 软件录制：画质、声音和其他参数请直接在 OBS 里设置</div>{# 2026-11-29 用户改的说法 #}
       <div class="setting-desc {{ 'rec-saved' if rec.obs.ok else 'update-hint' }}" id="rec-obs-status">{{ rec.obs.text }}</div>
@@ -53,7 +56,7 @@
       {{ note(rec, "strategy") }}
       <div class="setting-desc autosave-status" id="rec-strategy-status" data-autosave-status role="status" aria-live="polite"></div>
     </div>
-    <select id="rec-strategy" name="strategy"{% if rec.strategy == 'obs' %} aria-describedby="rec-obs-desc rec-obs-status"{% endif %}>
+    <select id="rec-strategy" name="strategy" aria-describedby="{{ 'rec-obs-desc rec-obs-status' if rec.strategy == 'obs' else 'rec-evo-desc' }}">
       {% for one in rec.strategies %}<option value="{{ one.value }}" {{ 'selected' if one.value == rec.strategy }}>{{ one.name }}</option>{% endfor %}
     </select>
     <noscript><button type="submit" class="btn">保存</button></noscript>
