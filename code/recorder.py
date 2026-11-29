@@ -10,7 +10,8 @@
 怎么录（2026-11-19、20 实测定的，踩过的坑见 docs/录屏实测.md）：
 - 抓画面：默认 Windows Graphics Capture 只抓 Apex 的窗口（ffmpeg 的 gfxcapture，抓的时候就能缩放）；抓不到换桌面复制
   （ddagrab，只能录原画面）。两种都是 Windows 的被动接口，不碰游戏（原则 1）。Apex 的窗口由 find_window 按进程号找，
-  只问 Windows 窗口归哪个进程，不打开游戏进程
+  只问 Windows 窗口归哪个进程，不打开游戏进程。Windows 10 上直接用桌面复制（window_capture_has_border：
+  Windows Graphics Capture 在被抓的窗口外面画的黄框 Windows 10 关不掉，2026-11-29 群友反馈）
 - 编码：显卡硬件编码（NVENC / AMF / QSV），画面不出显卡；没有硬件编码器就不录。AMD 的 AMF 要能读抓到的纹理，
   精简版 ffmpeg 补了一行（tools/build_ffmpeg.py 的 PATCHES，2026-11-28；没补的 ffmpeg 上 A 卡录不了）。H.264（默认）或 AV1（2026-11-26 加回来，
   RTX 40、RX 7000、Arc 及以后的显卡才编得了，选了编不了时改用 H.264）。开 B 帧（config 的 b_frames，
@@ -35,6 +36,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import time
 from ctypes import wintypes
 from dataclasses import asdict, dataclass, field
@@ -47,6 +49,10 @@ import process_info
 
 CONFIG_NAME = "recording.json"
 FALLBACK_CODEC = "h264"  # 选的编码格式这台电脑编不了时改用它（哪里都能放）
+# Windows Graphics Capture 抓的时候，Windows 在被抓的窗口（或屏幕）外面画一圈黄框，告诉用户正在被录。从这个版本号起
+# （Windows 11 都是）程序能关掉它，ffmpeg 的 gfxcapture 默认就关；Windows 10（最高 19045）关不掉，玩家打游戏时一直看得到
+# （2026-11-29 群友反馈，用户选了 Windows 10 上改用桌面复制：没有黄框，抓整个主屏幕，不能在抓的时候缩放）
+BORDERLESS_BUILD = 20348
 CUSTOM = "custom"  # 画质"自定义"：按玩家选的码率（kbps）录（2026-11-28）
 WORK_DIR_NAME = "_recording"  # 录的时候的分段文件放在录像文件夹里的这个子文件夹（结束后删掉）
 # 每种编码格式的分段文件写成什么（没写的 .ts）。AV1 写 MKV：ffmpeg 的 TS 读写里没有 AV1（2026-11-20 看源码）。
@@ -183,6 +189,11 @@ def find_window(pid):
 
     _user32.EnumWindows(_ENUM_PROC(visit), 0)
     return max(found)[1] if found else None
+
+
+def window_capture_has_border(build=None):
+    """这台电脑用 Windows Graphics Capture 抓的时候，屏幕上会不会有关不掉的黄框（Windows 10）。build：Windows 的版本号。"""
+    return (sys.getwindowsversion().build if build is None else build) < BORDERLESS_BUILD
 
 
 def source_filter(options, rules, size=None, hwnd=None):
@@ -487,6 +498,9 @@ class Recording:
             raise RecordingUnavailable("找不到 ffmpeg")
         opts = self.options
         self.pid = apex_pid
+        if opts.source == "window" and window_capture_has_border():
+            self.log("录像：Windows 10 只抓游戏窗口时屏幕上会有一圈黄框（系统画的，关不掉），改用桌面复制")
+            opts.source = "desktop"
         size = self.rules["sizes"][opts.size]
         if size and opts.source == "desktop":
             self.log("录像：桌面复制不能在抓的时候缩放，按原画面录")

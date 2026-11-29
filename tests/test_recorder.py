@@ -24,6 +24,7 @@
 import json
 import math
 import re
+import shutil
 import struct
 import subprocess
 import sys
@@ -214,6 +215,35 @@ def encoder_error_checks(rules):
     return out
 
 
+def win10_checks(rules):
+    """Windows 10（2026-11-29 群友反馈）：Windows Graphics Capture 在游戏窗口外面画的黄框关不掉，开录时改用桌面复制。
+    不开 ffmpeg：抓画面、挑编码器、开 ffmpeg 都换成假的。"""
+    tried, logs = [], []
+    names = ("window_capture_has_border", "capture_size", "pick_encoder", "b_frames", "find_window")
+    real = {name: getattr(recorder, name) for name in names}
+    out_dir = Path(tempfile.mkdtemp(prefix="evo-win10-"))
+    recorder.window_capture_has_border = lambda build=None: True
+    recorder.capture_size = lambda ffmpeg, options, rules, hwnd=None: (tried.append(options.source), ((2560, 1440), None))[1]
+    recorder.pick_encoder = lambda *_, **__: "h264_nvenc"
+    recorder.b_frames = lambda *_, **__: 0
+    recorder.find_window = lambda pid: 123
+    try:
+        rec = recorder.Recording("假ffmpeg", recorder.options_from({"recording_audio": False}, rules), out_dir, log=logs.append,
+                                 rules=rules)
+        rec._launch = lambda: None
+        rec.start(1234)
+    finally:
+        for name, value in real.items():
+            setattr(recorder, name, value)
+        shutil.rmtree(out_dir, ignore_errors=True)
+    builds = [recorder.window_capture_has_border(b) for b in (19045, 20348, 22000, 26100)]
+    return {f"Windows 10：开录时不只抓游戏窗口、改用桌面复制，日志写明是因为黄框；按屏幕分辨率录（{rec.size}）；"
+            f"Windows 10（19045）关不掉黄框，20348 起（Windows 11）关得掉（{builds}）":
+            rec.options.source == "desktop" and tried == ["desktop"] and rec.size == (2560, 1440)
+            and any("黄框" in line and "改用桌面复制" in line for line in logs)
+            and any(line.startswith("录像：开始（桌面复制") for line in logs) and builds == [True, False, False, False]}
+
+
 def pure_checks(tmp):
     out = {}
     rules = recorder.load_rules()
@@ -224,6 +254,7 @@ def pure_checks(tmp):
         and recorder.bitrate(rules, 1920, 1080, 60, "av1", "best") == int(1920 * 1080 * 60 * 0.1 * 0.6))
     out.update(b_frame_checks(rules))
     out.update(encoder_error_checks(rules))
+    out.update(win10_checks(rules))
     default = recorder.options_from({}, rules)
     old = recorder.options_from({"recording_quality": "low", "recording_size": "4k", "recording_fps": "144",
                                  "recording_codec": "h265"}, rules)

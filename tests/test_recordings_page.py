@@ -327,9 +327,18 @@ def clip_checks(client, token, base, conn):
 
 def main():
     print("录像页（列表、播放、删除、战绩页的看录像按钮；设置页的\"录像\"一栏）")
+    real_border = recorder.window_capture_has_border
+    win10 = {}
     try:
-        return checks()
-    finally:  # 全部测试在同一个临时数据文件夹里跑：留下录像、开着录像，后面几组的导航会多出"录像"
+        recorder.window_capture_has_border = lambda build=None: True
+        win10 = {"sources": panel_recordings.check_sources()}
+        recorder.window_capture_has_border = lambda build=None: False  # 下面照 Windows 11 写（检测用抓屏）；在 Windows 10 上跑也一样
+        win10["win11"] = panel_recordings.check_sources()
+        extra = {f"Windows 10（2026-11-29）：检测编码器从桌面复制开始，不抓 Windows Graphics Capture 的屏幕（会闪一下黄框）（{win10['sources']}）":
+                 win10["sources"] == ("desktop", panel_recordings.CHECK_SOURCES[-1]) and win10["win11"] == panel_recordings.CHECK_SOURCES}
+        return checks(extra)
+    finally:
+        recorder.window_capture_has_border = real_border  # 全部测试在同一个临时数据文件夹里跑：留下录像、开着录像，后面几组的导航会多出"录像"
         app_settings.set_value("recording_dir", None)
         shutil.rmtree(panel_recordings.folder(), ignore_errors=True)
         for key in ("recording_enabled", panel_recordings.CHECK_KEY, "recording_size", "recording_fps",
@@ -808,8 +817,8 @@ def encoder_check_checks(client, token):
     return out
 
 
-def checks():
-    out = {}
+def checks(extra=None):
+    out = dict(extra or {})
     folder = Path(tempfile.mkdtemp(prefix="evo-recordings-"))
     db = folder / "evo.db"
     conn = storage.connect(db)

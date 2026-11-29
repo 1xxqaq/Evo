@@ -82,11 +82,19 @@ DEFAULT_LIMIT_GB = 30  # 和 match_recording.DEFAULT_LIMIT_GB 一样（那个文
 ENABLED_KEY = "recording_enabled"  # 和 match_recording.SETTING 一样
 CHECK_KEY = "recording_check"  # {"ffmpeg": 路径, "version": CHECK_VERSION, "source": 用什么画面检测的, "why": 都不能用时给玩家看的原因,
 # "h264": 能用的编码器或 None, …（config 里每种编码格式一项）}：打开录像时检测，ffmpeg 换了、检测的做法变了（version）重新检测
-CHECK_VERSION = 2  # 2026-11-28 改成用真的画面检测（CHECK_SOURCES）：以前记着的结果不算，重新检测（以前会把 N 卡说成 AMD）
+CHECK_VERSION = 3  # 2: 2026-11-28 改成用真的画面检测（CHECK_SOURCES，以前会把 N 卡说成 AMD）；3: 2026-11-29 Windows 10 用桌面复制检测
 NOTE_KEY = "recording_note"  # 刚保存的结果 {"where": 哪一项, "text": …, "error": 是不是出错}，显示在那一项下面一次
 # 检测编码器用什么画面，按顺序用第一个抓得到的（不用开着游戏，一种编码格式约 0.5 秒）：抓一张屏幕（和录的时候一样是
 # Windows Graphics Capture、放在默认显卡上）→ 桌面复制 → 都抓不到才用内存里的测试画面（这样 AMD 核显也过得了，可能不准）
 CHECK_SOURCES = ("screen", "desktop", "lavfi:color=black:s=640x360:r=30")
+
+
+def check_sources():
+    """这台电脑检测编码器按顺序试哪几种画面。Windows 10 上录像用桌面复制（recorder.window_capture_has_border，
+    2026-11-29），检测也从桌面复制开始，不抓 Windows Graphics Capture 的屏幕（会闪一下黄框）。"""
+    if recorder.window_capture_has_border():
+        return tuple(s for s in CHECK_SOURCES if s != "screen")
+    return CHECK_SOURCES
 DRIVER_TOO_OLD = "NVIDIA 显卡驱动太旧，请更新至 {} 以上，更新以后请点击重新检测"  # 2026-11-28 用户定的说法
 NO_ENCODER = "这台电脑上没有能用的显卡硬件编码器（NVIDIA、AMD、Intel 的都试过了），录不了"
 SIZE_NAMES = {"native": "原画面", "1080p": "1080p（推荐）", "720p": "720p"}
@@ -519,8 +527,9 @@ def check_encoders(ffmpeg):
     真录的时候 AMF 用不了 N 卡上的画面，一局也录不了（docs/录屏实测.md 最后一节）。"""
     rules = recorder.load_rules()
     recorder.forget_encoders(ffmpeg)
-    source = next((s for s in CHECK_SOURCES[:-1] if recorder.capture_size(ffmpeg, recorder.Options(source=s), rules)[0]),
-                  CHECK_SOURCES[-1])
+    sources = check_sources()
+    source = next((s for s in sources[:-1] if recorder.capture_size(ffmpeg, recorder.Options(source=s), rules)[0]),
+                  sources[-1])
     found = {"ffmpeg": ffmpeg, "version": CHECK_VERSION, "source": source, "why": None}
     for codec in rules["encoders"]:
         found[codec] = recorder.pick_encoder(ffmpeg, recorder.Options(source=source, codec=codec), rules)
