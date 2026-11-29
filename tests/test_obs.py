@@ -443,6 +443,19 @@ def edge_checks(tmp):
     out[f"中途被停了、OBS 没交出文件：不再让 OBS 停（{gone.requests.count('StopRecord')} 次），不存，日志里说（{logs[1:]}）"] = (
         path is None and "StopRecord" not in gone.requests and "不录了" in logs[1] and "照常存" not in logs[1]
         and "没有交出" in logs[-1] and not any("出错" in line for line in logs))
+    shooting = tmp / "靶场.mp4"
+    shooting.write_bytes(b"0")
+    ranged = FakeObs(output=shooting)
+    ranged.start()
+    try:
+        rec = obs_control.ObsRecording("ffmpeg.exe", recorder.Options(), tmp / "range", log=lambda s: None,
+                                       settings={"recording_obs": {"port": ranged.port, "password": PASSWORD}})
+        rec.start()
+        rec.abort()
+    finally:
+        ranged.close()
+    out["靶场那段不要（abort）：让 OBS 停下，删掉它录的文件（Evo 让它录的）"] = (
+        "StopRecord" in ranged.requests and not shooting.exists())
     late = FakeObs(output=tmp / "OBS 录像" / "late.mp4")
     late.start()
     logs = []
@@ -508,10 +521,10 @@ def match_checks(tmp):
     mr = match_recording.MatchRecorder(logs.append, settings=lambda: settings, data_dir=tmp, factory=FakeRec,
                                        obs_factory=obs_rec, obs=tools, find_pid=lambda: None)
     launched_at_start = list(tools.launched)
-    mr._start(SimpleNamespace(started=1, state="alive"))
+    mr._start(SimpleNamespace(started=1, state="alive", saw_start=True))
     late = mr.rec
     tools.is_running = True
-    mr._start(SimpleNamespace(started=2, state="alive"))
+    mr._start(SimpleNamespace(started=2, state="alive", saw_start=True))
     used = mr.rec
     out[f"录制策略 OBS、录像开着：记录程序一开始 OBS 没开就帮玩家打开（{launched_at_start}）；开局时 OBS 刚打开这一局不录"
         f"（{[l for l in logs if '来不及' in l]}）；OBS 开着就用 OBS 录，带上设置（端口、密码在里面）"] = (
@@ -521,7 +534,7 @@ def match_checks(tmp):
     FakeRec.made = []
     mr2 = match_recording.MatchRecorder(lambda s: None, settings=lambda: {"recording_enabled": True}, data_dir=tmp,
                                         factory=FakeRec, obs_factory=obs_rec, obs=tools2, find_pid=lambda: None)
-    mr2._start(SimpleNamespace(started=1, state="alive"))
+    mr2._start(SimpleNamespace(started=1, state="alive", saw_start=True))
     tools3 = FakeObsTools(running=False)
     match_recording.MatchRecorder(lambda s: None, settings=lambda: {"recording_strategy": "obs"}, data_dir=tmp,
                                   factory=FakeRec, obs_factory=obs_rec, obs=tools3, find_pid=lambda: None)
@@ -531,8 +544,8 @@ def match_checks(tmp):
     said = []
     m3 = match_recording.MatchRecorder(said.append, settings=lambda: settings, data_dir=tmp, factory=FakeRec,
                                        obs_factory=obs_rec, obs=missing, find_pid=lambda: None)
-    m3._start(SimpleNamespace(started=1, state="alive"))
-    m3._start(SimpleNamespace(started=2, state="alive"))
+    m3._start(SimpleNamespace(started=1, state="alive", saw_start=True))
+    m3._start(SimpleNamespace(started=2, state="alive", saw_start=True))
     out[f"没装 OBS：日志里只说一次（{said}）"] = said.count("录像：录制策略选的是 OBS，但这台电脑上没找到 OBS") == 1 and m3.rec is None
     return out
 

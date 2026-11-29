@@ -520,6 +520,17 @@ def record_checks(ffmpeg, tmp, codec="h264"):
     out[f"选了 AV1 但编不了：改用 H.264 录（{rec.encoder}），日志里写着"] = (
         video5 is not None and rec.encoder in rules["encoders"]["h264"] and rec.options.codec == "h264"
         and any("改用 h264" in line for line in said))
+
+    # 6. 不要这一段了（靶场，match_recording 收尾时，2026-11-30）：停下 ffmpeg、删掉分段文件，不留 MP4
+    rec = recorder.Recording(ffmpeg, recorder.Options(**best, audio=False), tmp / "lib7", log=lambda s: None, rules=rules)
+    rec.start()
+    time.sleep(1.0)
+    work = getattr(rec, "work", None)
+    had_parts = work is not None and any(work.iterdir())
+    rec.abort()
+    left = [p for p in (tmp / "lib7").rglob("*") if p.is_file()]
+    out[f"不要这一段（靶场）：ffmpeg 停下，录了的分段文件删掉，不留 MP4（剩下 {len(left)} 个文件）"] = (
+        had_parts and rec.proc.poll() is not None and not work.exists() and left == [])
     return out
 
 
@@ -528,6 +539,7 @@ class FakeInMatch:
 
     def __init__(self):
         self.started, self.active, self.done, self.state, self.tops, self.legend = None, False, False, None, [], None
+        self.saw_start = False  # 这一局看到了开局画面（InMatchWatcher 看到开局画面就设上；step 里照着做）
         self.hud = type("H", (), {"legends": type("L", (), {"name": staticmethod(lambda k: {7: "恶灵"}.get(k))})()})()
 
     @property
@@ -541,6 +553,7 @@ class FakeRecording:
     def __init__(self, ffmpeg, options, out_dir, log=None, rules=None):
         self.options, self.out_dir, self.events, self.hud_changes, self.polls = options, out_dir, [], 0, 0
         self.finished = None
+        self.aborted = False
         self.fail = FakeRecording.fail
         FakeRecording.made.append(self)
 
@@ -566,6 +579,9 @@ class FakeRecording:
         self.finished = info
         return None
 
+    def abort(self):
+        self.aborted = True
+
 
 def match_checks(tmp):
     import match_recording
@@ -581,6 +597,8 @@ def match_checks(tmp):
 
     def step(m, screen, im, seconds=0.3):
         clock[0] += seconds
+        if screen == "match_start":  # 和 InMatchWatcher 一样（它先看这一张）：这一局看到了开局画面
+            im.saw_start = True
         m.update(screen, im)
 
     # 开关关着：开局画面、自己的界面都不录
@@ -627,11 +645,53 @@ def match_checks(tmp):
     out["下一局开局：再开录"] = len(FakeRecording.made) == 2
     m.close()
 
-    # 靶场：没有开局画面，看到自己的界面也录
+    # 靶场：没有开局画面，看到自己的界面也先录着；回到大厅时开局画面、结算画面都没看到：不留（不拼 MP4，停下删掉；2026-11-30）
     m, im = make(), FakeInMatch()
     im.started, im.active, im.state = 5, True, "存活"
     step(m, None, im)
-    out["没有开局画面（靶场）：看到自己的界面就开录"] = len(FakeRecording.made) == 1
+    began = len(FakeRecording.made) == 1
+    shooting = FakeRecording.made[0] if began else None
+    for _ in range(5):
+        step(m, None, im)
+    im.done, im.active = True, False
+    step(m, "lobby", im)
+    step(m, "lobby", im, seconds=3.5)
+    for w in m.workers:
+        w.join(5)
+    said = [line for line in logs if "多半是靶场" in line]
+    out[f"靶场（没有开局画面）：看到自己的界面先录着；回到大厅时开局画面、结算画面都没看到：不拼 MP4、删掉，日志里说（{said}）"] = (
+        began and shooting.finished is None and shooting.aborted and len(said) == 1)
+    m.close()
+
+    # Evo 中途才打开（没看到开局画面），这一局打到结算画面：照常留着
+    m, im = make(), FakeInMatch()
+    im.started, im.active, im.state = 6, True, "存活"
+    step(m, None, im)
+    step(m, None, im)
+    im.done, im.active = True, False
+    step(m, "squad_out", im)
+    step(m, "squad_out", im, seconds=3.5)
+    joined = FakeRecording.made[0] if FakeRecording.made else None
+    out["中途才开始录（没看到开局画面）、打到了结算画面：是正式的一局，照常拼 MP4"] = (
+        joined is not None and joined.finished is not None and not joined.aborted)
+    m.close()
+
+    # 靶场里直接排进了一局（没回大厅）：靶场那段到此为止、不留，这一局从开局画面重新开录
+    m, im = make(), FakeInMatch()
+    im.started, im.active, im.state = 7, True, "存活"
+    step(m, None, im)
+    im.started, im.active, im.state = None, False, None  # InMatchWatcher 看到开局画面：新的一局，清空
+    step(m, "match_start", im)
+    step(m, "match_start", im)  # 横幅还在
+    im.started, im.active, im.state = 8, True, "存活"
+    step(m, None, im)
+    im.done, im.active = True, False
+    step(m, "summary", im)
+    step(m, "summary", im, seconds=3.5)
+    made = list(FakeRecording.made)
+    out[f"靶场里直接排进一局：靶场那段不留，这一局从开局画面重新开录、照常拼 MP4（开了 {len(made)} 段）"] = (
+        len(made) == 2 and made[0].aborted and made[0].finished is None
+        and made[1].finished is not None and not made[1].aborted)
     m.close()
 
     # 击杀：kill_events（击杀数只会变多，读错的不标）、add_events（写进 .json，换成 MP4 里的位置）
@@ -968,6 +1028,7 @@ def match_highlight_checks(tmp):
         im.hud.read_kp = lambda snip: {"kills": snip[1], "assists": None}
         im.hud.knock, im.hud.cfg = (lambda frame: None), {}
         clock[0] += 0.3
+        im.saw_start = True  # InMatchWatcher 看到开局画面
         m.update("match_start", im)
         im.started, im.active, im.state = 3, True, "存活"
         rec = FakeRecording.made[-1]

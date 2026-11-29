@@ -2,7 +2,10 @@
 
 记录程序每截一张调用一次 update(画面, in_match, 时刻)，停止记录时调用 close()。
 设置（settings.json）的 recording_enabled 默认关：只在可能是新的一局开始时看一眼，关着时什么都不做，记录程序和以前一样。
-- 开始：看到开局画面，或第一次看到自己的界面（靶场没有开局画面，也录）
+- 开始：看到开局画面，或第一次看到自己的界面（Evo 中途才打开、开局画面没认出来的也录上；靶场没有开局画面，也先录着）
+- 靶场不留（2026-11-30 用户定的，玩家反馈"不要录靶场"）：这一段既没看到开局画面、也没看到结算画面（和战绩一样的规则，
+  见 in_match._hand_over）就当作靶场，录完不拼 MP4、直接删掉（用 OBS 录的连 OBS 那边的文件一起删）。
+  靶场里直接排进了一局（没回大厅，看到开局画面）：靶场那段到此为止（删掉），这一局重新开录
 - 事件（.json 的 events，时刻是 MP4 里的位置）：倒地 knocked、被扶起 revived、成盒 dead、被复活 respawned、冠军 champion
   看的是 InMatchWatcher 记下的状态（in_match.py）；击倒对手 knock 看画面中间那一行的"击倒"（hud.knock，只比外观，
   录像开着时才看）：rearm_seconds 没看到才算下一次，还在显示时左右挪了 moved 以上（换了名字）也算。"击倒"左边有
@@ -126,6 +129,7 @@ class MatchRecorder:
         self.pending = []  # 录完了、还没读击杀数的几局（回到大厅后读，见 _read_kills）
         self.hud = None  # 读击杀数用（InMatchWatcher 的 hud，停止记录时还要用）
         self.keep_only = None  # 这一局的录制模式是"只录高光"时：勾了哪些事件、前后几秒（highlights.choices）
+        self.genuine = False  # 正在录的这一段看到过开局画面或结算画面（是正式的一局）；都没看到的多半是靶场，录完不留
         settings = self.settings()
         if settings.get(SETTING, False) and obs_control.strategy(settings) == "obs":
             self._ensure_obs()  # 记录程序是看到 Apex 启动才开的：这时打开 OBS，开局时就准备好了
@@ -136,6 +140,11 @@ class MatchRecorder:
         """frame：这一张截图（认"击倒"用；不给就不认）。"""
         tick = self.clock()
         self.hud = in_match.hud
+        if self.rec is not None:
+            if screen == "match_start" and not self.genuine:  # 靶场里直接排进了一局：靶场那段收尾（不留），这一局重新开录
+                self._finish()
+            else:
+                self.genuine = self.genuine or in_match.saw_start or screen in END_SCREENS
         if self.rec is None:
             if self.pending and screen == "lobby":  # 回到大厅：读上一局存下的击杀那一行（每截一张读几块）
                 self._read_kills(self.rules["kills"]["reads_per_frame"])
@@ -225,6 +234,7 @@ class MatchRecorder:
             self._say_once(f"录像：录不了（{e}）")
             return
         self.rec, self.state, self.top, self.stop_at = rec, in_match.state, None, None
+        self.genuine = bool(in_match.saw_start)  # 从开局画面开录的（看到自己的界面才开录的，要等开局画面、结算画面）
         self.knock_seen, self.knock_x, self.knock_event = None, None, None
         self.kp_snips, self.kp_last = [], {}
         self.limit = float(settings.get("recording_limit_gb", DEFAULT_LIMIT_GB)) * 2 ** 30
@@ -327,6 +337,11 @@ class MatchRecorder:
         rec, self.rec = self.rec, None
         info = {"legend": self.legend_name} if self.legend_name else {}
         self.legend_name, self.stop_at = None, None
+        if not self.genuine:  # 没看到开局画面、也没看到结算画面：多半是靶场，不留（不拼 MP4，在后台停下、删掉）
+            self.kp_snips, self.kp_last = [], {}
+            self.log("录像：这一段没看到开局画面、也没看到结算画面（多半是靶场），不留")
+            self._background(rec.abort, "录像删掉靶场")
+            return
         job = {"snips": self.kp_snips, "next": 0, "values": [], "path": None, "finished": threading.Event(),
                "keep_only": self.keep_only, "ffmpeg": getattr(rec, "ffmpeg", None), "out_dir": rec.out_dir,
                "limit": self.limit}

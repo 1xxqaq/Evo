@@ -555,5 +555,10 @@ class ObsRecording:
         return out
 
     def abort(self):
-        """不要这一局了：让 OBS 停下，录的文件留在 OBS 那边。"""
-        self._stop()
+        """不要这一段了（靶场，见 match_recording）：让 OBS 停下，删掉它录的文件（Evo 让它录的，和收进 Evo 以后删原文件一样）。"""
+        source = self._stop()
+        if source is not None:
+            try:
+                source.unlink(missing_ok=True)
+            except OSError as e:
+                self.log(f"录像：OBS 那边的文件删不掉（{e.strerror or e}），还在 {source}")
