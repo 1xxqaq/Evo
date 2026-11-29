@@ -34,10 +34,12 @@ ICON_SIZES = [(s, s) for s in (16, 24, 32, 48, 64, 128, 256)]
 # 0.7.0b 只有测试版带，2026-11-21 用户定了录像直接做正式版 0.7.0，改成 "all"
 WITH_FFMPEG = "all"
 FFMPEG_BUILD = ROOT / "dist" / "ffmpeg"  # tools/build_ffmpeg.py 编好的
+# 写进安装包许可证说明的一段。"改过两处源码"是 tools/build_ffmpeg.py 的 PATCHES，改了 PATCHES 这里跟着改
+# （2026-11-29：以前写着"只在测试版里""没有改过源码"，0.7.0 起正式版也带、11-28 起改了源码，都过时了）
 FFMPEG_NOTE = """
-- ffmpeg\\ffmpeg.exe（录像用，只在测试版里）：FFmpeg（https://ffmpeg.org），GNU LGPL 2.1 或更新版本，
-  按 LGPL 的要求单独一个程序、没有改过源码；是 Evo 的 tools/build_ffmpeg.py 编的精简版，源码地址和编译参数见
-  ffmpeg\\BUILD.txt，它和静态链进去的库（libvpl 等）的许可证见 ffmpeg\\licenses
+- ffmpeg\\ffmpeg.exe（录像用）：FFmpeg（https://ffmpeg.org），GNU LGPL 2.1 或更新版本，按 LGPL 的要求单独一个程序；
+  是 Evo 的 tools/build_ffmpeg.py 编的精简版，改过两处源码（改了什么见 ffmpeg\\BUILD.txt，改过的地方写着 "Evo 2026-11-28"），
+  源码地址和编译参数也见 ffmpeg\\BUILD.txt，它和静态链进去的库（libvpl 等）的许可证见 ffmpeg\\licenses
 """
 # 微软的 WebView2 常青版引导程序（Evergreen Bootstrapper），微软允许随软件分发
 WEBVIEW2_URL = "https://go.microsoft.com/fwlink/p/?LinkId=2124703"
