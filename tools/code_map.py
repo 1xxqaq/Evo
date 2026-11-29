@@ -77,7 +77,7 @@ SECTIONS = [
                          "pages.js / pages_esports.js / pages_teams.js / pages_lp.js / pages_pros.js / pages_logos.js / pages_stats.js 页面，test.mjs 测试（node server/team/test.mjs；"
                          "testkit、test_members、test_esports、test_lp、test_pros、test_logos、test_main、test_nostream、test_lpimport、test_tidy、test_manualpros、test_stats、test_observers、test_teams），wrangler.toml 部署配置")]),
     ("录像", None, ["code/recorder.py", "code/match_recording.py", "code/highlights.py", "code/process_audio.py",
-                  "code/panel_recordings.py"]),
+                  "code/obs_control.py", "code/panel_recordings.py"]),
     ("测试工具（给玩家的 Evo测试工具.exe）", None, [
         "code/evo_tester.py", "code/tester_window.py", "code/tester_capture.py", "code/tester_info.py",
         "code/tester_projects.py", "code/tester_answers.py"]),
