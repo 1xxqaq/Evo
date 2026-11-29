@@ -53,6 +53,7 @@ import app_settings
 import data_move
 import highlights
 import modes
+import obs_control
 import recorder
 import storage
 from paths import DATA_DIR, EXE_DIR
@@ -117,6 +118,7 @@ FAMILY_NAMES = {"nvenc": "NVIDIA", "amf": "AMD", "qsv": "Intel"}
 MATCH_MINUTES = 20  # 估一局多大时按多少分钟算（打满一局约 20 分钟）
 LIMIT_RANGE = (1, 10000)  # 硬盘上限能填多少（GB）
 MODE_NAMES = {"full": "整局录像", "highlights": "只录高光"}  # 录制模式（2026-11-21 用户定的，默认整局）
+STRATEGY_NAMES = {"evo": "Evo", "obs": "OBS"}  # 录制策略（2026-11-29 用户定的）：Evo 自己录 / 用玩家自己的 OBS 录
 HIGHLIGHT_NAMES = {"knocked": "自己倒地"}  # 设置页"高光包括"里和事件名不一样的（倒地 → 自己倒地，免得以为是击倒对手）
 CLIP_NOTE_KEY = "recording_clip_note"  # 刚点完"保存高光"的结果，显示在播放页"高光片段"下面一次
 
@@ -646,9 +648,12 @@ def settings_view():
     """设置页"录像"一栏要显示的（_settings_recording.html）。打开着、还没检测过编码器时现在检测一次（约 0.5 秒）。"""
     from panel_app import screen_size  # panel_app 导入本文件，放在这里才不会互相导入
     rules = recorder.load_rules()
-    enabled = bool(app_settings.get(ENABLED_KEY))
+    settings = app_settings.load()
+    enabled = bool(settings.get(ENABLED_KEY))
+    strategy = obs_control.strategy(settings)
     ffmpeg = _ffmpeg()
-    found = encoders(ffmpeg, run=enabled) if ffmpeg else None
+    # 用 OBS 录（2026-11-29）：画面由 OBS 录，不用检测这台电脑的显卡编码器；ffmpeg 还要用（录完转 MP4、剪高光）
+    found = encoders(ffmpeg, run=enabled) if ffmpeg and strategy == "evo" else None
     blocked = None
     if not ffmpeg:
         blocked = "找不到录像要用的组件（ffmpeg）"
@@ -673,8 +678,8 @@ def settings_view():
     videos = _videos(base)
     used = sum(v.stat().st_size for v in videos)
     note = session.pop(NOTE_KEY, None)
-    settings = app_settings.load()
     picked = highlights.choices(settings, rules)
+    obs_conf = obs_control.saved_conf(settings)
     return {
         # 剪高光（2026-11-21）：录制模式、高光包括哪些事件、每种事件前后录几秒（滑块）
         "mode": highlights.mode(settings), "modes": [{"value": k, "name": MODE_NAMES.get(k, k)} for k in highlights.MODES],
@@ -683,6 +688,9 @@ def settings_view():
         "hl_max": highlights.config(rules).get("max_seconds", 60),
         "shown": bool(ffmpeg) or enabled,  # 正式版不带 ffmpeg：没开着就整栏不显示（开着时照样显示，能关掉）
         "enabled": enabled, "blocked": blocked,
+        # 录制策略（2026-11-29）：选 OBS 时画质、声音、麦克风那几项不显示（OBS 里设置），下面写 OBS 连没连上
+        "strategy": strategy, "strategies": [{"value": k, "name": STRATEGY_NAMES.get(k, k)} for k in obs_control.STRATEGIES],
+        "obs": obs_control.describe(obs_conf) if strategy == "obs" else None, "obs_read": obs_conf is not None,
         "encoder": f"{family_name(encoder)} 显卡" if encoder else None,
         "win10_note": WIN10_NOTE if recorder.window_capture_has_border() else None,
         "recheck": bool(blocked and ffmpeg),  # 检测不过：开关下面放"重新检测"按钮
@@ -778,8 +786,8 @@ def toggle():
         ffmpeg = _ffmpeg()
         if not ffmpeg:
             return _done("toggle", "打不开：找不到录像要用的组件（ffmpeg）", error=True)
-        found = check_encoders(ffmpeg)
-        if not found.get(recorder.FALLBACK_CODEC):
+        found = None if obs_control.strategy(app_settings.load()) == "obs" else check_encoders(ffmpeg)  # 用 OBS 录：不用检测
+        if found is not None and not found.get(recorder.FALLBACK_CODEC):
             return _done("toggle", "打不开：" + (found.get("why") or "这台电脑上没有能用的显卡硬件编码器"), error=True)
     app_settings.set_value(ENABLED_KEY, on)
     if on:
@@ -799,6 +807,44 @@ def recheck():
     if not encoder:
         return _done("toggle", "重新检测了一遍，还是用不了", error=True)
     return _done("toggle", f"检测通过：这台电脑用 {family_name(encoder)} 显卡编码，可以打开录像了")
+
+
+@bp.post("/settings/recording/strategy")
+def save_strategy():
+    """录制策略：Evo（自己录）/ OBS（用玩家自己的 OBS 录，2026-11-29）。设置页改了就存，存好了页面重新打开（要显示、藏起几项）。"""
+    value = request.form.get("strategy")
+    if value not in obs_control.STRATEGIES:
+        return _done("strategy", "没保存：选项不对，刷新一下页面再试", error=True)
+    app_settings.set_value(obs_control.STRATEGY_KEY, value)
+    if value == "obs":
+        return _done("strategy", "改成用 OBS 录了：画质、声音在 OBS 里设置，从下一局开始", reload=True)
+    return _done("strategy", "改成 Evo 自己录了：从下一局开始", reload=True)
+
+
+@bp.post("/settings/recording/obs/read")
+def read_obs():
+    """"从 OBS 读取"（2026-11-29 用户要的按钮）：读 OBS 自己存的控制接口设置（端口、密码），存进设置；OBS 开着就试着连一次。
+    只读 OBS 的设置文件，不改它；控制接口没打开时告诉玩家在 OBS 里怎么打开。"""
+    found = obs_control.read_config()
+    if found is None:
+        return _done("obs", "没找到 OBS 的设置：装了 OBS 吗？要 28 以上的版本（2022 年 8 月以后的）", error=True)
+    app_settings.set_value(obs_control.CONF_KEY, {"port": found["port"], "password": found["password"]})
+    if not found["enabled"]:
+        return _done("obs", f"读到了，但 OBS 的控制接口还没打开：{obs_control.ENABLE_HINT}，点\"确定\"以后再点一次\"从 OBS 读取\"",
+                     error=True)
+    if not obs_control.running():
+        return _done("obs", "读到了。OBS 现在没开着，Apex 启动时 Evo 会帮你打开")
+    try:
+        client = obs_control.connect(obs_control.saved_conf(app_settings.load()), timeout=2)
+    except obs_control.ObsError as e:
+        return _done("obs", f"读到了，但连不上：{e}", error=True)
+    try:
+        version = client.request("GetVersion").get("obsVersion") or ""
+    except obs_control.ObsError as e:
+        return _done("obs", f"读到了，但连不上：{e}", error=True)
+    finally:
+        client.close()
+    return _done("obs", f"读到了，已连上 OBS {version}".rstrip())
 
 
 def family_name(encoder):

@@ -1,0 +1,521 @@
+"""用玩家自己的 OBS 录（code/obs_control.py，录制策略"OBS"，2026-11-29）。
+
+不用真的 OBS：起一个假的 OBS 控制接口（本机 WebSocket，照 obs-websocket 5 的协议回答）。
+- 连接：要密码时没给 / 给错 / 给对；OBS 没开（连不上）；对方发 ping 要回 pong；超过 64 KB 的消息读得全
+- 读 OBS 的设置文件：开没开、端口、密码（不要密码时密码为空）、文件坏了；录制策略、存的端口密码
+- 录一局（要 ffmpeg 和显卡编码器做一段假的 OBS 录像）：开始、记事件、停下，OBS 的 MKV 原样转成 MP4 放进保存位置
+  （只换封装：画面、声音的编码和帧数不变），旁边 .json 的事件时刻对得上、有缩略图，原文件删掉；
+  OBS 已经在录（玩家自己开的）不动它；OBS 没交出文件
+- 接进记录程序：录制策略选 OBS、录像开着时，一开始 OBS 没开就帮玩家打开；开局时 OBS 刚打开这一局不录；开着就用 OBS 录；
+  选 Evo 时不碰 OBS
+- 设置页：录制策略一行（改了就存、刷新页面）；选 OBS 时画质、声音、麦克风那几项不显示，写 OBS 的状态、有"从 OBS 读取"；
+  读取：没装 OBS、控制接口没打开、读到了（存下端口和密码，密码不出现在页面上）；开关不因为没有显卡编码器打不开
+
+运行：python tests/test_obs.py
+"""
+
+import base64
+import hashlib
+import json
+import re
+import shutil
+import socket
+import struct
+import tempfile
+import threading
+import time
+import wave
+from pathlib import Path
+from types import SimpleNamespace
+
+from fake_game import report  # 要在项目代码之前导入（设置临时数据文件夹）
+
+import app_settings
+import match_recording
+import obs_control
+import panel_app
+import panel_recordings
+import recorder
+
+GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
+PASSWORD = "evo-test-password"
+
+
+class FakeObs(threading.Thread):
+    """假的 OBS 控制接口：照 obs-websocket 5 回答几个请求。output：StopRecord 时交出的文件。"""
+
+    def __init__(self, password=PASSWORD, recording=False, output=None, ping=False, big=False):
+        super().__init__(daemon=True)
+        self.server = socket.socket()
+        self.server.bind(("127.0.0.1", 0))
+        self.server.listen(5)
+        self.port = self.server.getsockname()[1]
+        self.password, self.recording, self.output, self.ping, self.big = password, recording, output, ping, big
+        self.requests, self.pongs = [], 0
+        self.unmasked = False  # 收到过没加掩码的帧（客户端发的都要加）
+        self.started_at = None
+        self.stopped = False
+
+    def run(self):
+        self.server.settimeout(0.2)
+        while not self.stopped:
+            try:
+                conn, _ = self.server.accept()
+            except socket.timeout:
+                continue
+            except OSError:
+                break
+            threading.Thread(target=self.serve, args=(conn,), daemon=True).start()
+
+    def close(self):
+        self.stopped = True
+        self.server.close()
+
+    # WebSocket（服务器发的不加掩码，收客户端的要去掉掩码）
+    @staticmethod
+    def frame(opcode, data):
+        n = len(data)
+        head = bytes([0x80 | opcode])
+        if n < 126:
+            head += bytes([n])
+        elif n < 1 << 16:
+            head += bytes([126]) + struct.pack(">H", n)
+        else:
+            head += bytes([127]) + struct.pack(">Q", n)
+        return head + data
+
+    def send(self, conn, obj):
+        conn.sendall(self.frame(0x1, json.dumps(obj).encode()))
+
+    def recv(self, conn, state):
+        def read(n):
+            while len(state["buf"]) < n:
+                chunk = conn.recv(65536)
+                if not chunk:
+                    raise ConnectionError
+                state["buf"] += chunk
+            out, state["buf"] = state["buf"][:n], state["buf"][n:]
+            return out
+        while True:
+            b1, b2 = read(2)
+            n = b2 & 0x7F
+            if n == 126:
+                n = struct.unpack(">H", read(2))[0]
+            elif n == 127:
+                n = struct.unpack(">Q", read(8))[0]
+            mask = read(4) if b2 & 0x80 else b"\0\0\0\0"
+            self.unmasked = self.unmasked or not b2 & 0x80
+            data = bytes(b ^ mask[i % 4] for i, b in enumerate(read(n)))
+            opcode = b1 & 0x0F
+            if opcode == 0xA:
+                self.pongs += 1
+                continue
+            if opcode == 0x8:
+                raise ConnectionError
+            return json.loads(data)
+
+    def respond(self, conn, d, data=None, ok=True, comment=None):
+        status = {"result": ok, "code": 100 if ok else 500, **({"comment": comment} if comment else {})}
+        self.send(conn, {"op": 7, "d": {"requestType": d["requestType"], "requestId": d["requestId"],
+                                         "requestStatus": status, **({"responseData": data} if data is not None else {})}})
+
+    def event(self, conn, state, **data):
+        self.send(conn, {"op": 5, "d": {"eventType": "RecordStateChanged", "eventIntent": 64, "eventData": data}})
+
+    def serve(self, conn):
+        conn.settimeout(10)
+        state = {"buf": b""}
+        try:
+            head = b""
+            while b"\r\n\r\n" not in head:
+                head += conn.recv(4096)
+            key = re.search(rb"Sec-WebSocket-Key: (\S+)", head).group(1).decode()
+            accept = base64.b64encode(hashlib.sha1((key + GUID).encode()).digest()).decode()
+            conn.sendall((f"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+                          f"Sec-WebSocket-Accept: {accept}\r\nSec-WebSocket-Protocol: obswebsocket.json\r\n\r\n").encode())
+            hello = {"obsWebSocketVersion": "5.5.6", "rpcVersion": 1}
+            if self.password:
+                hello["authentication"] = {"challenge": "c" * 24, "salt": "s" * 24}
+            self.send(conn, {"op": 0, "d": hello})
+            identify = self.recv(conn, state)
+            if self.password:
+                secret = base64.b64encode(hashlib.sha256((self.password + "s" * 24).encode()).digest()).decode()
+                want = base64.b64encode(hashlib.sha256((secret + "c" * 24).encode()).digest()).decode()
+                if identify["d"].get("authentication") != want:
+                    conn.sendall(self.frame(0x8, struct.pack(">H", 4009) + b"Authentication failed."))
+                    return
+            self.send(conn, {"op": 2, "d": {"negotiatedRpcVersion": 1}})
+            while True:
+                d = self.recv(conn, state)["d"]
+                kind = d["requestType"]
+                self.requests.append(kind)
+                if kind == "GetVersion":
+                    if self.ping:
+                        conn.sendall(self.frame(0x9, b"hi"))
+                    self.respond(conn, d, {"obsVersion": "33.0.1", "obsWebSocketVersion": "5.5.6",
+                                           **({"padding": "x" * 70000} if self.big else {})})
+                elif kind == "GetVideoSettings":
+                    self.respond(conn, d, {"outputWidth": 1920, "outputHeight": 1080, "fpsNumerator": 60, "fpsDenominator": 1})
+                elif kind == "GetRecordStatus":
+                    done = int((time.time() - self.started_at) * 1000) if self.recording and self.started_at else 0
+                    self.respond(conn, d, {"outputActive": self.recording, "outputDuration": done})
+                elif kind == "StartRecord":
+                    self.recording, self.started_at = True, time.time()
+                    self.respond(conn, d)
+                    self.event(conn, state, outputActive=False, outputState="OBS_WEBSOCKET_OUTPUT_STARTING")
+                    self.event(conn, state, outputActive=True, outputState="OBS_WEBSOCKET_OUTPUT_STARTED")
+                elif kind == "StopRecord":
+                    self.recording = False
+                    path = str(self.output) if self.output else ""
+                    self.respond(conn, d, {"outputPath": path})
+                    self.event(conn, state, outputActive=False, outputState="OBS_WEBSOCKET_OUTPUT_STOPPED", outputPath=path)
+                elif kind == "GetProfileParameter":
+                    name = d["requestData"]["parameterName"]
+                    self.respond(conn, d, {"parameterValue": {"Mode": "Simple", "RecFormat2": "mkv"}.get(name)})
+                else:
+                    self.respond(conn, d, ok=False, comment="Unknown request")
+        except (ConnectionError, OSError, socket.timeout, ValueError, KeyError, AttributeError):
+            pass
+        finally:
+            conn.close()
+
+
+def free_port():
+    s = socket.socket()
+    s.bind(("127.0.0.1", 0))
+    port = s.getsockname()[1]
+    s.close()
+    return port
+
+
+def connection_checks():
+    out = {}
+    with_obs = FakeObs(ping=True, big=True)
+    with_obs.start()
+    try:
+        errors = []
+        for password in ("", "wrong"):
+            try:
+                obs_control.ObsClient(with_obs.port, password).connect()
+                errors.append("连上了")
+            except obs_control.ObsError as e:
+                errors.append(str(e))
+        client = obs_control.ObsClient(with_obs.port, PASSWORD).connect()
+        version = client.request("GetVersion")
+        fmt = client.record_format()
+        try:
+            client.request("NoSuchThing")
+            bad = None
+        except obs_control.ObsError as e:
+            bad = str(e)
+        client.close()
+    finally:
+        with_obs.close()
+    out[f"要密码时没给、给错：连不上，说清楚点'从 OBS 读取'（{errors}）"] = (
+        "要密码" in errors[0] and "从 OBS 读取" in errors[0] and "密码不对" in errors[1])
+    out[f"密码对：连上了；对方发 ping 回了 pong（{with_obs.pongs}）；超过 64 KB 的回答读得全（{len(version.get('padding', ''))}）；"
+        f"问得出录像格式（{fmt}）；OBS 说不行时说清楚（{bad}）；发的每一帧都加了掩码"] = (
+        version.get("obsVersion") == "33.0.1" and with_obs.pongs == 1 and len(version.get("padding", "")) == 70000
+        and fmt == "mkv" and bad is not None and "NoSuchThing" in bad and not with_obs.unmasked)
+    try:
+        obs_control.ObsClient(free_port(), PASSWORD, timeout=1).connect()
+        refused = "连上了"
+    except obs_control.ObsError as e:
+        refused = str(e)
+    out[f"OBS 没开（端口上没人）：说连不上，告诉怎么打开控制接口（{refused[:40]}…）"] = (
+        "连不上" in refused and "开启 WebSocket 服务器" in refused)
+    return out
+
+
+def config_checks(tmp):
+    out = {}
+    path = tmp / "config.json"
+    path.write_text(json.dumps({"server_enabled": True, "server_port": 4466, "auth_required": True,
+                                "server_password": "abc"}), encoding="utf-8")
+    on = obs_control.read_config(path)
+    path.write_text(json.dumps({"server_enabled": False, "server_port": 4455, "auth_required": False,
+                                "server_password": "abc"}), encoding="utf-8")
+    off = obs_control.read_config(path)
+    path.write_text("{坏了", encoding="utf-8")
+    broken = obs_control.read_config(path)
+    out[f"读 OBS 的设置文件：开没开、端口、密码；不要密码时密码为空；坏了、没有返回 None（{on}、{off}）"] = (
+        on == {"enabled": True, "port": 4466, "auth": True, "password": "abc"}
+        and off == {"enabled": False, "port": 4455, "auth": False, "password": ""}
+        and broken is None and obs_control.read_config(tmp / "没有.json") is None
+        and str(obs_control.config_path()).endswith(r"obs-studio\plugin_config\obs-websocket\config.json"))
+    out["录制策略：没选过、乱写的算 Evo；存的端口密码读得回来，没读过是 None"] = (
+        obs_control.strategy({}) == "evo" and obs_control.strategy({"recording_strategy": "xx"}) == "evo"
+        and obs_control.strategy({"recording_strategy": "obs"}) == "obs"
+        and obs_control.saved_conf({}) is None
+        and obs_control.saved_conf({"recording_obs": {"port": "4466", "password": "p"}}) == {"port": 4466, "password": "p"})
+    return out
+
+
+def make_obs_file(ffmpeg, path):
+    """做一段像 OBS 录的 MKV（H.264 + AAC，2 秒），用显卡编码器；做不成返回 None。"""
+    encoder = recorder.pick_encoder(ffmpeg, recorder.Options(source="lavfi:testsrc2=s=640x360:r=30"), recorder.load_rules())
+    if not encoder:
+        return None
+    wav = path.with_suffix(".wav")
+    with wave.open(str(wav), "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(48000)
+        w.writeframes(b"\0\0" * 48000 * 2)
+    code, _ = recorder.run_ffmpeg(ffmpeg, ["-y", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc2=s=640x360:r=30",
+                                           "-i", str(wav), "-t", "2",
+                                           *recorder.encoder_args(encoder, 30, 2_000_000, 1, 0), "-c:a", "aac",
+                                           str(path)], timeout=60)
+    wav.unlink(missing_ok=True)
+    return path if code == 0 and path.exists() else None
+
+
+def stream_info(ffmpeg, path):
+    """（视频编码, 声音编码, 帧数）：读 ffmpeg -i 的说明，再 -f null 数帧。"""
+    _, err = recorder.run_ffmpeg(ffmpeg, ["-hide_banner", "-i", str(path), "-map", "0:v", "-c", "copy", "-f", "null", "-"])
+    video = re.search(r"Video: (\w+)", err or "")
+    audio = re.search(r"Audio: (\w+)", err or "")
+    frames = re.findall(r"frame=\s*(\d+)", err or "")
+    return (video and video.group(1), audio and audio.group(1), int(frames[-1]) if frames else None)
+
+
+def recording_checks(tmp, ffmpeg):
+    out = {}
+    obs_dir, evo_dir = tmp / "OBS 录像", (tmp / "Evo 录像").resolve()
+    obs_dir.mkdir()
+    source = make_obs_file(ffmpeg, obs_dir / "2026-11-29 20-00-00.mkv")
+    if source is None:
+        print("  （这台电脑上没有能用的显卡硬件编码器：跳过真的转 MP4 的那些）")
+        return out
+    before = stream_info(ffmpeg, source)
+    source_size = source.stat().st_size
+    settings = {"recording_obs": {"port": 0, "password": PASSWORD}}
+    obs = FakeObs(output=source)
+    obs.start()
+    logs = []
+    try:
+        settings["recording_obs"]["port"] = obs.port
+        rec = obs_control.ObsRecording(ffmpeg, recorder.Options(), evo_dir, log=logs.append, settings=settings)
+        rec.start(1234)
+        time.sleep(0.4)
+        rec.mark("knocked")
+        rec.hud_change()
+        rec.poll()
+        mp4 = rec.finish({"mode": "排位", "legend": "恶灵"})
+    finally:
+        obs.close()
+    meta = json.loads(mp4.with_suffix(".json").read_text(encoding="utf-8")) if mp4 else {}
+    after = stream_info(ffmpeg, mp4) if mp4 else None
+    t = (meta.get("events") or [{}])[0].get("t")
+    out[f"录一局：让 OBS 开始、停下（{obs.requests}），日志写明用 OBS 录（{logs[:1]}）"] = (
+        obs.requests[:4] == ["GetRecordStatus", "GetVersion", "GetVideoSettings", "StartRecord"]
+        and "StopRecord" in obs.requests and any("用 OBS 33.0.1 录" in line for line in logs))
+    out[f"OBS 的 MKV 原样转成 MP4，放进 Evo 的保存位置按月份的文件夹（{mp4.relative_to(evo_dir) if mp4 else None}），"
+        f"名字和 Evo 录的一样；画面、声音的编码和帧数不变（{before} → {after}），大小差不多；原文件删掉"] = (
+        mp4 is not None and mp4.parent.parent == evo_dir and mp4.suffix == ".mp4" and mp4.name.endswith("_排位_恶灵.mp4")
+        and before == after and before[0] == "h264" and before[1] == "aac"
+        and abs(mp4.stat().st_size - source_size) < source_size * 0.1 and not source.exists())
+    out[f"旁边的 .json：事件时刻从 OBS 开始录算起（倒地在 {t} 秒，应约 0.4），写明是 OBS 录的；有缩略图；时长约 2 秒（{meta.get('duration')}）"] = (
+        t is not None and 0.3 < t < 0.8 and meta.get("first_frame") == 0.0 and meta.get("options") == {"source": "obs"}
+        and meta.get("obs", {}).get("file") == source.name and meta.get("size") == [1920, 1080]
+        and len(meta.get("hud_changes") or []) == 1 and mp4.with_suffix(".jpg").exists()
+        and 1.8 < (meta.get("duration") or 0) < 2.3)
+    return out
+
+
+def edge_checks(tmp):
+    out = {}
+    busy = FakeObs(recording=True)
+    busy.start()
+    try:
+        rec = obs_control.ObsRecording("ffmpeg.exe", recorder.Options(), tmp / "busy", log=lambda s: None,
+                                       settings={"recording_obs": {"port": busy.port, "password": PASSWORD}})
+        try:
+            rec.start()
+            said = "开始录了"
+        except recorder.RecordingUnavailable as e:
+            said = str(e)
+    finally:
+        busy.close()
+    out[f"OBS 已经在录（玩家自己开的）：不动它，这一局不录（{said}）"] = "已经在录" in said and "StartRecord" not in busy.requests
+    empty = FakeObs(output=None)
+    empty.start()
+    logs = []
+    try:
+        rec = obs_control.ObsRecording("ffmpeg.exe", recorder.Options(), tmp / "empty", log=logs.append,
+                                       settings={"recording_obs": {"port": empty.port, "password": PASSWORD}})
+        rec.start()
+        path = rec.finish({})
+    finally:
+        empty.close()
+    out[f"OBS 没交出文件：不存，日志里说（{logs[-1:]}）"] = path is None and "没有交出" in logs[-1]
+    rec = obs_control.ObsRecording(None, recorder.Options(), tmp / "none", settings={})
+    try:
+        rec.start()
+        said = "开始录了"
+    except recorder.RecordingUnavailable as e:
+        said = str(e)
+    out[f"没有 ffmpeg（录完要转 MP4）：录不了（{said}）"] = "ffmpeg" in said
+    return out
+
+
+class FakeObsTools:
+    """假的找 OBS、看开没开、打开它。"""
+
+    def __init__(self, running=False, exe=r"D:\OBS\bin\64bit\obs64.exe"):
+        self.is_running, self.exe, self.launched = running, exe, []
+
+    def running(self):
+        return self.is_running
+
+    def find_exe(self):
+        return self.exe
+
+    def launch(self, exe):
+        self.launched.append(exe)
+        return True
+
+
+class FakeRec:
+    """假的录像（Evo 自己录的、OBS 录的都用它），记下是怎么建的。"""
+    made = []
+
+    def __init__(self, ffmpeg, options, out_dir, log=print, rules=None, **extra):
+        self.kind, self.extra, self.events = extra.get("kind", "evo"), extra, []
+        self.ffmpeg, self.out_dir = ffmpeg, out_dir
+        FakeRec.made.append(self)
+
+    def start(self, apex_pid=None):
+        self.started = True
+
+
+def match_checks(tmp):
+    out = {}
+    logs = []
+    tools = FakeObsTools(running=False)
+    settings = {"recording_enabled": True, "recording_strategy": "obs"}
+    FakeRec.made = []
+    obs_rec = lambda *a, **k: FakeRec(*a, kind="obs", **k)  # noqa: E731
+    mr = match_recording.MatchRecorder(logs.append, settings=lambda: settings, data_dir=tmp, factory=FakeRec,
+                                       obs_factory=obs_rec, obs=tools, find_pid=lambda: None)
+    launched_at_start = list(tools.launched)
+    mr._start(SimpleNamespace(started=1, state="alive"))
+    late = mr.rec
+    tools.is_running = True
+    mr._start(SimpleNamespace(started=2, state="alive"))
+    used = mr.rec
+    out[f"录制策略 OBS、录像开着：记录程序一开始 OBS 没开就帮玩家打开（{launched_at_start}）；开局时 OBS 刚打开这一局不录"
+        f"（{[l for l in logs if '来不及' in l]}）；OBS 开着就用 OBS 录，带上设置（端口、密码在里面）"] = (
+        launched_at_start == [tools.exe] and late is None and any("来不及" in line for line in logs)
+        and used is not None and used.kind == "obs" and used.extra.get("settings") is settings)
+    tools2 = FakeObsTools(running=False)
+    FakeRec.made = []
+    mr2 = match_recording.MatchRecorder(lambda s: None, settings=lambda: {"recording_enabled": True}, data_dir=tmp,
+                                        factory=FakeRec, obs_factory=obs_rec, obs=tools2, find_pid=lambda: None)
+    mr2._start(SimpleNamespace(started=1, state="alive"))
+    tools3 = FakeObsTools(running=False)
+    match_recording.MatchRecorder(lambda s: None, settings=lambda: {"recording_strategy": "obs"}, data_dir=tmp,
+                                  factory=FakeRec, obs_factory=obs_rec, obs=tools3, find_pid=lambda: None)
+    out["录制策略 Evo（默认）：照旧 Evo 自己录，不碰 OBS；录像关着时也不帮着打开 OBS"] = (
+        mr2.rec is not None and mr2.rec.kind == "evo" and tools2.launched == [] and tools3.launched == [])
+    missing = FakeObsTools(running=False, exe=None)
+    said = []
+    m3 = match_recording.MatchRecorder(said.append, settings=lambda: settings, data_dir=tmp, factory=FakeRec,
+                                       obs_factory=obs_rec, obs=missing, find_pid=lambda: None)
+    m3._start(SimpleNamespace(started=1, state="alive"))
+    m3._start(SimpleNamespace(started=2, state="alive"))
+    out[f"没装 OBS：日志里只说一次（{said}）"] = said.count("录像：录制策略选的是 OBS，但这台电脑上没找到 OBS") == 1 and m3.rec is None
+    return out
+
+
+def section(raw):
+    found = re.findall(r'<section class="card settings-card" aria-labelledby="h-video">.*?</section>', raw, re.S)
+    return found[0] if found else ""
+
+
+def panel_checks(tmp):
+    out = {}
+    client, token = panel_app.app.test_client(), panel_app.app.config["TOKEN"]
+    real = (recorder.find_ffmpeg, obs_control.find_exe, obs_control.running, obs_control.config_path,
+            panel_recordings.check_encoders)
+    tried = []
+    recorder.find_ffmpeg = lambda *_, **__: "ffmpeg.exe"
+    obs_control.find_exe = lambda: Path(r"D:\OBS\bin\64bit\obs64.exe")
+    obs_control.running = lambda processes=None: False
+    config = tmp / "obs-websocket.json"
+    obs_control.config_path = lambda: config
+
+    def no_encoders(ffmpeg):  # 这台电脑没有显卡编码器
+        tried.append(ffmpeg)
+        return {"ffmpeg": ffmpeg, "version": panel_recordings.CHECK_VERSION, "source": "screen",
+                "why": panel_recordings.NO_ENCODER, "h264": None, "av1": None}
+    panel_recordings.check_encoders = no_encoders
+    try:
+        fetch = {"X-Evo-Fetch": "1"}
+        evo_box = section(client.get("/settings").get_data(as_text=True))
+        bad = client.post("/settings/recording/strategy", data={"token": token, "strategy": "xx"}, headers=fetch)
+        chose = client.post("/settings/recording/strategy", data={"token": token, "strategy": "obs"}, headers=fetch)
+        out[f"录制策略一行（Evo / OBS，默认 Evo），录像关着也显示；改了就存、页面重新打开（{chose.get_json()}）；乱写的不存"] = (
+            'id="rec-strategy-form" data-autosave' in evo_box and '<option value="evo" selected>Evo</option>' in evo_box
+            and '<option value="obs" >OBS</option>' in evo_box
+            and bad.status_code == 400 and chose.status_code == 200 and chose.get_json()["reload"] is True
+            and app_settings.get("recording_strategy") == "obs")
+        r = client.post("/settings/recording", data={"token": token, "on": "1"})
+        out[f"选 OBS 时打开录像：不检测显卡编码器（没有编码器也能开，{tried}）"] = (
+            r.status_code == 302 and app_settings.get("recording_enabled") is True and tried == [])
+        box = section(client.get("/settings").get_data(as_text=True))
+        out["选 OBS：画质、声音、麦克风那几项不显示，写着在 OBS 里设置；OBS 的状态（还没读取）、'从 OBS 读取'按钮；硬盘上限、保存位置、剪高光还在"] = (
+            'id="rec-size"' not in box and 'id="rec-audio"' not in box and 'id="rec-mic-form"' not in box
+            and "画质、声音在 OBS 里设置" in box and "还没读取 OBS 的设置" in box and ">从 OBS 读取</button>" in box
+            and 'id="rec-limit"' in box and "保存位置" in box and 'id="rec-highlights"' in box)
+
+        def read():
+            r = client.post("/settings/recording/obs/read", data={"token": token}, follow_redirects=True)
+            found = re.findall(r'role="(\w+)" id="rec-note-obs">([^<]*)<', section(r.get_data(as_text=True)))
+            return (found[0][0] + ":" + found[0][1]) if found else ""
+        nothing = read()
+        config.write_text(json.dumps({"server_enabled": False, "server_port": 4455, "auth_required": True,
+                                      "server_password": "Secret-PW"}), encoding="utf-8")
+        disabled = read()
+        config.write_text(json.dumps({"server_enabled": True, "server_port": 4466, "auth_required": True,
+                                      "server_password": "Secret-PW"}), encoding="utf-8")
+        enabled = read()
+        page = client.get("/settings").get_data(as_text=True)
+        out[f"从 OBS 读取：没装 OBS（{nothing[:30]}…）、控制接口没打开（{disabled[:40]}…）、读到了（{enabled}）；"
+            f"存下端口和密码，密码不出现在页面上；OBS 没开着时说 Apex 启动时会帮你打开"] = (
+            nothing.startswith("alert:没找到 OBS 的设置") and disabled.startswith("alert:读到了，但 OBS 的控制接口还没打开")
+            and "开启 WebSocket 服务器" in disabled and enabled.startswith("status:读到了。OBS 现在没开着")
+            and app_settings.get("recording_obs") == {"port": 4466, "password": "Secret-PW"}
+            and "Secret-PW" not in page and "Apex 启动时 Evo 会帮你打开" in section(page))
+        client.post("/settings/recording/strategy", data={"token": token, "strategy": "evo"}, headers=fetch)
+        back = section(client.get("/settings").get_data(as_text=True))
+        out["改回 Evo：画质那几项回来，OBS 的状态和按钮不见了"] = (
+            'id="rec-size"' in back and "从 OBS 读取" not in back and "画质、声音在 OBS 里设置" not in back)
+    finally:
+        (recorder.find_ffmpeg, obs_control.find_exe, obs_control.running, obs_control.config_path,
+         panel_recordings.check_encoders) = real
+        for key in ("recording_enabled", "recording_strategy", "recording_obs", panel_recordings.CHECK_KEY):
+            app_settings.set_value(key, None)
+    return out
+
+
+def main():
+    print("用玩家自己的 OBS 录（录制策略 OBS）")
+    with tempfile.TemporaryDirectory() as folder:
+        tmp = Path(folder)
+        checks = connection_checks()
+        checks.update(config_checks(tmp))
+        checks.update(edge_checks(tmp))
+        checks.update(match_checks(tmp))
+        checks.update(panel_checks(tmp))
+        ffmpeg = recorder.find_ffmpeg()
+        if ffmpeg:
+            checks.update(recording_checks(tmp, ffmpeg))
+        else:
+            print("  （电脑上没有 ffmpeg：跳过真的转 MP4 的那些）")
+        shutil.rmtree(tmp, ignore_errors=True)
+    return report(checks)
+
+
+if __name__ == "__main__":
+    raise SystemExit(0 if main() else 1)

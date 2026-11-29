@@ -15,8 +15,10 @@
   <div class="setting">
     <div class="setting-text">
       <div class="setting-name" id="rec-name">录下每一局</div>
+      {% if rec.strategy == 'evo' %}{# 用 OBS 录时编码器、抓法都由 OBS 管，不写 #}
       {% if rec.encoder and rec.enabled %}<div class="setting-desc">这台电脑用 {{ rec.encoder }}编码</div>{% endif %}
       {% if rec.win10_note and rec.enabled %}<div class="setting-desc">{{ rec.win10_note }}</div>{% endif %}{# Windows 10 上改用桌面复制（2026-11-29） #}
+      {% endif %}
       {% if rec.blocked %}<div class="setting-desc update-hint" id="rec-blocked">{{ rec.blocked }}</div>{% endif %}
       {% if rec.recheck %}{# 检测不过时（2026-11-28）：玩家更新了驱动以后点，重新检测显卡硬件编码器（panel_recordings.recheck） #}
       <form method="post" action="{{ url_for('recordings.recheck') }}" class="rec-recheck" data-busy="正在检测…">
@@ -37,6 +39,32 @@
       </button>
     </form>
   </div>
+
+  {# 录制策略（2026-11-29 用户定的）：Evo（自己录，默认）/ OBS（用玩家自己的 OBS 录）。开关关着时也显示（没有显卡编码器的电脑先选 OBS 再打开）。
+     改了就存、页面重新打开；选 OBS 时下面写 OBS 连没连上，有"从 OBS 读取"（读 OBS 的控制接口设置：端口、密码） #}
+  <form method="post" action="{{ url_for('recordings.save_strategy') }}" class="setting rec-group" id="rec-strategy-form" data-autosave>
+    <input type="hidden" name="token" value="{{ token }}">
+    <div class="setting-text">
+      <label class="setting-name" for="rec-strategy">录制策略</label>
+      {% if rec.strategy == 'obs' %}
+      <div class="setting-desc" id="rec-obs-desc">用你自己的 OBS 录：画质、声音在 OBS 里设置，录好的原样转成 MP4，放进下面的保存位置</div>
+      <div class="setting-desc {{ 'rec-saved' if rec.obs.ok else 'update-hint' }}" id="rec-obs-status">{{ rec.obs.text }}</div>
+      {% endif %}
+      {{ note(rec, "strategy") }}
+      <div class="setting-desc autosave-status" id="rec-strategy-status" data-autosave-status role="status" aria-live="polite"></div>
+    </div>
+    <select id="rec-strategy" name="strategy"{% if rec.strategy == 'obs' %} aria-describedby="rec-obs-desc rec-obs-status"{% endif %}>
+      {% for one in rec.strategies %}<option value="{{ one.value }}" {{ 'selected' if one.value == rec.strategy }}>{{ one.name }}</option>{% endfor %}
+    </select>
+    <noscript><button type="submit" class="btn">保存</button></noscript>
+  </form>
+  {% if rec.strategy == 'obs' %}
+  <form method="post" action="{{ url_for('recordings.read_obs') }}" class="rec-recheck rec-obs-read" data-busy="正在读取…">
+    <input type="hidden" name="token" value="{{ token }}">
+    <button type="submit" class="btn" aria-describedby="rec-obs-status">从 OBS 读取</button>
+    {{ note(rec, "obs") }}
+  </form>
+  {% endif %}
 
   {% if rec.enabled %}
   {# 剪高光（2026-11-21 用户定的，照 Outplayed 的设置页；panel_recordings.save_highlights、highlights.py）：录制模式、高光包括哪些事件
@@ -93,6 +121,7 @@
     </div>
   </form>
 
+  {% if rec.strategy == 'evo' %}{# 用 OBS 录时画质、声音、麦克风都在 OBS 里设置，这几项不显示（2026-11-29 用户定的：不显示，不是变灰） #}
   {# 画质：几项一起提交，改了哪一项都马上存（settings.html 的 data-autosave，2026-11-28）；下面那一行随选的变（estimates 里先算好了每种组合，脚本只是查表） #}
   <form method="post" action="{{ url_for('recordings.save_quality') }}" class="rec-group" id="rec-quality" data-autosave
         data-estimates='{{ rec.estimates | tojson }}' data-quality-labels='{{ rec.quality_labels | tojson }}'>
@@ -195,6 +224,7 @@
       </div>
     </form>
   </div>
+  {% endif %}
 
   <form method="post" action="{{ url_for('recordings.save_limit') }}" class="setting rec-group" id="rec-limit-form" data-autosave>
     <input type="hidden" name="token" value="{{ token }}">

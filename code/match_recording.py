@@ -17,6 +17,8 @@
 - 录制模式"只录高光"（highlights.py，2026-11-21）：照样录整局；击杀、助攻读完（没有要读的就是 MP4 拼好）以后在后台
   切出高光、删掉整局（一个勾了的事件都没有、切不成：整局留着）。和画质一样，每局开录时读设置
 - 设置里录不了（找不到 ffmpeg、没有硬件编码器、抓不到画面）：日志里说一次，每局开始时再试
+- 录制策略"OBS"（obs_control.py，2026-11-29）：用玩家自己的 OBS 录（obs_control.ObsRecording，用法和 recorder.Recording
+  一样，事件照样记）。记录程序一开始（看到 Apex 启动）OBS 没开着就帮玩家打开（缩在托盘里），开局时就准备好了
 """
 
 import json
@@ -29,6 +31,7 @@ import numpy as np
 import app_settings
 import game_detect
 import highlights
+import obs_control
 import recorder
 from in_match import END_SCREENS, STATE_ALIVE, STATE_DEAD, STATE_KNOCKED
 from paths import DATA_DIR
@@ -96,12 +99,14 @@ def apex_pid():
 
 
 class MatchRecorder:
-    """settings()：读设置（字典）；factory：建 recorder.Recording（测试换成假的）；clock：time.monotonic（测试换）。"""
+    """settings()：读设置（字典）；factory：建 recorder.Recording（测试换成假的）；clock：time.monotonic（测试换）；
+    obs_factory：录制策略是 OBS 时建 obs_control.ObsRecording；obs：找 OBS、看开没开、打开它（obs_control，测试换成假的）。"""
 
     def __init__(self, log, settings=app_settings.load, data_dir=DATA_DIR, factory=recorder.Recording,
-                 clock=time.monotonic, find_pid=apex_pid):
+                 clock=time.monotonic, find_pid=apex_pid, obs_factory=obs_control.ObsRecording, obs=obs_control):
         self.log, self.settings, self.data_dir = log, settings, Path(data_dir)
         self.factory, self.clock, self.find_pid = factory, clock, find_pid
+        self.obs_factory, self.obs = obs_factory, obs
         self.rec = None
         self.rules = None
         self.covered = None  # 已经录过（或正在录）的那一局：InMatchWatcher.started，或开局画面的 "start"
@@ -117,6 +122,9 @@ class MatchRecorder:
         self.pending = []  # 录完了、还没读击杀数的几局（回到大厅后读，见 _read_kills）
         self.hud = None  # 读击杀数用（InMatchWatcher 的 hud，停止记录时还要用）
         self.keep_only = None  # 这一局的录制模式是"只录高光"时：勾了哪些事件、前后几秒（highlights.choices）
+        settings = self.settings()
+        if settings.get(SETTING, False) and obs_control.strategy(settings) == "obs":
+            self._ensure_obs()  # 记录程序是看到 Apex 启动才开的：这时打开 OBS，开局时就准备好了
 
     # ---------- 记录程序调用的 ----------
 
@@ -169,6 +177,26 @@ class MatchRecorder:
             return self.covered is not BANNER and (in_match.started is None or in_match.started != self.covered)
         return in_match.pending and in_match.active and in_match.started != self.covered
 
+    def _say_once(self, text):
+        if text not in self.said:
+            self.said.add(text)
+            self.log(text)
+
+    def _ensure_obs(self):
+        """录制策略是 OBS：OBS 开着返回 "running"；没开着就帮玩家打开（缩在托盘里），打开了返回 "launched"（要等它启动好），
+        没找到、打不开返回 None（日志里说一次）。"""
+        if self.obs.running():
+            return "running"
+        exe = self.obs.find_exe()
+        if exe is None:
+            self._say_once("录像：录制策略选的是 OBS，但这台电脑上没找到 OBS")
+        elif self.obs.launch(exe):
+            self.log("录像：录制策略是 OBS，帮你打开了 OBS（缩在托盘里）")
+            return "launched"
+        else:
+            self._say_once(f"录像：打不开 OBS（{exe}）")
+        return None
+
     def _start(self, in_match):
         settings = self.settings()
         # 这一局试过了：开局画面时还不知道是哪一局（BANNER），看到自己的界面以后在 _follow 里换成 InMatchWatcher.started
@@ -178,13 +206,19 @@ class MatchRecorder:
         self.rules = self.rules or recorder.load_rules()
         ffmpeg = recorder.find_ffmpeg(settings.get("recording_ffmpeg"), self.data_dir)
         out_dir = Path(settings.get("recording_dir") or self.data_dir / "recordings")
-        rec = self.factory(ffmpeg, options_from(settings), out_dir, log=self.log, rules=self.rules)
+        if obs_control.strategy(settings) == "obs":
+            ready = self._ensure_obs()
+            if ready != "running":  # 开局时 OBS 才打开（中途换成了 OBS、或者玩家把它关了）：这一局来不及
+                if ready == "launched":
+                    self.log("录像：OBS 刚打开，这一局来不及录，下一局开始用 OBS 录")
+                return
+            rec = self.obs_factory(ffmpeg, options_from(settings), out_dir, log=self.log, rules=self.rules, settings=settings)
+        else:
+            rec = self.factory(ffmpeg, options_from(settings), out_dir, log=self.log, rules=self.rules)
         try:
             rec.start(self.find_pid())
         except recorder.RecordingUnavailable as e:
-            if str(e) not in self.said:
-                self.said.add(str(e))
-                self.log(f"录像：录不了（{e}）")
+            self._say_once(f"录像：录不了（{e}）")
             return
         self.rec, self.state, self.top, self.stop_at = rec, in_match.state, None, None
         self.knock_seen, self.knock_x, self.knock_event = None, None, None
