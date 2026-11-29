@@ -1,7 +1,8 @@
 """队友：读总结页左右两张卡片（teammates.py）、队友表（storage.py）、战绩页展开两行（panel_app.py + matches.html）。
 
 - 截图（找不到就跳过）：captures/live/ 里每一张总结页都读出两名队友，除了名字只有一个字的那位，名字、ID、各项数字全读到；
-  三人击杀加起来等于小队总击杀（小队总击杀读到时）；同一个 ID 读出的名字都一样（不管空格）
+  三人击杀加起来等于小队总击杀（小队总击杀读到时）；同一个 ID 读出的名字都一样（不管空格；被弹出框挡住的前半截也算）。
+  不是 16:9 的几次记录按当时的比例读（NOT_16_9）
   记录程序整条流程（存一局时读队友）在 test_replay.py 里逐项对答案
 - 队友表（不用截图）：版本 3 的旧数据库升级后有队友表、原来的局不变；存、覆盖、删一局、清空都会带上队友
 - 战绩页（不用截图，Flask 测试客户端）：点开一局只展开两名队友（名字、击杀/助攻/击倒、伤害、生存、急救、重生，悬停显示 ID），
@@ -26,19 +27,21 @@ import storage
 from post_match import XP_ONLY_NOTE
 
 FOLDER = Path(tempfile.mkdtemp(prefix="evo-mates-", dir=storage.DB_PATH.parent.parent))  # 在测试的临时数据文件夹里
-# 不是 16:9 的记录（这里按 16:9 读）：11-11 用户用 4:3 拉伸打的那局，整局在 test_aspect.py 里按 4:3 重放、对答案；
-# 11-20、11-21 用户用源码版试录像打的几局（16:10 拉伸，源码版留下了全部截图）
-NOT_16_9 = {"20261111_225234", "20261120_201524", "20261121_003238"}
+# 不是 16:9 的记录（文件夹名 → 游戏画面比例，读这几次的截图前设给 layout；当时 Evo 日志里"游戏画面比例"那一行写的）：
+# 11-11 用户用 4:3 拉伸打的那局（整局在 test_aspect.py 里按 4:3 重放、对答案）；11-20、11-21 用户用源码版试录像打的几局、
+# 11-29 晚上 8 局（16:10 拉伸，源码版留下了全部截图）。11-29 以前这几次是跳过的，11-29 那 8 局没加进来时按 16:9 读，
+# 16 人次名字、ID 全没读到（数据库里当时按 16:10 读，都记下了）
+NOT_16_9 = {"20261111_225234": 4 / 3, "20261120_201524": 16 / 10, "20261121_003238": 16 / 10, "20261129_204938": 16 / 10}
 
 
 def screenshot_checks():
     """返回检查结果；没有截图返回 None。"""
     # 总结页截图：以前平铺在每次记录的文件夹里，现在在它的 summary/ 里（screenshots.path_for），两种都找
     files = sorted(p for p in [*SHOTS.glob("live/*/*.png"), *SHOTS.glob("live/*/*/*.png")]
-                   if re.fullmatch(r"\d{2,}_\d{6}\.png", p.name)
-                   and not NOT_16_9 & {p.parent.name, p.parent.parent.name})
+                   if re.fullmatch(r"\d{2,}_\d{6}\.png", p.name))
     if not files:
         return None
+    import layout
     from ocr import SMALL_CROP_PARAMS, create_engine, load_config, load_image  # 用到截图才加载识别引擎
     from summary_page import CONFIG_NAME, read_summary
     from teammates import read_teammates
@@ -46,6 +49,7 @@ def screenshot_checks():
     cfg, engine = load_config(CONFIG_NAME), create_engine(SMALL_CROP_PARAMS)
     two, complete, sums, sums_ok, names_by_id, one_letter = 0, 0, 0, 0, {}, 0
     for path in files:
+        layout.set_game_aspect(NOT_16_9.get(path.parent.name, NOT_16_9.get(path.parent.parent.name)))
         img = load_image(path)
         own, _ = read_summary(engine, img, cfg)
         mates = read_teammates(engine, img, cfg)
@@ -61,13 +65,17 @@ def screenshot_checks():
         if own["squad_kills"]["value"] is not None and None not in kills:
             sums += 1
             sums_ok += sum(kills) == own["squad_kills"]["value"]
+    layout.set_game_aspect(None)
     people = 2 * len(files)
     return {
         f"{len(files)} 张总结页都读出两名队友（{two} 张）": two == len(files),
         f"{people} 人次里 {complete} 人次名字、ID、各项数字全读到；"
         f"其余 {one_letter} 人次是名字只有一个字（规则要求至少 2 个字，宁可留空）": complete + one_letter == people and one_letter <= 1,
         f"三人击杀加起来 = 小队总击杀（能核对的 {sums} 张里 {sums_ok} 张对得上）": sums >= 10 and sums_ok == sums,
-        f"同一个 ID 读出的名字都一样（{len(names_by_id)} 个 ID）": all(len(v) == 1 for v in names_by_id.values()),
+        # 一个是另一个的开头也算一样：11-29 那晚第 6 局鼠标停在右边那张卡片上，弹出的"查看个人档案"挡住了名字后半截，
+        # 屏幕上本来就只剩前几个字（同 hud.py 对局中名字逐字出来时的规矩：一个是另一个的开头算同一个人）
+        f"同一个 ID 读出的名字都一样，或者是被挡住的前半截（{len(names_by_id)} 个 ID）":
+            all(all(max(v, key=len).startswith(n) for n in v) for v in names_by_id.values()),
     }
 
 

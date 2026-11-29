@@ -1718,7 +1718,7 @@ def data_move_progress():
 
 @app.post("/settings/game-aspect")
 def game_aspect_setting():
-    """"游戏画面比例"：自动检测 / 16:9 / 16:10 / 4:3。记录程序每隔几秒看一眼设置，所以几秒内生效。"""
+    """"游戏画面比例"：自动检测 / 16:9 / 16:10 / 4:3 / 5:4（game_aspect.ASPECTS）。记录程序每隔几秒看一眼设置，所以几秒内生效。"""
     value = request.form.get("aspect")
     if value != game_aspect.AUTO and value not in game_aspect.ASPECTS:
         abort(400)

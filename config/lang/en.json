@@ -22,11 +22,16 @@
         "match_start_trios": {"as": "match_start", "label": "开局画面（匹配三人）", "anchor": "top",
                               "roi": [110, 78, 300, 110], "keywords": ["TRIOS"], "upscale": 1,
                               "template_box": [134, 91, 238, 64],
-                              "_说明": "匹配三人的开局横幅'TRIOS'：样子和排位的一样，字不一样，单独一张参照图；认出来当作开局画面（as）。双人等别的模式截到了再加"}
+                              "_说明": "匹配三人的开局横幅'TRIOS'：样子和排位的一样，字不一样，单独一张参照图；认出来当作开局画面（as）。双人等别的模式截到了再加"},
+        "match_start_wildcard": {"roi": [110, 78, 460, 110], "keywords": ["WILDCARD"], "template_box": [136, 90, 400, 64],
+                                 "_说明": "外卡的开局横幅'WILDCARD'（2026-11-29 网友 16:9 1920×1080 的截图，captures/界面适配/2026-11-26）：比'RANKED'长，字到 x 530，排位那一项的检查区域（到 490）只读到'WILDCA'，所以框宽一些；参照图截整个词（config/templates/en/match_start_wildcard.png）"},
+        "lobby_s31_en": {"as": "lobby", "label": "大厅（英文新界面）", "anchor": 0.87, "roi": [130, 966, 210, 56],
+                         "keywords": ["MODE SELECT"], "upscale": 2, "template_box": [150, 983, 164, 24],
+                         "_说明": "第 31 赛季的英文大厅：模式框底部的'MODE SELECT'（2026-11-29 网友 16:9 1920×1080 的截图；简体'模式选择'、繁体'模式選擇'在同一个地方）。模式框上面的'RANKED / UNRANKED'往上挪了（y 775 左右），上面第 30 赛季的 lobby 那一项认不出新大厅，留着给旧截图的测试用"}
       }
     },
     "match_start.json": {
-      "modes": {"RANKED": "ranked", "TRIOS": "pubs", "DUOS": "pubs"},
+      "modes": {"RANKED": "ranked", "TRIOS": "pubs", "DUOS": "pubs", "WILDCARD": "wildcard"},
       "maps": {"WORLD'S EDGE": "世界尽头", "OLYMPUS": "奥林匹斯", "STORM POINT": "风暴点", "KINGS CANYON": "诸王峡谷",
                "BROKEN MOON": "残月", "E-DISTRICT": "电力区域"},
       "_说明_maps": "画面上的写法 → 简体名字（数据库里存简体）。E-District 的简体是'电力区域'（2026-11-04 简体截图里见过；英文横幅上照别的地图写成大写，还没见过英文的这张图）"
@@ -70,7 +75,20 @@
     "hud.json": {
       "top_right": {"fields": {"rp_delta": {"pattern": "^([+-]?\\d{1,3})(?:RP.*)?$"}}},
       "spectate": {"template_box": [796, 99, 102, 24]},
-      "_说明": "右上角 RP 那一格是'-20 RP'；观战标签'SPECTATE'（参照图 config/templates/en/hud/spectate.png，位置和简体的'观战'一样）"
+      "knock": {"assist": {"left": 120}},
+      "_说明": "右上角 RP 那一格是'-20 RP'；观战标签'SPECTATE'（参照图 config/templates/en/hud/spectate.png，位置和简体的'观战'一样）",
+      "_说明_knock": "中间那一行（2026-11-29 网友 16:9 1920×1080 的击倒、助攻击倒两张截图）：'KNOCKED DOWN 名字 +150'、'ASSIST, KNOCKED DOWN 名字 +100'，在简体那条横带里（y 769–786）。参照图 config/templates/en/hud/knock.png 是'KNOCKED DOWN'两个词（两张截图平均抠的，196×25），knock_assist.png 是'ASSIST,'（在'KNOCKED'左边 99 像素起，比简体的'助攻，'宽，所以 left 放宽到 120）"
+    },
+    "season_stats.json": {
+      "detect": {"screens": {"season_stats": {"keywords": ["SEASON", "GAMES"], "template_box": [1344, 274, 68, 36]},
+                             "season_stats_right": {"keywords": ["SEASON", "TOP"], "template_box": [1740, 274, 68, 36]}}},
+      "label": {"pattern": "^(?i:SEASON)(\\d+)[:：](.+)$", "ranked": ["RANKED", "Ranked"]},
+      "circles": {"damage": {"lines": {"HIGHEST": "damage_max", "AVG": "damage_avg"}},
+                  "kills": {"lines": {"DEATHS": "deaths", "K/DR": "kd"}}},
+      "rows": {"HighestKills": "kills_max", "Knockdowns": "knockdowns", "Assists": "assists", "LongestWinStreak": "win_streak",
+               "TeammatesRevived": "revives", "TeammatesRespawned": "respawns"},
+      "not_numbers": ["TOP5S", "TOP5"],
+      "_说明": "英文数据页（2026-11-29 网友 16:9 1920×1080 的两张：'SEASON 31: CIPHER'全部、排位那一项）：位置和简体一模一样，只是字不同。顶部'STATS | ACCOUNT PROGRESSION'；右边一栏上面'SEASON'S GAMES / WINS / TOP 5S'（生涯是'CAREER GAMES'）；圆圈下面'HIGHEST''AVG'、'DEATHS''K/DR'；六行'Highest Kills、Knockdowns、Assists、Longest Win Streak、Teammates Revived、Teammates Respawned'（读出来去掉了空格）。认这一页的参照图是右边一栏左上角'SEASON'S / GAMES'、右上角'SEASON'S / TOP 5S'（config/templates/en/）"
     },
     "ranks.json": {
       "names": {"Rookie": "菜鸟", "Bronze": "青铜", "Silver": "白银", "Gold": "黄金", "Platinum": "白金",

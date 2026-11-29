@@ -1,5 +1,6 @@
-"""游戏画面比例（16:9 / 16:10 / 4:3）：界面摆法的换算（layout.py）、自动检测（game_aspect.py）、设置页的选项，
-以及用 16:10、4:3 实战截图把画面判断、读数、整局记录都走一遍。
+"""游戏画面比例（16:9 / 16:10 / 4:3 / 5:4）：界面摆法的换算（layout.py）、自动检测（game_aspect.py）、设置页的选项，
+以及用 16:10、4:3 实战截图把画面判断、读数、整局记录都走一遍。5:4（2026-11-29 加的）只有网友的一组截图，
+在 test_adapt_1126.py 里测；这里的几段 4:3 截图要在多比一种 5:4 时照样投对票。
 
 2026-10-20 用户在 2560×1440（16:9）显示器上用 DX12 全屏 + 启动项 -w 2560 -h 1600 / -w 2560 -h 1920 各打了排位
 （16:10 一局、4:3 两局），用 tools/frame_capture.py 每秒截一张整屏：截图都是 2560×1440，里面的界面按 16:10、4:3 摆好再压扁。
@@ -268,6 +269,13 @@ def panel_checks():
         app_settings.get(game_aspect.SETTING_KEY) == "4:3" and '<option value="4:3" selected>' in saved.get_data(as_text=True)
         and "游戏画面比例已改成" in saved.get_data(as_text=True))
     out["不认识的值（21:9）：拒绝"] = client.post("/settings/game-aspect", data={"token": token, "aspect": "21:9"}).status_code == 400
+    five = client.post("/settings/game-aspect", data={"token": token, "aspect": "5:4"}, follow_redirects=True)
+    write_video_config(1, 1280, 1024)
+    detected = client.get("/settings").get_data(as_text=True)
+    out["5:4（2026-11-29 加的）：下拉框里有、能选；视频设置是全屏 1280×1024 时自动检测出 5:4"] = (
+        app_settings.get(game_aspect.SETTING_KEY) == "5:4" and '<option value="5:4" selected>' in five.get_data(as_text=True)
+        and '<span class="num">5:4</span>' in detected and "全屏 1280×1024" in detected)
+    write_video_config(1, 2560, 1600)
     out["没带口令：拒绝"] = client.post("/settings/game-aspect", data={"aspect": "auto"}).status_code != 302
     quick = client.post("/settings/game-aspect", data={"token": token, "aspect": "16:9"}, headers={"X-Evo-Fetch": "1"})
     out["设置页改了就存（X-Evo-Fetch，2026-11-28）：回 JSON、不跳页面，结果写在这一行下面"] = (
@@ -418,7 +426,7 @@ def replay_checks(folder, w, h, want_rows, ratio, guess=False):
 
 
 def main():
-    print("游戏画面比例（16:9 / 16:10 / 4:3）")
+    print("游戏画面比例（16:9 / 16:10 / 4:3 / 5:4）")
     checks = {**layout_checks(), **detect_checks(), **guess_watcher_checks(), **panel_checks()}
     checks.update({f"第 31 赛季：{k}": v for k, v in s31_checks().items()})
     if not (ASPECT_16_10.is_dir() and ASPECT_4_3.is_dir()):

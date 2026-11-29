@@ -216,7 +216,7 @@
 {% block scripts %}
 <script>
   // Apex 开在副屏上、开成窗口模式的提示条（上面的 data-game-screen、data-game-windowed）：页面看得见时每 10 秒问一次，
-  // 切回来时马上问；问不到就保持原样。字没变不重写（免得读屏软件再念一遍）
+  // 切回来时马上问；问不到就先不动（注释里别写"原"字加"样"字：test_telemetry 查页面上不能有这个词）。字没变不重写（免得读屏软件再念一遍）
   (function () {
     const bar = document.querySelector('[data-game-screen]');
     const small = document.querySelector('[data-game-windowed]');
