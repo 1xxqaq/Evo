@@ -351,13 +351,14 @@ def connect(conf, timeout=3.0):
 
 
 def describe(conf, timeout=1.5):
-    """设置页上 OBS 的状态：{"ok": 连上了没有, "text": 给玩家看的一句话}。没开着时不去连（几毫秒就知道）。"""
+    """设置页上 OBS 的状态：{"ok": 连上了没有, "text": 给玩家看的一句话}。没开着时不去连（几毫秒就知道）。
+    没装、没开着、连上了这三句 2026-11-29 用户改过。"""
     if find_exe() is None and not running():
-        return {"ok": False, "text": "没找到 OBS：先装 OBS（28 以上的版本），装好以后点\"从 OBS 读取\""}
+        return {"ok": False, "text": "没有找到本机的 OBS：请先安装 OBS（28 以上的版本），装好以后点\"从 OBS 读取\""}
     if conf is None:
         return {"ok": False, "text": "还没读取 OBS 的设置：点\"从 OBS 读取\""}
     if not running():
-        return {"ok": False, "text": "OBS 现在没开着：Apex 启动时 Evo 会帮你打开（缩在托盘里）"}
+        return {"ok": False, "text": "OBS 现在没开着：Apex 启动时 Evo 会帮你打开"}
     try:
         client = connect(conf, timeout)
     except ObsError as e:
@@ -372,7 +373,7 @@ def describe(conf, timeout=1.5):
     text = f"已连上 OBS {version}".rstrip()
     if fmt:
         name = FORMAT_NAMES.get(fmt, fmt.upper())
-        text += f"，录像格式 {name}" + ("" if fmt == "mp4" else "：录完 Evo 原样转成 MP4，画质不变")
+        text += f"，录像格式 {name}" + ("" if fmt == "mp4" else "：录完 Evo 将会转成 MP4")
     return {"ok": True, "text": text}
 
 

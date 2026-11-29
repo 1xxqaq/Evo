@@ -575,7 +575,7 @@ def panel_checks(tmp):
         box = section(client.get("/settings").get_data(as_text=True))
         out["选 OBS：画质、声音、麦克风那几项不显示，写着在 OBS 里设置；OBS 的状态（还没读取）、'从 OBS 读取'按钮；硬盘上限、保存位置、剪高光还在"] = (
             'id="rec-size"' not in box and 'id="rec-audio"' not in box and 'id="rec-mic-form"' not in box
-            and "画质、声音在 OBS 里设置" in box and "还没读取 OBS 的设置" in box and ">从 OBS 读取</button>" in box
+            and "画质、声音和其他参数请直接在 OBS 里设置" in box and "还没读取 OBS 的设置" in box and ">从 OBS 读取</button>" in box
             and 'id="rec-limit"' in box and "保存位置" in box and 'id="rec-highlights"' in box)
 
         def read():
@@ -599,7 +599,7 @@ def panel_checks(tmp):
         client.post("/settings/recording/strategy", data={"token": token, "strategy": "evo"}, headers=fetch)
         back = section(client.get("/settings").get_data(as_text=True))
         out["改回 Evo：画质那几项回来，OBS 的状态和按钮不见了"] = (
-            'id="rec-size"' in back and "从 OBS 读取" not in back and "画质、声音在 OBS 里设置" not in back)
+            'id="rec-size"' in back and "从 OBS 读取" not in back and "画质、声音和其他参数请直接在 OBS 里设置" not in back)
     finally:
         (recorder.find_ffmpeg, obs_control.find_exe, obs_control.running, obs_control.config_path,
          panel_recordings.check_encoders) = real

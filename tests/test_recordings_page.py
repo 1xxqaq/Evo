@@ -603,7 +603,7 @@ def settings_checks(client, token, base):
         check = app_settings.get(panel_recordings.CHECK_KEY) or {}
         out[f"有 ffmpeg 时显示这一栏，标着\"实验\"；打开：用抓屏画面（不是内存里的测试画面，{set(sources)}）检测了编码器、记住了；"
             f"写着用 NVIDIA 显卡；显示画质、上限、位置（{said}）"] = (
-            app_settings.get("recording_enabled") is True and said.startswith("status:打开了") and ">实验<" in box
+            app_settings.get("recording_enabled") is True and said == "status:已开启" and ">实验<" in box
             and check == {"ffmpeg": "ffmpeg.exe", "version": panel_recordings.CHECK_VERSION, "source": "screen", "why": None,
                           "h264": "h264_nvenc", "av1": None} and set(sources) == {"screen"}
             and "重新检测" not in box
@@ -801,8 +801,8 @@ def settings_checks(client, token, base):
         out.update(highlight_settings_checks(client, token))
 
         box, said = note(client, "/settings/recording", {"on": "0"}, token)
-        out[f"关掉：只剩开关，说录好的还在（{said}）"] = (
-            app_settings.get("recording_enabled") is False and "录好的还在" in said and "rec-size" not in box)
+        out[f"关掉：只剩开关，下面写'已关闭'（2026-11-29 用户改的说法，{said}）"] = (
+            app_settings.get("recording_enabled") is False and said == "status:已关闭" and "rec-size" not in box)
     finally:
         recorder.find_ffmpeg, recorder.pick_encoder, recorder.capture_size = real_find, real_pick, real_grab
     return out
@@ -862,7 +862,7 @@ def encoder_check_checks(client, token):
         tried_on = {g.split("=")[0] for g in graphs}
         out[f"打开：用抓屏画面检测（{tried_on}，重复成 20 帧），N 卡驱动太旧、AMD 核显用不了 N 卡上的画面 → 打不开，"
             f"不再说成 AMD（{said}）"] = (
-            said == "alert:打不开：NVIDIA 显卡驱动太旧，请更新至 531.61 以上，更新以后请点击重新检测"
+            said == "alert:无法开启：NVIDIA 显卡驱动太旧，请更新至 531.61 以上，更新以后请点击重新检测"
             and app_settings.get("recording_enabled") is not True and check.get("h264") is None
             and tried_on == {"gfxcapture"} and all("loop=loop=19:size=1" in g for g in graphs))
         said_log = lines[-1] if lines else ("", "")
@@ -877,27 +877,27 @@ def encoder_check_checks(client, token):
             and bool(switch) and "disabled" in switch[0]
             and 'action="/settings/recording/recheck"' in box and 'data-busy="正在检测…"' in box and ">重新检测</button>" in box)
         box, said = note(client, "/settings/recording/recheck", {}, token)
-        out[f"驱动还没更新就点重新检测：还是用不了（{said}），原因和按钮照旧"] = (
-            said == "alert:重新检测了一遍，还是用不了" and ">重新检测</button>" in box and "531.61" in box)
+        out[f"驱动还没更新就点重新检测：依旧无法使用（{said}），原因和按钮照旧"] = (
+            said == "alert:重新检测了一遍，依旧无法使用" and ">重新检测</button>" in box and "531.61" in box)
         machine["driver_ok"] = True  # 玩家更新了驱动
         box, said = note(client, "/settings/recording/recheck", {}, token)
         switch = re.findall(r'<button type="submit" class="switch"[^>]*aria-labelledby="rec-name"[^>]*>', box)
         out[f"更新驱动以后点重新检测：通过，写着用 NVIDIA 显卡（{said}），原因、按钮不见了，开关能点"] = (
-            said == "status:检测通过：这台电脑用 NVIDIA 显卡编码，可以打开录像了"
+            said == "status:检测通过：这台电脑用 NVIDIA 显卡编码，现在可以正常录制"
             and (app_settings.get(panel_recordings.CHECK_KEY) or {}).get("h264") == "h264_nvenc"
             and "rec-blocked" not in box and "重新检测</button>" not in box and bool(switch) and "disabled" not in switch[0])
         said_log = lines[-1] if lines else ("", "")
         out[f"检测通过：evo.log 里也写一行，每种格式用哪个编码器（{said_log}）"] = said_log == (
             "INFO", "录像：检测显卡硬件编码器（用的画面：screen 2560×1440）：H.264 用 h264_nvenc、AV1 用 av1_nvenc")
         _, said = note(client, "/settings/recording", {"on": "1"}, token)
-        out[f"然后就能打开（{said}）"] = said.startswith("status:打开了") and app_settings.get("recording_enabled") is True
+        out[f"然后就能打开（{said}）"] = said == "status:已开启" and app_settings.get("recording_enabled") is True
         # N 卡、AMD、Intel 都用不了、报错里没有认得出的原因：照旧的说法
         recorder.run_ffmpeg = lambda ffmpeg, args, timeout=30, cwd=None: (1, AMF_ON_NVIDIA)
         app_settings.set_value("recording_enabled", False)
         _, said = note(client, "/settings/recording", {"on": "1"}, token)
         box = section(client.get("/settings").get_data(as_text=True))
         out[f"认不出原因时：照旧说没有能用的显卡硬件编码器（{said}），也有重新检测"] = (
-            said == "alert:打不开：这台电脑上没有能用的显卡硬件编码器"
+            said == "alert:无法开启：这台电脑上没有能用的显卡硬件编码器"
             and panel_recordings.NO_ENCODER in box and ">重新检测</button>" in box)
     finally:
         evo_log.removeHandler(catcher)

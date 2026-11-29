@@ -47,7 +47,7 @@
     <div class="setting-text">
       <label class="setting-name" for="rec-strategy">录制策略</label>
       {% if rec.strategy == 'obs' %}
-      <div class="setting-desc" id="rec-obs-desc">用你自己的 OBS 录：画质、声音在 OBS 里设置，录好的原样转成 MP4，放进下面的保存位置</div>
+      <div class="setting-desc" id="rec-obs-desc">使用自己的 OBS 软件录制：画质、声音和其他参数请直接在 OBS 里设置</div>{# 2026-11-29 用户改的说法 #}
       <div class="setting-desc {{ 'rec-saved' if rec.obs.ok else 'update-hint' }}" id="rec-obs-status">{{ rec.obs.text }}</div>
       {% endif %}
       {{ note(rec, "strategy") }}

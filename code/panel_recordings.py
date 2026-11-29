@@ -106,7 +106,7 @@ def check_sources():
 DRIVER_TOO_OLD = "NVIDIA 显卡驱动太旧，请更新至 {} 以上，更新以后请点击重新检测"  # 2026-11-28 用户定的说法
 # Windows 10 上录像改用桌面复制（recorder.window_capture_has_border，2026-11-29）：开着录像时写在开关下面（用户写的原文）
 WIN10_NOTE = "你当前的系统为 Windows 10，使用游戏窗口录制会导致出现黄色边框，已自动使用桌面复制的录制策略。"
-NO_ENCODER = "这台电脑上没有能用的显卡硬件编码器（NVIDIA、AMD、Intel 的都试过了），录不了"
+NO_ENCODER = "这台电脑上没有能用的显卡硬件编码器（NVIDIA、AMD、Intel），暂时无法录制"  # 2026-11-29 用户改的说法
 SIZE_NAMES = {"native": "原画面", "1080p": "1080p（推荐）", "720p": "720p"}
 QUALITY_NAMES = {"best": "很高", "high": "高", "standard": "标准（推荐）", "small": "省空间", recorder.CUSTOM: "自定义"}
 CODEC_NAMES = {"h264": "H.264", "av1": "AV1"}
@@ -842,17 +842,14 @@ def toggle():
     on = request.form.get("on") == "1"
     if on:
         ffmpeg = _ffmpeg()
+        # 开关下面的这几句 2026-11-29 用户改的（以前是"打开了：从下一局开始录……""关掉了：以后不录……""打不开：……"）
         if not ffmpeg:
-            return _done("toggle", "打不开：找不到录像要用的组件（ffmpeg）", error=True)
+            return _done("toggle", "无法开启", error=True)  # 开关下面一直写着原因（找不到 ffmpeg），这里不重复
         found = None if obs_control.strategy(app_settings.load()) == "obs" else check_encoders(ffmpeg)  # 用 OBS 录：不用检测
         if found is not None and not found.get(recorder.FALLBACK_CODEC):
-            return _done("toggle", "打不开：" + (found.get("why") or "这台电脑上没有能用的显卡硬件编码器"), error=True)
+            return _done("toggle", "无法开启：" + (found.get("why") or "这台电脑上没有能用的显卡硬件编码器"), error=True)
     app_settings.set_value(ENABLED_KEY, on)
-    if on:
-        return _done("toggle", "打开了：从下一局开始录，录好的在左边的“录像”页看")
-    if any(_videos(folder())):
-        return _done("toggle", "关掉了：以后不录。已经录好的还在，“录像”页照样能看")
-    return _done("toggle", "关掉了：以后不录")
+    return _done("toggle", "已开启" if on else "已关闭")
 
 
 @bp.post("/settings/recording/recheck")
@@ -863,8 +860,8 @@ def recheck():
         return _done("toggle", "找不到录像要用的组件（ffmpeg）", error=True)
     encoder = check_encoders(ffmpeg).get(recorder.FALLBACK_CODEC)
     if not encoder:
-        return _done("toggle", "重新检测了一遍，还是用不了", error=True)
-    return _done("toggle", f"检测通过：这台电脑用 {family_name(encoder)} 显卡编码，可以打开录像了")
+        return _done("toggle", "重新检测了一遍，依旧无法使用", error=True)
+    return _done("toggle", f"检测通过：这台电脑用 {family_name(encoder)} 显卡编码，现在可以正常录制")
 
 
 @bp.post("/settings/recording/strategy")
@@ -874,9 +871,9 @@ def save_strategy():
     if value not in obs_control.STRATEGIES:
         return _done("strategy", "没保存：选项不对，刷新一下页面再试", error=True)
     app_settings.set_value(obs_control.STRATEGY_KEY, value)
-    if value == "obs":
-        return _done("strategy", "改成用 OBS 录了：画质、声音在 OBS 里设置，从下一局开始", reload=True)
-    return _done("strategy", "改成 Evo 自己录了：从下一局开始", reload=True)
+    if value == "obs":  # 这两句 2026-11-29 用户改的
+        return _done("strategy", "已更改为使用自己的 OBS 软件录制：画质、声音和其他参数请直接在 OBS 里设置", reload=True)
+    return _done("strategy", "已更改为使用 Evo 自研方案录制：从下一局开始", reload=True)
 
 
 @bp.post("/settings/recording/obs/read")
