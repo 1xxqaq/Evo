@@ -249,6 +249,14 @@ body:has(.side) { padding-left: var(--side-w); }
 .notice-important { border-color: var(--warn-border); background: var(--warn-bg); color: var(--warn-text); }
 .notice-important .btn-text:hover { background: color-mix(in srgb, var(--warn-text) 12%, transparent); }
 .notice-tag { font-weight: 600; margin-right: 8px; }
+/* Apex 开在副屏上（总览页最上面，game_window.py）：比"待确认"那条更醒目：左边一道粗的黄边、标题大一号加粗。不是链接，没有悬停效果 */
+.screen-alert { display: flex; align-items: flex-start; gap: 12px; padding: 14px 18px; border: 1px solid var(--warn-border);
+  border-left: 4px solid var(--warn-btn); background: var(--warn-bg); border-radius: 6px; color: var(--warn-text); }
+.screen-alert[hidden] { display: none; }
+.screen-alert svg { flex: none; margin-top: 1px; }
+.screen-alert-title { margin: 0; font-size: 16px; font-weight: 600; line-height: 1.5; }
+.screen-alert-text { margin: 4px 0 0; font-size: 14px; line-height: 1.6; }
+.screen-alert .nowrap { white-space: nowrap; }  /* 快捷键、设置路径不从中间断开 */
 .banner-link { font-weight: 500; text-decoration: underline; text-underline-offset: 3px; padding: 6px 4px; }
 .banner-link:hover { text-decoration-thickness: 2px; }
 .btn-text { font: inherit; padding: 6px 10px; border: 0; border-radius: 4px; background: transparent; color: var(--muted); cursor: pointer; }

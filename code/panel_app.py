@@ -34,6 +34,7 @@ import data_move
 import evo_usage
 import game_aspect
 import game_lang
+import game_window
 import global_stats
 import map_rotation
 import mirrorchyan
@@ -1181,7 +1182,15 @@ def overview():
         share=share,
         follow=FOLLOW_LINKS,
         maps=map_rotation.card(),
+        game_screen=game_window.panel_view(),  # Apex 开在副屏上：页面顶部醒目地提示（Evo 只截主显示器，这时记不到）
     )
+
+
+@app.get("/game/screen")
+def game_screen():
+    """Apex 的窗口在不在主显示器上（game_window.py，只问 Windows 窗口在哪块显示器上）：总览页看得见时每 10 秒问一次，
+    开在副屏上时显示提示条，挪回来就收起。"""
+    return jsonify(game_window.panel_view())
 
 
 # ---------- 战绩页的校准行（2026-11-11 用户决定，见 calibration.py 开头） ----------

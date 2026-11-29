@@ -52,6 +52,7 @@ import app_settings  # noqa: E402
 import autostart  # noqa: E402
 import data_move  # noqa: E402
 import evo_usage  # noqa: E402
+import game_window  # noqa: E402
 import storage  # noqa: E402
 import webview2  # noqa: E402
 from game_detect import GAME_PROCESSES, game_running  # noqa: E402
@@ -375,6 +376,8 @@ class Recorder:
         self._stop, self._proc, self._loop_thread = None, None, None
         self._last_error = 0.0
         self._restarted = False  # 记录程序要求过马上重来（capture.NeedRestart）：只马上重来一次，再要就按出错等一会儿
+        self.screen = game_window.ScreenWatch(log)  # Apex 的窗口挪到副屏、挪回主显示器时写日志（Evo 只截主显示器）
+        self._screen_failed = False  # 看窗口在哪块显示器上出了没想到的错：这次游戏开着时不再看
 
     @property
     def saved(self):
@@ -415,9 +418,24 @@ class Recorder:
                 self.log("停止记录：" + ("已暂停" if self.paused else "游戏已关闭"))
                 self._stop_collect()
             self._set_state("paused" if self.paused else ("recording" if self._recording() else "waiting"))
+            self._watch_screen(game)
             self._wake.wait(self.check_seconds)
             self._wake.clear()
         self._stop_collect()
+
+    def _watch_screen(self, game):
+        """游戏开着时看一眼它的窗口在不在主显示器上（只在变了时写日志，见 game_window.ScreenWatch）；关了就从头算。"""
+        if not game:
+            self.screen.reset()
+            self._screen_failed = False
+            return
+        if self._screen_failed:
+            return
+        try:
+            self.screen.check(self.game_names)
+        except Exception:  # noqa: BLE001 只是写日志用的，出什么错都不能让记录停下；这次游戏开着时不再看（免得每 5 秒写一遍）
+            self._screen_failed = True
+            logging.getLogger("evo").exception("看 Apex 的窗口在哪块显示器上时出错（这次游戏开着时不再看）")
 
     def _start_collect(self):
         ctx = multiprocessing.get_context("spawn")

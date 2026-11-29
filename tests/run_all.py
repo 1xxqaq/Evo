@@ -82,6 +82,7 @@ TESTS = {"总结页停留": "test_summary_page", "轻量（按需加载模型）
          "侧边栏（导航、展开 / 收起、主题、切换账号、内容区按自己的宽度排）": "test_side",
          "测试工具（截屏、找 Evo、诊断信息、打包、看压缩包）": "test_tester",
          "截屏（dxcam 建不起来时：双显卡的笔记本设成节能、改用 mss）": "test_capture",
+         "Apex 开在副屏上（Evo 只截主显示器）：总览页的提示条、日志": "test_game_window",
          "按赛季看（本赛季 / 上赛季：总览页、数据页、战绩页）": "test_season_ranges",
          "游戏里的数据页（认出、读两栏、核对，录入历史赛季数据用）": "test_season_stats",
          "录入历史赛季数据（新表、录入模式、记录程序读数据页）": "test_season_import",
