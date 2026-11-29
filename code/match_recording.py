@@ -85,8 +85,12 @@ def add_events(video, events):
     except (OSError, ValueError):
         return False
     first = meta.get("first_frame") or 0
-    meta["events"] = sorted(meta.get("events", []) + [{**e, "t": round(e["t"] - first, 3)} for e in events],
-                            key=lambda e: e["t"])
+    added = [{**e, "t": round(e["t"] - first, 3)} for e in events]
+    if (meta.get("obs") or {}).get("stopped_early") and meta.get("duration"):  # OBS 中途被停了：文件只到那一刻，后面的不要
+        added = [e for e in added if e["t"] <= meta["duration"]]
+        if not added:
+            return False
+    meta["events"] = sorted(meta.get("events", []) + added, key=lambda e: e["t"])
     sidecar.write_text(json.dumps(meta, ensure_ascii=False, indent=1), encoding="utf-8")
     return True
 

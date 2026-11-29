@@ -60,6 +60,10 @@ class ObsError(Exception):
     """连不上、密码不对、OBS 说请求失败……给玩家看的原因在 str(e) 里。"""
 
 
+class ObsTimeout(ObsError):
+    """等 OBS 的回答、事件等到时间了（OBS 开着、连着，只是没回）。"""
+
+
 # ---------- OBS 在哪、开没开、设置 ----------
 
 def config_path():
@@ -203,7 +207,7 @@ class ObsClient:
         try:
             chunk = self.sock.recv(65536)
         except socket.timeout:
-            raise ObsError("OBS 没有回答（超时）") from None
+            raise ObsTimeout("OBS 没有回答（超时）") from None
         except OSError:
             raise ObsError("和 OBS 的连接断了") from None
         if not chunk:
@@ -283,8 +287,11 @@ class ObsClient:
             while True:
                 left = deadline - time.monotonic()
                 if left <= 0:
-                    raise ObsError(f"OBS 没有回答（{kind}）")
-                msg = self._recv_json(left)
+                    raise ObsTimeout(f"OBS 没有回答（{kind}）")
+                try:
+                    msg = self._recv_json(left)
+                except ObsTimeout:
+                    raise ObsTimeout(f"OBS 没有回答（{kind}）") from None
                 d = msg.get("d") or {}
                 if msg.get("op") == 5:
                     self.events.append(d)
@@ -311,10 +318,20 @@ class ObsClient:
                     return event.get("eventData") or {}
             left = deadline - time.monotonic()
             if left <= 0:
-                raise ObsError(f"等不到 OBS 的 {kind}")
-            msg = self._recv_json(left)
+                raise ObsTimeout(f"等不到 OBS 的 {kind}")
+            try:
+                msg = self._recv_json(left)
+            except ObsTimeout:
+                raise ObsTimeout(f"等不到 OBS 的 {kind}") from None
             if msg.get("op") == 5:
                 self.events.append(msg.get("d") or {})
+
+    def find_event(self, kind, check=lambda data: True):
+        """已经收到的事件里找一个（不等），找到返回 eventData，没有返回 None。连接断了以后也能找（断之前收到的还在）。"""
+        for event in self.events:
+            if event.get("eventType") == kind and check(event.get("eventData") or {}):
+                return event.get("eventData") or {}
+        return None
 
     def record_format(self):
         """OBS 现在的录像格式（"mkv"、"mp4"、"hybrid_mp4"……），问不出返回 None。"""
@@ -366,6 +383,10 @@ class ObsRecording:
     connector：连 OBS 的函数（测试换成连假的 OBS）；clock：time.time（事件的时刻和 OBS 开始录的时刻都用它）。"""
 
     STATUS_SECONDS = 5  # 对局中多久问一次 OBS 还在不在录
+    START_SECONDS = 15  # 让 OBS 开始以后等它真的开始录多久
+    # OBS 的设置窗口开着时，"开始录"它收下了（回答成功）、但不开始，也不说为什么（2026-11-29 用户打游戏时碰到：
+    # Evo 等了 15 秒报"超时"，OBS 的日志里那时正好在改设置）
+    NOT_STARTED = "OBS 没有开始录：OBS 的设置窗口开着时开始不了，关掉它就好"
 
     def __init__(self, ffmpeg, options, out_dir, log=print, rules=None, settings=None, connector=None, clock=time.time):
         self.ffmpeg, self.options, self.out_dir, self.log = ffmpeg, options, Path(out_dir).resolve(), log
@@ -379,6 +400,7 @@ class ObsRecording:
         self.size = None
         self.version = ""
         self.lost = False  # 对局中发现 OBS 不录了（玩家停了、OBS 关了）：只说一次
+        self.lost_path = None  # 那时 OBS 交出的文件（停下的事件里带着）：一局结束时照常收进 Evo（用户 11-29 定的）
         self._next_status = 0.0
 
     def start(self, apex_pid=None):
@@ -395,7 +417,13 @@ class ObsRecording:
             self.version = client.request("GetVersion").get("obsVersion") or ""
             video = client.request("GetVideoSettings")
             client.request("StartRecord")
-            client.wait_event("RecordStateChanged", lambda d: d.get("outputState") == STARTED, timeout=15)
+            try:
+                state = client.wait_event("RecordStateChanged", lambda d: d.get("outputState") in (STARTED, STOPPED),
+                                          timeout=self.START_SECONDS)
+            except ObsTimeout:
+                raise recorder.RecordingUnavailable(self.NOT_STARTED) from None
+            if state.get("outputState") != STARTED:  # 开始了马上又停了：编码器开不了之类，OBS 自己会弹提示
+                raise recorder.RecordingUnavailable("OBS 开始录失败了：看 OBS 弹出的提示")
             done = client.request("GetRecordStatus").get("outputDuration") or 0  # 已经录了几毫秒
             self.t0 = self.clock() - done / 1000
         except ObsError as e:
@@ -438,20 +466,41 @@ class ObsRecording:
             why = "在 OBS 里被停了"
         if not active:
             self.lost = True
-            self.log(f"录像：OBS 不录了（{why}），这一局后面的录不到")
+            self.lost_path = self._stopped_path()
+            self.log(f"录像：OBS 不录了（{why}），这一局后面的录不到" + ("，录到的那段照常存" if self.lost_path else ""))
+
+    def _stopped_path(self):
+        """OBS 自己停下（玩家在 OBS 里停了、关了 OBS）时它录好的文件：停下的事件里带着。连着的话最多再等 2 秒。"""
+        stopped = lambda d: d.get("outputState") == STOPPED
+        found = self.client.find_event("RecordStateChanged", stopped)
+        if found is None and self.client.sock is not None:
+            try:
+                found = self.client.wait_event("RecordStateChanged", stopped, timeout=2)
+            except ObsError:
+                found = None
+        path = (found or {}).get("outputPath")
+        return Path(path) if path else None
 
     def _stop(self):
-        """让 OBS 停下，返回它录好的文件；停不下、没交出文件返回 None。"""
+        """让 OBS 停下，返回它录好的文件；停不下、没交出文件返回 None。
+        对局中 OBS 已经自己停了（lost）：不再让它停（它会回"没在录"，玩家要是又自己开了，也不停他的），交出那时的文件。"""
         client, self.client = self.client, None
         if client is None:
             return None
+        if self.lost:
+            client.close()
+            return self.lost_path
         path = None
         try:
             path = client.request("StopRecord", timeout=30).get("outputPath")
             stopped = client.wait_event("RecordStateChanged", lambda d: d.get("outputState") == STOPPED, timeout=30)
             path = path or stopped.get("outputPath")
         except ObsError as e:
-            self.log(f"录像：让 OBS 停下时出错（{e}）")
+            early = client.find_event("RecordStateChanged", lambda d: d.get("outputState") == STOPPED)
+            if not path and early and early.get("outputPath"):  # 刚在 OBS 里被停了、还没轮到问：照常收那段
+                self.lost, path = True, early["outputPath"]
+            else:
+                self.log(f"录像：让 OBS 停下时出错（{e}）")
         finally:
             client.close()
         return Path(path) if path else None
@@ -490,13 +539,18 @@ class ObsRecording:
             "obs": {"version": self.version, "file": source.name},
         }
         meta["duration"] = round(recorder.mp4_duration(out) or 0, 2)
+        if self.lost and meta["duration"]:  # OBS 中途停了：文件只到那一刻，后面的事件、界面变化不要
+            meta["events"] = [e for e in meta["events"] if e["t"] <= meta["duration"]]
+            meta["hud_changes"] = [t for t in meta["hud_changes"] if t <= meta["duration"]]
+            meta["obs"]["stopped_early"] = True
         recorder.make_thumbnail(self.ffmpeg, out, recorder.thumbnail_time(meta["events"], meta["duration"]))
         out.with_suffix(".json").write_text(json.dumps(meta, ensure_ascii=False, indent=1), encoding="utf-8")
         try:
             source.unlink()
         except OSError as e:
             self.log(f"录像：OBS 那边的原文件删不掉（{e.strerror or e}），还在 {source}")
-        self.log(f"录像：存好了 {out}（OBS 录的，原样转成 MP4，{size_mb:.0f} MB，{len(self.events)} 个事件）")
+        early = f"，OBS 中途被停了，只有前 {meta['duration']:.0f} 秒" if self.lost else ""
+        self.log(f"录像：存好了 {out}（OBS 录的，原样转成 MP4，{size_mb:.0f} MB，{len(meta['events'])} 个事件{early}）")
         return out
 
     def abort(self):

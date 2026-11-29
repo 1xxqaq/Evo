@@ -5,7 +5,9 @@
 - 读 OBS 的设置文件：开没开、端口、密码（不要密码时密码为空）、文件坏了；录制策略、存的端口密码
 - 录一局（要 ffmpeg 和显卡编码器做一段假的 OBS 录像）：开始、记事件、停下，OBS 的 MKV 原样转成 MP4 放进保存位置
   （只换封装：画面、声音的编码和帧数不变），旁边 .json 的事件时刻对得上、有缩略图，原文件删掉；
-  OBS 已经在录（玩家自己开的）不动它；OBS 没交出文件
+  OBS 已经在录（玩家自己开的）不动它；OBS 没交出文件；
+  对局中玩家在 OBS 里停了：不再让它停，录到的那段照常收进 Evo（停下以后的事件不要，用户 11-29 定的）
+- 开始不了：OBS 收下"开始录"但不开始（设置窗口开着，11-29 用户碰到的）说清原因；开始了马上又停了
 - 接进记录程序：录制策略选 OBS、录像开着时，一开始 OBS 没开就帮玩家打开；开局时 OBS 刚打开这一局不录；开着就用 OBS 录；
   选 Evo 时不碰 OBS
 - 设置页：录制策略一行（改了就存、刷新页面）；选 OBS 时画质、声音、麦克风那几项不显示，写 OBS 的状态、有"从 OBS 读取"；
@@ -42,9 +44,11 @@ PASSWORD = "evo-test-password"
 
 
 class FakeObs(threading.Thread):
-    """假的 OBS 控制接口：照 obs-websocket 5 回答几个请求。output：StopRecord 时交出的文件。"""
+    """假的 OBS 控制接口：照 obs-websocket 5 回答几个请求。output：StopRecord 时交出的文件。
+    start："ok" 照常开始；"silent" 收下"开始录"但不开始、什么也不发（真的 OBS 设置窗口开着时就这样）；
+    "fail" 开始了马上又停了（编码器开不了之类）。player_stops()：玩家在 OBS 里点了停止。"""
 
-    def __init__(self, password=PASSWORD, recording=False, output=None, ping=False, big=False):
+    def __init__(self, password=PASSWORD, recording=False, output=None, ping=False, big=False, start="ok"):
         super().__init__(daemon=True)
         self.server = socket.socket()
         self.server.bind(("127.0.0.1", 0))
@@ -55,6 +59,8 @@ class FakeObs(threading.Thread):
         self.unmasked = False  # 收到过没加掩码的帧（客户端发的都要加）
         self.started_at = None
         self.stopped = False
+        self.start_mode = start
+        self.conn = None  # 连着的那一个（player_stops 往这里发事件）
 
     def run(self):
         self.server.settimeout(0.2)
@@ -114,13 +120,19 @@ class FakeObs(threading.Thread):
                 raise ConnectionError
             return json.loads(data)
 
-    def respond(self, conn, d, data=None, ok=True, comment=None):
-        status = {"result": ok, "code": 100 if ok else 500, **({"comment": comment} if comment else {})}
+    def respond(self, conn, d, data=None, ok=True, comment=None, code=None):
+        status = {"result": ok, "code": code or (100 if ok else 500), **({"comment": comment} if comment else {})}
         self.send(conn, {"op": 7, "d": {"requestType": d["requestType"], "requestId": d["requestId"],
                                          "requestStatus": status, **({"responseData": data} if data is not None else {})}})
 
     def event(self, conn, state, **data):
         self.send(conn, {"op": 5, "d": {"eventType": "RecordStateChanged", "eventIntent": 64, "eventData": data}})
+
+    def player_stops(self):
+        """玩家在 OBS 里点了停止：OBS 停下，发"停了"的事件（带上录好的文件）。"""
+        self.recording = False
+        path = str(self.output) if self.output else ""
+        self.event(self.conn, None, outputActive=False, outputState="OBS_WEBSOCKET_OUTPUT_STOPPED", outputPath=path)
 
     def serve(self, conn):
         conn.settimeout(10)
@@ -145,6 +157,7 @@ class FakeObs(threading.Thread):
                     conn.sendall(self.frame(0x8, struct.pack(">H", 4009) + b"Authentication failed."))
                     return
             self.send(conn, {"op": 2, "d": {"negotiatedRpcVersion": 1}})
+            self.conn = conn
             while True:
                 d = self.recv(conn, state)["d"]
                 kind = d["requestType"]
@@ -160,10 +173,17 @@ class FakeObs(threading.Thread):
                     done = int((time.time() - self.started_at) * 1000) if self.recording and self.started_at else 0
                     self.respond(conn, d, {"outputActive": self.recording, "outputDuration": done})
                 elif kind == "StartRecord":
-                    self.recording, self.started_at = True, time.time()
-                    self.respond(conn, d)
+                    self.respond(conn, d)  # 真的 OBS 也是先回答成功，开没开始看后面的事件
+                    if self.start_mode == "silent":
+                        continue
                     self.event(conn, state, outputActive=False, outputState="OBS_WEBSOCKET_OUTPUT_STARTING")
+                    if self.start_mode == "fail":
+                        self.event(conn, state, outputActive=False, outputState="OBS_WEBSOCKET_OUTPUT_STOPPED", outputPath="")
+                        continue
+                    self.recording, self.started_at = True, time.time()
                     self.event(conn, state, outputActive=True, outputState="OBS_WEBSOCKET_OUTPUT_STARTED")
+                elif kind == "StopRecord" and not self.recording:  # 真的 OBS：没在录时回 501
+                    self.respond(conn, d, ok=False, code=501, comment="Recording is not active.")
                 elif kind == "StopRecord":
                     self.recording = False
                     path = str(self.output) if self.output else ""
@@ -320,6 +340,42 @@ def recording_checks(tmp, ffmpeg):
         and meta.get("obs", {}).get("file") == source.name and meta.get("size") == [1920, 1080]
         and len(meta.get("hud_changes") or []) == 1 and mp4.with_suffix(".jpg").exists()
         and 1.8 < (meta.get("duration") or 0) < 2.3)
+
+    source = make_obs_file(ffmpeg, obs_dir / "2026-11-29 20-10-00.mkv")
+    obs = FakeObs(output=source)
+    obs.start()
+    logs = []
+    try:
+        settings["recording_obs"]["port"] = obs.port
+        rec = obs_control.ObsRecording(ffmpeg, recorder.Options(), evo_dir, log=logs.append, settings=settings)
+        rec.STATUS_SECONDS = 0
+        rec.start(1234)
+        time.sleep(1.1)  # 换一秒：和上一段的名字（按开始的时刻起）不撞
+        rec.mark("knocked")
+        obs.player_stops()  # 玩家在 OBS 里点了停止（比如要去改设置）
+        time.sleep(0.1)
+        rec.poll()
+        rec.events.append({"t": 100.0, "kind": "kill"})  # OBS 停了以后这一局还在打：后面的事件、界面变化
+        rec.hud_changes.append(100.0)
+        mp4 = rec.finish({"mode": "排位", "legend": "恶灵"})
+    finally:
+        obs.close()
+    meta = json.loads(mp4.with_suffix(".json").read_text(encoding="utf-8")) if mp4 else {}
+    out[f"对局中玩家在 OBS 里停了：日志说一次（{logs[1:2]}）；一局结束不再让 OBS 停（{obs.requests.count('StopRecord')} 次）"] = (
+        len(logs) >= 2 and "不录了" in logs[1] and "照常存" in logs[1] and "StopRecord" not in obs.requests
+        and not any("出错" in line for line in logs))
+    out[f"录到的那段照常收进 Evo（{mp4.relative_to(evo_dir) if mp4 else None}），OBS 那边的原文件删掉；"
+        f"停下以后的事件不要（{[e['kind'] for e in meta.get('events', [])]}）；日志写明只有前面一段（{logs[-1:]}）"] = (
+        mp4 is not None and mp4.parent.parent == evo_dir and not source.exists()
+        and [e["kind"] for e in meta.get("events", [])] == ["knocked"] and meta.get("obs", {}).get("stopped_early") is True
+        and len(meta.get("hud_changes") or []) == 0 and "中途被停了" in logs[-1])
+    if mp4:  # 一局结束以后读完右上角，补上击杀、助攻：OBS 停了以后的不要
+        kept = match_recording.add_events(mp4, [{"t": 0.5, "kind": "kill"}, {"t": 80.0, "kind": "kill"}])
+        none = match_recording.add_events(mp4, [{"t": 90.0, "kind": "assist"}])
+        meta = json.loads(mp4.with_suffix(".json").read_text(encoding="utf-8"))
+        out[f"之后补的击杀、助攻：OBS 停下以后的不要（{[(e['kind'], e['t']) for e in meta['events']]}），全在后面时不写"] = (
+            kept and not none and sorted(e["kind"] for e in meta["events"]) == ["kill", "knocked"]
+            and all(e["t"] <= meta["duration"] for e in meta["events"]))
     return out
 
 
@@ -349,6 +405,59 @@ def edge_checks(tmp):
     finally:
         empty.close()
     out[f"OBS 没交出文件：不存，日志里说（{logs[-1:]}）"] = path is None and "没有交出" in logs[-1]
+    said, took = {}, {}
+    for mode in ("silent", "fail"):
+        fake = FakeObs(start=mode)
+        fake.start()
+        try:
+            rec = obs_control.ObsRecording("ffmpeg.exe", recorder.Options(), tmp / mode, log=lambda s: None,
+                                           settings={"recording_obs": {"port": fake.port, "password": PASSWORD}})
+            rec.START_SECONDS = 1
+            began = time.monotonic()
+            try:
+                rec.start()
+                said[mode] = "开始录了"
+            except recorder.RecordingUnavailable as e:
+                said[mode] = str(e)
+            took[mode] = time.monotonic() - began
+        finally:
+            fake.close()
+    out[f"OBS 收下'开始录'但不开始（它的设置窗口开着）：等一会儿就说清原因，不说'超时'（{said['silent']}）"] = (
+        "设置窗口" in said["silent"] and "超时" not in said["silent"])
+    out[f"OBS 开始了马上又停了：不干等，说开始录失败了（{said['fail']}，{took['fail']:.1f} 秒）"] = (
+        "失败" in said["fail"] and took["fail"] < 0.9)
+    gone = FakeObs(output=None)
+    gone.start()
+    logs = []
+    try:
+        rec = obs_control.ObsRecording("ffmpeg.exe", recorder.Options(), tmp / "gone", log=logs.append,
+                                       settings={"recording_obs": {"port": gone.port, "password": PASSWORD}})
+        rec.STATUS_SECONDS = 0
+        rec.start()
+        gone.player_stops()
+        time.sleep(0.1)
+        rec.poll()
+        path = rec.finish({})
+    finally:
+        gone.close()
+    out[f"中途被停了、OBS 没交出文件：不再让 OBS 停（{gone.requests.count('StopRecord')} 次），不存，日志里说（{logs[1:]}）"] = (
+        path is None and "StopRecord" not in gone.requests and "不录了" in logs[1] and "照常存" not in logs[1]
+        and "没有交出" in logs[-1] and not any("出错" in line for line in logs))
+    late = FakeObs(output=tmp / "OBS 录像" / "late.mp4")
+    late.start()
+    logs = []
+    try:
+        rec = obs_control.ObsRecording("ffmpeg.exe", recorder.Options(), tmp / "late", log=logs.append,
+                                       settings={"recording_obs": {"port": late.port, "password": PASSWORD}})
+        rec.start()
+        late.player_stops()  # 一局快结束时在 OBS 里停了：还没轮到问（每 5 秒问一次），一局就结束了
+        time.sleep(0.1)
+        got = rec._stop()
+    finally:
+        late.close()
+    out[f"一局结束前几秒刚在 OBS 里停了：让它停时回'没在录'，从停下的事件里拿到文件（{got and got.name}），不报错（{logs[1:]}）"] = (
+        got is not None and got.name == "late.mp4" and rec.lost and late.requests.count("StopRecord") == 1
+        and not any("出错" in line for line in logs))
     rec = obs_control.ObsRecording(None, recorder.Options(), tmp / "none", settings={})
     try:
         rec.start()
