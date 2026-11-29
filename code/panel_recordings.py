@@ -4,6 +4,8 @@
 - 每局一张卡片：缩略图（录完时截的；没有的话第一次打开时用 ffmpeg 截，存在录像旁边）、时长、传奇、模式和地图、时间，
   对上的那一局战绩（名次徽章、击杀、伤害）和事件数。从新到旧。上面一行：共几个、占多大、上限、"打开文件夹"
 - 上次 Evo 崩了拼回来的（名字带"_未完成"，没有 .json）也列出来，标"未完成"
+- "批量删除"（2026-11-29 用户要求，delete_many）：点了进入多选，点卡片勾选，底下一条写已选几局、共多大；确认以后勾的每一局
+  连同高光片段、快速剪辑一起删（用户定的"这一局全删"）
 播放 /recordings/watch?v=<年-月/文件名>（recordings_watch.html）
 - 播放器（不自动播放）、下面自己画的时间轴：事件标在对应的位置（击倒对手、助攻击倒、倒地、被扶起、成盒、被复活、冠军、击杀、助攻），
   断掉的那几段画成斜线；点事件从它前 EVENT_LEAD 秒开始放。挨得很近的几个（相隔不到 GROUP_GAP 的时长、至少 GROUP_MIN_SECONDS 秒，
@@ -236,7 +238,9 @@ def groups(items):
         clips = sorted(g["clips"], key=lambda r: (r["clip"]["edit"], r["clip"]["index"] if r["clip"]["edit"] else r["clip"]["from"]))
         lead = g["full"] or clips[0]
         card = {**lead, "clips": clips, "only_clips": g["full"] is None,
-                "group_size": sum(r["size"] for r in clips) + (g["full"]["size"] if g["full"] else 0)}
+                "group_size": sum(r["size"] for r in clips) + (g["full"]["size"] if g["full"] else 0),
+                "edit_count": sum(1 for r in clips if r["clip"]["edit"])}
+        card["group_size_text"] = size_text(card["group_size"])
         if card["only_clips"]:  # 只有高光：时长写几段加起来的
             card["clock"] = clock(sum(r["duration"] for r in clips))
         out.append(card)
@@ -313,15 +317,30 @@ def match_links(rows):
     return {row["match_id"]: links[row["match_id"]][1] for row in rows if row["match_id"] in links}
 
 
-def resolve(rid):
-    """网址里的录像 id（年-月/文件名）→ MP4 的路径；不在录像文件夹里、不存在都返回 None（不让网址指到别的文件）。"""
+def _inside(rid):
+    """网址里的录像 id（年-月/文件名）→ 录像文件夹里那个 MP4 的路径（文件可能不存在）；指到录像文件夹以外、分段文件夹里的返回 None。"""
     if not rid or "\\" in rid or rid.count("/") != 1:
         return None
     base = folder().resolve()
     video = (base / f"{rid}.mp4").resolve()
-    if video.parent.parent != base or video.parent.name == recorder.WORK_DIR_NAME or not video.is_file():
+    if video.parent.parent != base or video.parent.name == recorder.WORK_DIR_NAME:
         return None
     return video
+
+
+def resolve(rid):
+    """网址里的录像 id（年-月/文件名）→ MP4 的路径；不在录像文件夹里、不存在都返回 None（不让网址指到别的文件）。"""
+    video = _inside(rid)
+    return video if video is not None and video.is_file() else None
+
+
+def group_files(gid):
+    """列表上一张卡片（一局；id 是整局录像的 id，整局删了也照样是它）的全部录像：整局（还在的话）和它的高光片段、快速剪辑。
+    id 不对、什么都没有时返回 []。"""
+    full = _inside(gid)
+    if full is None:
+        return []
+    return ([full] if full.is_file() else []) + highlights.existing(full)
 
 
 def _badge(placement):
@@ -477,6 +496,45 @@ def delete():
     back = request.form.get("back")  # 删一段高光：回到整局（或者这一局别的片段）那一页（录像的 id）
     if back and resolve(back):
         return redirect(url_for("recordings.watch", v=back) + "#h-clips")
+    return redirect(url_for("recordings.page"))
+
+
+@bp.post("/recordings/delete-many")
+def delete_many():
+    """列表页的"批量删除"（2026-11-29 用户要求）：勾的每一局（g，可以有好几个，卡片的 group）连同它的高光片段、快速剪辑一起删
+    （用户定的"这一局全删"；每个 MP4 和同名的 .json、.jpg）。这一局有哪些文件由这里按 id 重新找（group_files），不信页面传的文件名。
+    有文件删不掉（正被别的程序占用）的那一局算没删完，剩下的照删。"""
+    done = failed = freed = 0
+    for gid in dict.fromkeys(request.form.getlist("g")):
+        videos = group_files(gid)
+        if not videos:
+            continue
+        whole = True
+        for video in videos:
+            try:
+                size = video.stat().st_size
+                video.unlink()
+            except FileNotFoundError:
+                continue
+            except OSError:
+                whole = False
+                continue
+            freed += size
+            for extra in (video.with_suffix(".json"), video.with_suffix(".jpg")):
+                try:
+                    extra.unlink(missing_ok=True)
+                except OSError:
+                    pass  # 只剩一个小文件：列表上不会再出现这一局（列表只看 MP4）
+        done += whole
+        failed += not whole
+    if done or failed:
+        log.info("录像：批量删除 %d 局，%d 局有文件删不掉，腾出 %s", done, failed, size_text(freed))
+    if failed:
+        flash(f"删掉了 {done} 局录像（共 {size_text(freed)}）；{failed} 局有文件删不掉（可能正被别的程序占用），还留着。", "error")
+    elif done:
+        flash(f"删掉了 {done} 局录像，腾出 {size_text(freed)}", "ok")
+    else:
+        flash("没有删掉录像：选的录像可能已经删掉了。", "error")
     return redirect(url_for("recordings.page"))
 
 

@@ -3,14 +3,17 @@
 {% block title %}录像 · Evo{% endblock %}
 
 {# "录像"页（panel_recordings.py，2026-11-20 用户要求）：整局录像的列表，点开在 recordings_watch.html 里放。
-   一局一张卡片（panel_recordings.groups）：有高光片段的写"高光 N 段"；整局删了（只录高光）的标"只有高光"，点了放第一段 #}
+   一局一张卡片（panel_recordings.groups）：有高光片段的写"高光 N 段"；整局删了（只录高光）的标"只有高光"，点了放第一段。
+   "批量删除"（2026-11-29）：点了进入多选（.selecting），每张卡片盖上一层 label，点卡片就是勾选；底下一条写已选几局、共多大；
+   确认弹窗里点"删除"提交到 panel_recordings.delete_many（勾的每一局连同高光片段、快速剪辑一起删）。没有脚本时按钮不出来 #}
 
 {% block content %}
-<section class="card list-card rec-list" aria-labelledby="h-rec">
+<section class="card list-card rec-list" id="rec-list" aria-labelledby="h-rec">
   <div class="card-head">
     <h2 id="h-rec">录像{% if items %} <span class="num muted">{{ items | length }}</span>{% endif %}</h2>
     <div class="rec-head-side">
-      {% if items %}<span class="note">共 <span class="num">{{ total }}</span> · 上限 <span class="num">{{ limit }}</span>，超过从最旧的删起</span>{% endif %}
+      {% if items %}<span class="note">共 <span class="num">{{ total }}</span> · 上限 <span class="num">{{ limit }}</span>，超过从最旧的删起</span>
+      <button type="button" class="btn" id="rec-select-btn" aria-controls="rec-bulk-bar" hidden>批量删除</button>{% endif %}
       <form method="post" action="{{ url_for('recordings.show') }}">
         <input type="hidden" name="token" value="{{ token }}">
         <button type="submit" class="btn">打开文件夹</button>
@@ -31,6 +34,11 @@
     {% for r in items %}
     <li>
       <article class="rec-card" aria-labelledby="rt-{{ loop.index }}">
+        <label class="rec-select">
+          <input type="checkbox" class="rec-check" name="g" value="{{ r.group }}" form="rec-bulk-form"
+                 data-size="{{ r.group_size }}" data-clips="{{ r.clips | length - r.edit_count }}" data-edits="{{ r.edit_count }}"
+                 aria-label="{{ r.title }}，{{ r.subtitle }}，{{ r.group_size_text }}">
+        </label>
         <a class="rec-thumb" href="{{ url_for('recordings.watch', v=r.id) }}" tabindex="-1" aria-hidden="true">
           <img src="{{ url_for('recordings.thumb', v=r.id) }}" alt="" width="480" height="270" loading="lazy"
                onerror="this.classList.add('missing')">
@@ -61,6 +69,109 @@
     </li>
     {% endfor %}
   </ul>
+
+  <div class="rec-bulk-bar" id="rec-bulk-bar" hidden>
+    <p class="rec-bulk-count" id="rec-bulk-count" role="status" aria-atomic="true"></p>
+    <div class="rec-bulk-actions">
+      <button type="button" class="btn-text" id="rec-bulk-all">全选</button>
+      <button type="button" class="btn-text" id="rec-bulk-cancel">取消</button>
+      <button type="button" class="btn btn-danger" id="rec-bulk-delete" aria-haspopup="dialog" disabled>删除…</button>
+    </div>
+  </div>
   {% endif %}
 </section>
+
+{% if items %}
+<dialog class="dialog" id="rec-bulk-dialog" aria-labelledby="h-rec-bulk" aria-describedby="rec-bulk-desc">
+  <form method="post" action="{{ url_for('recordings.delete_many') }}" id="rec-bulk-form">
+    <input type="hidden" name="token" value="{{ token }}">
+    <h2 id="h-rec-bulk" tabindex="-1" autofocus>删除录像？</h2>
+    <p id="rec-bulk-desc" class="dialog-desc"></p>
+    <div class="dialog-actions">
+      <button type="button" class="btn-text" id="rec-bulk-back">取消</button>
+      <button type="submit" class="btn btn-danger" id="rec-bulk-go">删除</button>
+    </div>
+  </form>
+</dialog>
+
+<script>
+  (function () {
+    var list = document.getElementById("rec-list");
+    var start = document.getElementById("rec-select-btn");
+    var bar = document.getElementById("rec-bulk-bar");
+    var count = document.getElementById("rec-bulk-count");
+    var all = document.getElementById("rec-bulk-all");
+    var del = document.getElementById("rec-bulk-delete");
+    var dialog = document.getElementById("rec-bulk-dialog");
+    var title = document.getElementById("h-rec-bulk");
+    var desc = document.getElementById("rec-bulk-desc");
+    var go = document.getElementById("rec-bulk-go");
+    var boxes = Array.prototype.slice.call(list.querySelectorAll(".rec-check"));
+    var links = list.querySelectorAll(".rec-title a");
+    var last = null, shift = false;
+
+    function sizeText(n) {  // 和 panel_recordings.size_text 一样
+      return n >= 1073741824 ? (n / 1073741824).toFixed(1) + " GB" : Math.round(n / 1048576) + " MB";
+    }
+    function picked() { return boxes.filter(function (b) { return b.checked; }); }
+    function sum(items, key) { return items.reduce(function (s, b) { return s + Number(b.dataset[key] || 0); }, 0); }
+    function update() {
+      var on = picked();
+      count.textContent = on.length ? "已选 " + on.length + " 局 · 共 " + sizeText(sum(on, "size"))
+                                    : "点卡片选择要删的录像，按住 Shift 可以连着选";
+      del.disabled = !on.length;
+      all.textContent = on.length === boxes.length ? "全不选" : "全选";
+    }
+    function setMode(on) {
+      list.classList.toggle("selecting", on);
+      bar.hidden = !on;
+      start.hidden = on;
+      Array.prototype.forEach.call(links, function (a) {  // 多选时 Tab 只走勾选框，不跑到"打开播放"的链接上
+        if (on) a.setAttribute("tabindex", "-1"); else a.removeAttribute("tabindex");
+      });
+      if (on) { update(); boxes[0].focus(); }
+      else { boxes.forEach(function (b) { b.checked = false; }); last = null; start.focus(); }
+    }
+
+    start.hidden = false;
+    start.addEventListener("click", function () { setMode(true); });
+    document.getElementById("rec-bulk-cancel").addEventListener("click", function () { setMode(false); });
+    all.addEventListener("click", function () {
+      var every = picked().length !== boxes.length;
+      boxes.forEach(function (b) { b.checked = every; });
+      update();
+    });
+    // 按住 Shift 点：从上一次点的那张到这张都变成和这张一样
+    list.addEventListener("click", function (e) { shift = e.shiftKey; }, true);
+    boxes.forEach(function (b, i) {
+      b.addEventListener("change", function () {
+        if (shift && last !== null) {
+          var lo = Math.min(last, i), hi = Math.max(last, i);
+          for (var k = lo; k <= hi; k++) boxes[k].checked = b.checked;
+        }
+        last = i; shift = false;
+        update();
+      });
+    });
+    document.addEventListener("keydown", function (e) {
+      if (e.key === "Escape" && list.classList.contains("selecting") && !dialog.open) setMode(false);
+    });
+
+    del.addEventListener("click", function () {
+      var on = picked(), clips = sum(on, "clips"), edits = sum(on, "edits"), extra = [];
+      if (clips) extra.push(clips + " 段高光");
+      if (edits) extra.push(edits + " 个快速剪辑");
+      title.textContent = "删除 " + on.length + " 局录像？";
+      desc.textContent = "一共 " + sizeText(sum(on, "size")) + (extra.length ? "（包括 " + extra.join("、") + "）" : "")
+        + "，会从电脑上删掉，不能恢复。";
+      dialog.showModal();
+    });
+    document.getElementById("rec-bulk-back").addEventListener("click", function () { dialog.close(); });
+    dialog.querySelector("form").addEventListener("submit", function () {
+      go.disabled = true;
+      go.textContent = "正在删除…";
+    });
+  })();
+</script>
+{% endif %}
 {% endblock %}

@@ -1744,6 +1744,30 @@ button.watch-mate:focus-visible { outline: 2px solid var(--p3-bg); outline-offse
 .rec-sub { margin: 0; color: var(--muted); font-size: 13px; }
 .rec-stats { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; font-size: 13px; }
 .rec-events-count { margin-left: auto; color: var(--muted); }
+/* 批量删除（2026-11-29，recordings.html）：点"批量删除"进入多选（.rec-list.selecting）：每张卡片盖一层 label，点卡片就是勾选；
+   左上角一个勾选框（原来左上角的"未完成""只有高光"往右让），勾上的卡片描一圈强调色。底下一条停在窗口底部，写已选几局、共多大 */
+#rec-select-btn[hidden] { display: none; }  /* .btn 的 display 会盖过 hidden */
+.rec-card { position: relative; }
+.rec-select { display: none; }
+.rec-list.selecting .rec-select { display: block; position: absolute; inset: 0; z-index: 2; cursor: pointer; }
+.rec-list.selecting .rec-grid { user-select: none; }  /* 按住 Shift 点不选中文字（选中了文字，点 label 不会勾上） */
+.rec-check { appearance: none; position: absolute; left: 8px; top: 8px; width: 22px; height: 22px; margin: 0; border: 2px solid #FFFFFF; border-radius: 6px;
+  background: rgb(0 0 0 / 0.45); box-shadow: 0 1px 3px rgb(0 0 0 / 0.35); cursor: pointer; transition: background-color 0.15s, border-color 0.15s; }
+.rec-check:checked { border-color: var(--accent); background: var(--accent) center / 14px no-repeat
+  url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23FFFFFF' stroke-width='3.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5 12.5l4.5 4.5L19 7.5'/%3E%3C/svg%3E"); }
+.rec-check:focus { outline: none; }  /* 用键盘移过来时整张卡片描一圈（下面），鼠标点的不描 */
+.rec-list.selecting .rec-card:focus-within { outline: none; }
+.rec-list.selecting .rec-card:has(.rec-check:focus-visible) { outline: 2px solid var(--p3-bg); outline-offset: 2px; }
+.rec-list.selecting .rec-card:has(.rec-check:checked) { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+.rec-list.selecting .rec-tag { left: 40px; }
+.rec-list.selecting .rec-play { display: none; }
+.rec-bulk-bar { position: sticky; bottom: 12px; z-index: 5; margin-top: 16px; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+  gap: 8px 16px; padding: 10px 12px 10px 16px; border: 1px solid var(--border); border-radius: 8px; background: var(--card);
+  box-shadow: 0 8px 24px rgb(0 0 0 / 0.22); animation: evo-rise 180ms cubic-bezier(0.2, 0.8, 0.2, 1) both; }
+.rec-bulk-bar[hidden] { display: none; }
+.rec-bulk-count { margin: 0; font-size: 14px; }
+.rec-bulk-actions { display: flex; align-items: center; gap: 8px; }
+.rec-bulk-actions .btn-text:focus-visible, .rec-bulk-actions .btn:focus-visible { outline: 2px solid var(--p3-bg); outline-offset: 2px; }
 
 /* 播放页 */
 .rec-watch { padding: 20px 24px 24px; }

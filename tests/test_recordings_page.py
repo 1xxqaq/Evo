@@ -9,6 +9,8 @@
   断掉的那段画出来；下面的事件列表；对上的战绩能点过去；网址带 t= 从那一刻开始；删除要先确认
 - 录像文件支持拖动（Range 请求回 206）；缩略图；网址不能指到录像文件夹以外、分段文件夹里的文件
 - 删除：MP4、.json、.jpg 一起删；没有口令不让删
+- 批量删除（2026-11-29）：每张卡片一个勾选框；勾的每一局连同高光片段、快速剪辑一起删，没勾的不动，id 不对的不理；
+  没有口令不让删；有文件删不掉时那一局留着、说出来
 - 战绩页：有录像的局多一个"看录像"按钮，指到那个录像；没录像的局没有
 - 设置页"录像"一栏（假的 ffmpeg 和编码器检测）：没有 ffmpeg 时整栏不显示、打不开（正式版）；配置里只有一种格式时不显示编码格式；
   H.264、AV1 两种（2026-11-26 加回 AV1）：显卡编不了的 AV1 不能选、不保存，编得了的能选、保存；页面脚本问 WebView2 放不放得了 AV1；
@@ -326,8 +328,71 @@ def clip_checks(client, token, base, conn):
     return out
 
 
+def bulk_delete_checks(client, token, base):
+    """列表页的"批量删除"（2026-11-29）：每张卡片一个勾选框（值是这一局的 id，带上多大、几段高光、几个剪辑），
+    勾的每一局连同高光片段、快速剪辑一起删；没勾的不动；id 不对的不理；有文件删不掉时那一局留着、说出来。"""
+    import highlights
+    out = {}
+    times = [NOW - timedelta(hours=h) for h in (20, 22, 24, 26)]
+    full = make_recording(base, times[0], "排位_班加罗尔", 600)
+    c1 = make_clip(full, "击杀1", 1, 2, 70.0, 110.0, started=times[0])
+    c2 = make_clip(full, "击倒1", 2, 2, 280.0, 310.0, started=times[0])
+    e1 = make_clip(full, "剪辑1", 1, 1, 0.0, 30.0, started=times[0])
+    meta = json.loads(e1.with_suffix(".json").read_text(encoding="utf-8"))
+    meta["highlight"].update(kind=highlights.EDIT_KIND, pieces=[[0, 10], [50, 70]])
+    e1.with_suffix(".json").write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")
+    alone = base / full.parent.name / f"{times[1]:%Y-%m-%d_%H%M%S}_匹配.mp4"  # 只录高光：整局删了
+    a1 = make_clip(alone, "成盒1", 1, 1, 400.0, 415.0, started=times[1])
+    keep = make_recording(base, times[2], "匹配_恶灵", 300)
+    locked = make_recording(base, times[3], "排位_恶灵", 300)
+    gid, aid, kid, lid = (f"{v.parent.name}/{v.stem}" for v in (full, alone, keep, locked))
+    group = [full, c1, c2, e1]
+    try:
+        raw = client.get("/recordings").get_data(as_text=True)
+        boxes = {html.unescape(m.group(1)): m.group(0) for m in re.finditer(r'<input type="checkbox" class="rec-check" name="g" value="([^"]+)"[^>]*>', raw, re.S)}
+        size = sum(v.stat().st_size for v in group)
+        mine = boxes.get(gid, "")
+        out[f"列表：'批量删除'按钮（没有脚本时藏着）、每张卡片一个勾选框，值是这一局的 id，写着多大、几段高光、几个剪辑（{mine[:160]}）"] = (
+            re.search(r'<button type="button" class="btn" id="rec-select-btn"[^>]*hidden>批量删除</button>', raw) is not None
+            and {gid, aid, kid, lid} <= set(boxes) and f'data-size="{size}"' in mine and 'data-clips="2"' in mine
+            and 'data-edits="1"' in mine and 'form="rec-bulk-form"' in mine and 'id="rec-bulk-form"' in raw
+            and 'action="/recordings/delete-many"' in raw)
+
+        client.post("/recordings/delete-many", data={"g": [gid, aid]})
+        out["批量删除：没有口令不让删"] = all(v.exists() for v in group + [a1])
+
+        r = client.post("/recordings/delete-many", data={"g": [gid, aid, gid, "../evo", f"{full.parent.name}\\x", "nope"], "token": token})
+        raw = client.get(r.headers["Location"]).get_data(as_text=True)
+        gone = [v.with_suffix(s) for v in group + [a1] for s in (".mp4", ".json", ".jpg")]
+        out["批量删除：勾的两局连同高光片段、快速剪辑一起删（MP4、.json、.jpg），没勾的不动、id 不对的不理，回到列表说删了几局"] = (
+            r.status_code == 302 and r.headers["Location"].endswith("/recordings") and not any(p.exists() for p in gone)
+            and keep.exists() and locked.exists() and "删掉了 2 局录像" in raw and gid not in raw and kid in raw)
+
+        r = client.post("/recordings/delete-many", data={"g": [gid], "token": token})
+        raw = client.get(r.headers["Location"]).get_data(as_text=True)
+        out["批量删除：选的已经删掉了：说没有删掉"] = "没有删掉录像" in raw
+
+        real_unlink = Path.unlink
+
+        def busy(self, missing_ok=False):
+            if self == locked:
+                raise PermissionError("正在播放")
+            return real_unlink(self, missing_ok=missing_ok)
+        with mock.patch.object(Path, "unlink", busy):
+            r = client.post("/recordings/delete-many", data={"g": [lid, kid], "token": token})
+        raw = client.get(r.headers["Location"]).get_data(as_text=True)
+        out["批量删除：有文件删不掉（正被占用）：那一局留着、说出来，别的照删"] = (
+            locked.exists() and locked.with_suffix(".json").exists() and not keep.exists()
+            and "删掉了 1 局录像" in raw and "1 局有文件删不掉" in raw)
+    finally:
+        for video in base.glob("*/*"):
+            if video.stem.startswith(tuple(f"{t:%Y-%m-%d_%H%M%S}" for t in times)):
+                video.unlink(missing_ok=True)
+    return out
+
+
 def main():
-    print("录像页（列表、播放、删除、战绩页的看录像按钮；设置页的\"录像\"一栏）")
+    print("录像页（列表、播放、删除、批量删除、战绩页的看录像按钮；设置页的\"录像\"一栏）")
     real_border = recorder.window_capture_has_border
     win10 = {}
     try:
@@ -963,6 +1028,7 @@ def checks(extra=None):
     out.update(clip_checks(client, token, base, conn))
     out.update(edit_page_checks(client, token, base))
     out.update(show_checks(client, token, base))
+    out.update(bulk_delete_checks(client, token, base))
 
     r = client.post("/recordings/delete", data={"v": rid})
     still = new.exists()
