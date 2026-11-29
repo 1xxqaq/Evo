@@ -1182,14 +1182,14 @@ def overview():
         share=share,
         follow=FOLLOW_LINKS,
         maps=map_rotation.card(),
-        game_screen=game_window.panel_view(),  # Apex 开在副屏上：页面顶部醒目地提示（Evo 只截主显示器，这时记不到）
+        game_screen=game_window.panel_view(),  # Apex 开在副屏上、开成窗口模式：页面顶部醒目地提示（这时记不到）
     )
 
 
 @app.get("/game/screen")
 def game_screen():
-    """Apex 的窗口在不在主显示器上（game_window.py，只问 Windows 窗口在哪块显示器上）：总览页看得见时每 10 秒问一次，
-    开在副屏上时显示提示条，挪回来就收起。"""
+    """Apex 的窗口在不在主显示器上、有没有铺满（game_window.py，只问 Windows 窗口在哪块显示器上、多大）：
+    总览页看得见时每 10 秒问一次，开在副屏上、开成窗口模式时显示提示条，改好了就收起。"""
     return jsonify(game_window.panel_view())
 
 

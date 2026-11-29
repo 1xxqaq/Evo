@@ -41,6 +41,15 @@
     <p class="screen-alert-text">Evo 只看主显示器的画面。请把游戏挪到主显示器上（窗口化、无边框时可以按 <span class="nowrap">Win + Shift + ← / →</span>），或者在 Windows 的 <span class="nowrap">设置 → 系统 → 屏幕</span> 里，把游戏所在的那块屏幕设为主显示器。<span data-game-screen-hint>{{ game_screen.hint }}</span></p>
   </div>
 </div>
+{# Apex 开成了窗口模式（在主显示器上、游戏画面没铺满，Apex 视频设置里也不是全屏 / 无边框窗口，见 game_window.windowed_mode；
+   2026-11-29 用户要的）：Evo 按整个屏幕找游戏界面，这时认不出。和上面那条同样的样式、同样每 10 秒问一次；两条不会同时出现 #}
+<div class="screen-alert" role="alert" data-game-windowed{% if not game_screen.windowed %} hidden{% endif %}>
+  <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3 L22 20 L2 20 Z"></path><path d="M12 10 L12 14"></path><path d="M12 17 L12 17.5"></path></svg>
+  <div>
+    <p class="screen-alert-title">Apex 开在了窗口模式，Evo 现在记不到战绩</p>
+    <p class="screen-alert-text">Evo 按整个屏幕找游戏界面，窗口模式下认不出。请在 Apex 的 <span class="nowrap">设置 → 视频 → 显示模式</span> 里改成全屏或无边框窗口。<span data-game-windowed-hint>{{ game_screen.windowed_hint }}</span></p>
+  </div>
+</div>
 
 {% if review_count %}
 <a class="banner-warn" href="{{ url_for('matches', review='1') }}">
@@ -206,11 +215,14 @@
 
 {% block scripts %}
 <script>
-  // Apex 开在副屏上的提示条（上面的 data-game-screen）：页面看得见时每 10 秒问一次，切回来时马上问；问不到就保持原样
+  // Apex 开在副屏上、开成窗口模式的提示条（上面的 data-game-screen、data-game-windowed）：页面看得见时每 10 秒问一次，
+  // 切回来时马上问；问不到就保持原样。字没变不重写（免得读屏软件再念一遍）
   (function () {
     const bar = document.querySelector('[data-game-screen]');
-    if (!bar) return;
+    const small = document.querySelector('[data-game-windowed]');
+    if (!bar || !small) return;
     const hint = bar.querySelector('[data-game-screen-hint]');
+    const smallHint = small.querySelector('[data-game-windowed-hint]');
     async function check() {
       if (document.visibilityState !== 'visible') return;
       try {
@@ -218,7 +230,9 @@
         if (!r.ok) return;
         const s = await r.json();
         if (hint.textContent !== s.hint) hint.textContent = s.hint;
+        if (smallHint.textContent !== s.windowed_hint) smallHint.textContent = s.windowed_hint;
         bar.hidden = !s.off_primary;
+        small.hidden = !s.windowed;
       } catch (e) { /* 面板正在重启等：下次再问 */ }
     }
     setInterval(check, 10000);

@@ -2,7 +2,8 @@
 规则见 docs/对局全流程图.md。
 
 只截屏，不碰游戏（唯一的例外：读 Apex 自己的视频设置文件，知道游戏画面是 16:9、16:10 还是 4:3，见 game_aspect.py）。
-截屏见 capture.py（dxcam；双显卡的笔记本上先把 Evo 设成「节能」，还不行改用 mss）。
+截屏见 capture.py（dxcam；双显卡的笔记本上先把 Evo 设成「节能」，还不行改用 mss）。拿不到新画面时沿用上一张，
+连续 2 分钟没有新画面在日志里写一行（截屏卡住了？见 StaleWatch）；dxcam 自己的警告也写进日志。
 每截一张，先判断是哪个画面（见 screens.py：先比外观，几毫秒；像了才用识别引擎读关键字确认，
 停在同一个画面上、关键字那一块没变就不再读），
 再交给对应的部分。识别引擎（OCR）用到时才加载，闲置 2 分钟后释放；对局中交火时一律不用引擎（原则 3）：
@@ -52,6 +53,7 @@ import cv2
 import calibration
 import capture
 import evo_usage
+import game_window
 import match_recording
 import modes
 import game_lang
@@ -80,6 +82,7 @@ from xp_page import numbers_moved, numbers_snapshot, read_rp, read_xp
 LATE_FIELDS = ("placement", "squad_kills")  # 总结页上晚 1–2 秒才滑进来的项
 MODEL_IDLE_SECONDS = 120  # 识别模型闲置这么久就释放
 NO_SCREEN_WARNING_MINUTES = 45  # 这么久一个画面都没认出来，在日志里提醒（可能是游戏更新了界面，参照图过时了）
+STALE_WARNING_MINUTES = 2  # 这么久一张新画面都没截到，在日志里写一行（截屏卡住了，或者切出去了、屏幕没动；见 StaleWatch）
 USAGE_EVERY_SECONDS = 300  # 每隔这么久在日志里写一行 CPU、内存占用
 
 
@@ -413,6 +416,42 @@ class FullSpeed:
                      else "这台电脑的 Windows 不能设置省电限速，照常运行")
 
 
+class StaleWatch:
+    """连续 STALE_WARNING_MINUTES 分钟没截到新画面时在日志里写一行，又截到了再写一行（2026-11-29）。
+    记录程序只在游戏开着时运行，Apex 一直在动，在前台时每秒都该有新画面：一直没有 = 截屏卡住了（dxcam 不报错，
+    一直给缓存的旧图，以前日志里和"画面认不出"一模一样）。写的时候问一句 Apex 在不在前台：玩家切到别的窗口、
+    屏幕一点没动时也会没有新画面，那不是卡住。in_front：game_window.game_in_front（测试换成假的）。"""
+
+    def __init__(self, log, in_front=None):
+        self.log = log
+        self.in_front = in_front or game_window.game_in_front
+        self.since = None  # 从这一刻起一直没有新画面（time.monotonic()）
+        self.last_fresh = None  # 上一张新画面是几点截的（datetime）
+        self.warned = False
+
+    def update(self, fresh, tick, now):
+        """每截一张调用一次。fresh：这张是不是新画面（capture.FreshFrames.fresh）；tick：time.monotonic()；now：datetime。"""
+        if fresh:
+            if self.warned:
+                self.log(f"[{now:%H:%M:%S}] 截屏恢复了：{(tick - self.since) / 60:.0f} 分钟没截到新画面以后，又截到了")
+            self.since, self.last_fresh, self.warned = None, now, False
+            return
+        if self.since is None:
+            self.since = tick
+        if self.warned or tick - self.since < STALE_WARNING_MINUTES * 60:
+            return
+        self.warned = True
+        old = f"一直在看 {self.last_fresh:%H:%M:%S} 那张旧图" if self.last_fresh else "这次记录还一张新画面都没截到"
+        try:
+            front = self.in_front()
+        except OSError:
+            front = None
+        why = {True: "Apex 在前台，多半是截屏卡住了（dxcam 不报错，一直给上一张）",
+               False: "Apex 现在不在前台（切到了别的窗口、屏幕一点没动时也会这样，不一定是卡住）",
+               None: "没看出 Apex 在不在前台"}[front]
+        self.log(f"[{now:%H:%M:%S}] ⚠ 已经 {STALE_WARNING_MINUTES} 分钟没截到新画面，{old}：{why}")
+
+
 class ScreenWatcher:
     """经验值页、开局画面、大厅、淘汰画面、冠军横幅（见 config/screens.json）。
     经验值页的数字有动画：数字停下来（xp.json 的 still：那几格的像素和上一张差不多，不用识别引擎）就先读 RP 那四格，
@@ -713,8 +752,15 @@ def collect(db_path=storage.DB_PATH, interval=1.0, fast=0.3, summary_timeout=10.
     usage_root：量对局中的占用时从哪个进程算起（托盘程序传它自己的进程号，连同窗口一起算）；None = 只算记录程序自己
     返回这次一共记下了几局。"""
     set_low_priority()
+    dx_warnings = capture.DxcamWarnings.attach(log)  # dxcam 自己的警告写进日志（以前没人接，截屏卡住时日志里看不出来）
     # 先建截屏对象：建不起来（或要新开进程才生效，capture.NeedRestart）就不建这次的截图文件夹
-    camera, how = capture.open_camera(log)
+    try:
+        camera, how = capture.open_camera(log)
+    except BaseException:
+        dx_warnings.detach()
+        raise
+    feed = capture.FreshFrames(camera)  # 拿不到新画面时沿用上一张，但记下来（StaleWatch 写日志）
+    stale = StaleWatch(log)
     usage = Usage(log)
     meter = evo_usage.MatchMeter(usage_root, log, evo_usage.usage_path(db_path))  # 用真的时钟：CPU 占用要按真的时间算
     run_dir = CAPTURES_DIR / "live" / datetime.now().strftime("%Y%m%d_%H%M%S")
@@ -838,10 +884,12 @@ def collect(db_path=storage.DB_PATH, interval=1.0, fast=0.3, summary_timeout=10.
             tick = time.monotonic()
             on_summary = on_xp = False
             try:
-                frame = camera.grab(new_frame_only=False)
+                frame = feed.grab()  # 没有新画面时是上一张（和以前 dxcam 的 new_frame_only=False 一样）
             except Exception as e:  # 切换分辨率、切出游戏等情况，跳过这一次
                 log(f"[{datetime.now():%H:%M:%S}] 截屏出错，跳过：{e}")
                 frame = None
+            else:
+                stale.update(feed.fresh, tick, datetime.now())  # 很久没截到新画面：写进日志（截屏卡住了？）
 
             if frame is not None:
                 frames += 1
@@ -901,12 +949,15 @@ def collect(db_path=storage.DB_PATH, interval=1.0, fast=0.3, summary_timeout=10.
         seasons.stop(now)
         speed.stop()
         camera.release()
+        dx_warnings.detach()
         conn.close()
         left = sum(1 for p in run_dir.rglob("*") if p.is_file() and p.suffix.lower() in (".png", ".jpg"))
         screenshots.prune(run_dir)  # 删掉空的分类文件夹；一张截图都没留下时，这次记录的文件夹也删掉
         saved = total()
         per_call = f"（平均每次 {engine.busy / engine.calls:.2f} 秒）" if engine.calls else ""
-        log(f"本次记录：截屏 {frames} 次，其中外观像的 {detector.looked_alike + detector.unchanged} 次"
+        no_new = f"（{feed.stale} 次没有新画面，沿用上一张）" if feed.stale else ""
+        dx_note = f"，dxcam 警告 {dx_warnings.count} 次" if dx_warnings.count else ""
+        log(f"本次记录：截屏 {frames} 次{no_new}{dx_note}，其中外观像的 {detector.looked_alike + detector.unchanged} 次"
             f"（{detector.unchanged} 次画面没变，没再读关键字）；识别 {engine.calls} 次{per_call}，"
             f"加载识别模型 {engine.loads} 次；认传奇 {in_match.checks} 次，读右上角 {in_match.top_reads} 块；"
             f"读玩家名 {summary.name_reads + in_match.name_reads} 次（对局中 {in_match.name_reads} 次），"
@@ -917,7 +968,7 @@ def collect(db_path=storage.DB_PATH, interval=1.0, fast=0.3, summary_timeout=10.
         log(f"截图：留下 {left} 张（{kinds}）"
             + (f"，识别完删掉 {tidied['deleted']} 张、总结页截图 {tidied['converted']} 张转成 JPG"
                f"（腾出 {tidied['freed'] / 2 ** 20:.0f} MB）" if tidied["deleted"] or tidied["converted"] or not keep else ""))
-        del engine, detector, camera, summary, other, in_match, hud, lobby, aspect, cues, speed, seasons  # 释放识别模型和截屏，交还内存
+        del engine, detector, camera, feed, summary, other, in_match, hud, lobby, aspect, cues, speed, seasons  # 释放识别模型和截屏，交还内存
         gc.collect()
     if status is not None:
         status["saved"] = saved

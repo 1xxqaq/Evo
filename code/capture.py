@@ -11,10 +11,16 @@
    对游戏帧数的影响没实测过，所以只在 dxcam 用不了时用
 只截屏，不碰游戏（原则 1）。用源码运行时（python.exe 不归 Evo 管）不改图形设置，直接换 mss。
 
+截屏卡住时日志里要看得出来（2026-11-29：一位玩家 20 分钟截屏 1208 次、一个画面都没认出，光看日志分不清原因）：
+- FreshFrames：拿不到新画面时沿用上一张（识别看到的和以前一样），但记下这次是不是新画面
+- DxcamWarnings：dxcam 自己的警告（走 Python 的 logging）写进 Evo 的日志
+
 用法：python code/capture.py   → 建一次截屏对象，打印用的是哪种截法、截一张的尺寸
 """
 
+import logging
 import sys
+import time
 import winreg
 from pathlib import Path
 
@@ -153,6 +159,71 @@ def open_camera(log=print, restart=True, exe=None):
     pref = f"；{notes['图形设置']}" if notes["图形设置"] else ""
     log(f"截屏：dxcam 用不了（{notes['dxcam']}{pref}），改用 mss（Windows 自带的截屏，每张多花一点 CPU）")
     return camera, notes
+
+
+class FreshFrames:
+    """截一张；拿不到新画面时沿用上一张，但记下这次是不是新画面（fresh）。
+
+    以前记录程序用 dxcam 的 grab(new_frame_only=False)：拿不到新画面时它悄悄给缓存的上一张，不报错，截屏卡住了
+    日志里也看不出来。现在用 new_frame_only=True，拿不到（返回 None）时这里给上一张的副本，和 dxcam 以前给的一样
+    （它给的也是副本），识别看到的不变，CPU、内存也不变（缓存从 dxcam 挪到这里）。mss 每次都是现截的，永远是新画面。"""
+
+    def __init__(self, camera):
+        self.camera = camera
+        self.last = None  # 上一张新画面
+        self.fresh = False  # 这次截到的是不是新画面
+        self.stale = 0  # 一共几次没有新画面（沿用了上一张）
+
+    def grab(self):
+        frame = self.camera.grab(new_frame_only=True)
+        if frame is not None:
+            self.last, self.fresh = frame, True
+            return frame
+        self.fresh = False
+        self.stale += 1
+        return None if self.last is None else self.last.copy()
+
+
+class DxcamWarnings(logging.Handler):
+    """把 dxcam 自己的警告写进 Evo 的日志（"Output change/access loss detected" 等：切出游戏、显示器变了、截屏出问题时会打）。
+    dxcam 用 Python 的 logging 打警告，以前没人接，Evo 的日志里看不到。同一种警告 1 分钟内只写一次，下次写时带上中间又出现了几次。
+    用法：handler = DxcamWarnings.attach(log)，用完 handler.detach()。clock：测试换成假时钟。"""
+
+    REPEAT_SECONDS = 60
+
+    def __init__(self, log, clock=time.monotonic):
+        super().__init__(logging.WARNING)
+        self.write, self.clock = log, clock
+        self.seen = {}  # 一种警告（没填数字的那句）→ [上次写进日志的时刻, 之后又出现了几次]
+        self.count = 0  # 一共收到几次
+
+    @classmethod
+    def attach(cls, log, clock=time.monotonic):
+        handler = cls(log, clock)
+        logger = logging.getLogger("dxcam")  # dxcam 各个文件的 logger（dxcam.dxcam、dxcam.core.…）都会传到这里
+        logger.addHandler(handler)
+        if logger.getEffectiveLevel() > logging.WARNING:
+            logger.setLevel(logging.WARNING)
+        return handler
+
+    def detach(self):
+        logging.getLogger("dxcam").removeHandler(self)
+
+    def emit(self, record):
+        try:
+            text = record.getMessage()
+        except Exception:  # noqa: BLE001 格式不对也照原样写
+            text = str(record.msg)
+        self.count += 1
+        now = self.clock()
+        key = str(record.msg)
+        last = self.seen.get(key)
+        if last is not None and now - last[0] < self.REPEAT_SECONDS:
+            last[1] += 1
+            return
+        more = f"（上次写到现在又出现 {last[1]} 次）" if last and last[1] else ""
+        self.seen[key] = [now, 0]
+        self.write(f"[{time.strftime('%H:%M:%S')}] dxcam 警告：{text}{more}")
 
 
 if __name__ == "__main__":

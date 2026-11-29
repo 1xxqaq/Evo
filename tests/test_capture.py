@@ -6,15 +6,19 @@
 - mss 截到的和 dxcam 一样（主显示器、BGR、尺寸），没有 OpenCV 时（测试工具）结果也一样
 - 记录程序：先建截屏对象，要重来时不留空的截图文件夹；用 mss 时照常记录，日志里写着截法
 - 测试工具：一样换 mss，诊断信息里写着截法和图形设置
+- 截屏卡住时日志里看得出来（2026-11-29）：拿不到新画面时沿用上一张（副本，和以前 dxcam 给的一样），记下次数；
+  连续 2 分钟没有新画面写一行（Apex 在不在前台），恢复了再写一行；dxcam 自己的警告写进日志，同一种 1 分钟只写一次
 图形设置全部写在测试用的注册表位置（HKCU\\Software\\Evo-test-gpu），跑完删掉，不碰真正的图形设置。
 
 运行：python tests/test_capture.py
 """
 
+import logging
 import queue
 import sys
 import threading
 import winreg
+from datetime import datetime
 from pathlib import Path
 from unittest import mock
 
@@ -234,6 +238,109 @@ def recorder_checks(tmp):
     return out
 
 
+class Frames:
+    """按顺序交出画面，None = 这次 dxcam 没有新画面。记下每次要不要只给新画面。"""
+
+    def __init__(self, items):
+        self.items, self.asked = list(items), []
+
+    def grab(self, new_frame_only=False):
+        self.asked.append(new_frame_only)
+        return self.items.pop(0)
+
+
+def fresh_checks():
+    out = {}
+    a, b = np.full((4, 4, 3), 1, np.uint8), np.full((4, 4, 3), 2, np.uint8)
+    feed = capture.FreshFrames(Frames([None, a, None, None, b]))
+    got = []
+    for _ in range(5):
+        frame = feed.grab()
+        got.append((feed.fresh, frame))
+    out["还没截到过：没有新画面时给空（和以前 dxcam 一样）"] = got[0] == (False, None)
+    out["没有新画面：给上一张的副本（不是同一块内存，和以前 dxcam 给的一样），记下次数"] = (
+        got[1][0] and got[1][1] is a and not got[2][0] and np.array_equal(got[2][1], a) and got[2][1] is not a
+        and not got[3][0] and got[4][0] and got[4][1] is b and feed.stale == 3)
+    out["问 dxcam 时只要新画面（new_frame_only=True）"] = feed.camera.asked == [True] * 5
+
+    logs, clock = [], [100.0]
+    handler = capture.DxcamWarnings.attach(logs.append, clock=lambda: clock[0])
+    dx = logging.getLogger("dxcam.dxcam")
+    lost = "Output change/access loss detected (backend=%s, output=%dx%d)."
+    try:
+        dx.warning(lost, "dxgi", 2560, 1440)
+        clock[0] += 10
+        dx.warning(lost, "dxgi", 2560, 1440)
+        dx.warning(lost, "dxgi", 2560, 1440)
+        logging.getLogger("dxcam.core.dxgi_duplicator").warning("ReleaseFrame access loss (HRESULT=0x%08X).", 0x887A0026)
+        dx.info("Screen Capture FPS: %.4f", 60.0)
+        clock[0] += 60
+        dx.warning(lost, "dxgi", 2560, 1440)
+    finally:
+        handler.detach()
+    dx.warning(lost, "dxgi", 2560, 1440)
+    out[f"dxcam 的警告写进日志：同一种 1 分钟只写一次，下次带上中间又出现几次；不写普通信息；用完不再接（{logs}）"] = (
+        len(logs) == 3 and logs[0].endswith("dxcam 警告：Output change/access loss detected (backend=dxgi, output=2560x1440).")
+        and "0x887A0026" in logs[1] and logs[2].endswith("（上次写到现在又出现 2 次）") and handler.count == 5)
+
+    stale = []
+    watch = live_collect.StaleWatch(stale.append, in_front=lambda: True)
+    t0 = datetime(2026, 11, 29, 21, 3, 15)
+    watch.update(True, 0, t0)
+    for tick in range(1, 125):
+        watch.update(False, tick, t0)
+    watch.update(True, 200, t0)
+    out[f"连续 2 分钟没有新画面写一行（只写一次，写出旧图是几点的、Apex 在前台），又截到了写一行（{stale}）"] = (
+        len(stale) == 2 and "⚠ 已经 2 分钟没截到新画面，一直在看 21:03:15 那张旧图：Apex 在前台，多半是截屏卡住了" in stale[0]
+        and "截屏恢复了：3 分钟没截到新画面以后，又截到了" in stale[1])
+    away, never = [], []
+    watch = live_collect.StaleWatch(away.append, in_front=lambda: False)
+    for tick in range(0, 122):
+        watch.update(False, tick, t0)
+    broken = live_collect.StaleWatch(never.append, in_front=lambda: (_ for _ in ()).throw(OSError("测试")))
+    for tick in range(0, 119):
+        broken.update(False, tick, t0)
+    quiet = list(never)
+    broken.update(False, 121, t0)
+    out["不在前台：说明切出去、屏幕没动时也会这样；一张新画面都没截到过、问不到前台：照样写"] = (
+        len(away) == 1 and "这次记录还一张新画面都没截到" in away[0] and "Apex 现在不在前台" in away[0]
+        and quiet == [] and len(never) == 1 and "没看出 Apex 在不在前台" in never[0])
+    return out
+
+
+class StuckCamera(fake_game.FakeCamera):
+    """dxcam 卡住：前 5 张有新画面，接着 130 张没有，最后 3 张又有了；第 6 张时 dxcam 打一句警告。"""
+
+    def __init__(self, stop):
+        super().__init__(list(range(138)), lambda i: BLACK, stop)
+
+    def grab(self, new_frame_only=False):
+        frame = super().grab(new_frame_only)
+        if self.current == 5:
+            logging.getLogger("dxcam.dxcam").warning(
+                "Output change/access loss detected (backend=%s, output=%dx%d).", "dxgi", 2560, 1440)
+        return None if new_frame_only and 5 <= self.current < 135 else frame
+
+
+def stuck_checks(tmp):
+    stop = threading.Event()
+    camera = StuckCamera(stop)
+    logs = []
+    with mock.patch.object(dxcam, "create", lambda **kw: camera), \
+            mock.patch.object(live_collect.game_window, "game_in_front", lambda: True), \
+            mock.patch.object(live_collect, "time", fake_game.FakeClock(camera)):
+        live_collect.collect(db_path=tmp / "stuck.db", stop=stop, log=logs.append)
+    text = "\n".join(logs)
+    handlers = [h for h in logging.getLogger("dxcam").handlers if isinstance(h, capture.DxcamWarnings)]
+    return {
+        f"记录程序：截屏卡住 2 分钟写一行、恢复了写一行，dxcam 的警告进日志（{[x for x in logs if 'dxcam' in x or '新画面' in x]}）": (
+            "dxcam 警告：Output change/access loss detected" in text
+            and "⚠ 已经 2 分钟没截到新画面" in text and "Apex 在前台，多半是截屏卡住了" in text and "截屏恢复了" in text),
+        "\"本次记录\"一行写着几次没有新画面、几次 dxcam 警告；没有新画面时照样交给识别（截屏次数不变），记完不再接 dxcam 的警告": (
+            "本次记录：截屏 138 次（130 次没有新画面，沿用上一张），dxcam 警告 1 次" in text and handlers == []),
+    }
+
+
 def tester_checks():
     out = {}
     logs = []
@@ -256,12 +363,13 @@ def tester_checks():
 
 
 def main():
-    print("截屏（dxcam 建不起来时：双显卡的笔记本设成节能、改用 mss；记录程序、托盘程序、测试工具）")
+    print("截屏（dxcam 建不起来时：双显卡的笔记本设成节能、改用 mss；记录程序、托盘程序、测试工具；截屏卡住时写日志）")
     tmp = Path(fake_game._TEMP) / "capture"
     tmp.mkdir(exist_ok=True)
     remove_test_key()
     try:
-        checks = {**rules_checks(), **open_checks(), **mss_checks(), **recorder_checks(tmp), **tester_checks()}
+        checks = {**rules_checks(), **open_checks(), **mss_checks(), **recorder_checks(tmp), **tester_checks(),
+                  **fresh_checks(), **stuck_checks(tmp)}
     finally:
         remove_test_key()
     return report(checks)
