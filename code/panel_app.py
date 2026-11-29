@@ -1,6 +1,7 @@
 """本地面板：用浏览器查看和修正战绩。只在本机（127.0.0.1）运行；会联网的只有"检查更新"和公告（update_check.py、
 notice_check.py，共用一个开关，可以关掉）、你点了才下载的一键更新（updater.py）、你同意了才发送的匿名统计（telemetry.py），
-和你打开"电竞"页（0.6.0、0.6.1 里叫"赛事"）时下载的赛程、查名单里的直播间在不在播（esports_data.py、live_status.py，不发送任何战绩）。
+和你打开"电竞"页（0.6.0、0.6.1 里叫"赛事"）时下载的赛程、查名单里的直播间在不在播（esports_data.py、live_status.py，不发送任何战绩），
+以及你在设置页点了才发送的日志（send_logs.py）。
 
 运行：python code/panel_app.py                    读正式数据库 data/evo.db
 演示：python code/panel_app.py --db data/demo.db   读伪数据（先运行 python tools/demo_data.py 生成）
@@ -45,6 +46,7 @@ import radar
 import ranks
 import screenshots
 import seasons
+import send_logs
 import sounds
 import storage
 import telemetry
@@ -1944,6 +1946,21 @@ def telemetry_setting():
     else:
         flash("已关闭匿名统计，不会再发送任何数据。", "ok")
     return back_to_page()
+
+
+@app.post("/settings/send-logs")
+def send_logs_setting():
+    """「关于 Evo」→「发送日志」：玩家在弹窗里点了"发送"才来这里。打包发给开发者，回 JSON（短码或没发出去的原因），见 send_logs.py。"""
+    return jsonify(send_logs.send(request.form.get("note", "")))
+
+
+@app.post("/settings/save-logs")
+def save_logs_setting():
+    """没发出去时弹窗里的「保存到桌面」：打包存到桌面、在资源管理器里选中它，玩家自己发到 QQ 群。"""
+    result = send_logs.save(request.form.get("note", ""))
+    if result["ok"]:
+        send_logs.reveal(result["path"])
+    return jsonify(result)
 
 
 @app.post("/settings/maps")

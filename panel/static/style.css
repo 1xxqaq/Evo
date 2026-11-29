@@ -855,6 +855,33 @@ table.stats-table { width: 100%; border-collapse: collapse; }
 .support-text { margin: 0; line-height: 1.8; }
 .support-body .dialog-actions { flex-wrap: wrap; }
 .dialog.support-qr-dialog { width: min(340px, calc(100vw - 32px)); }
+/* "意见反馈"下面的"发送日志"（2026-11-29）：和"意见反馈"一样宽；弹窗一步一步换内容（settings.html 的 data-logs-step） */
+.send-logs-btn { width: 100%; justify-content: center; min-height: 40px; margin-top: 12px; }
+.send-logs-btn svg { flex: none; color: var(--muted); }
+.send-logs-btn:focus-visible { outline: 2px solid var(--p3-bg); outline-offset: 2px; }
+.dialog.logs-dialog { width: min(500px, calc(100vw - 32px)); }
+.logs-dialog [data-logs-step] { display: flex; flex-direction: column; gap: 14px; }
+.logs-dialog [hidden] { display: none !important; }  /* .btn 的 display 会盖过 hidden */
+.logs-what { display: flex; flex-direction: column; gap: 8px; padding: 12px 14px; border: 1px solid var(--border);
+  border-radius: 6px; background: var(--inset); font-size: 13px; line-height: 1.7; }
+.logs-what p { margin: 0; color: var(--muted); }
+.logs-what-label { display: inline-block; margin-right: 8px; color: var(--text); font-weight: 600; }
+.logs-note-label { font-size: 14px; margin-bottom: -6px; }
+.logs-note { font: inherit; width: 100%; box-sizing: border-box; min-height: 76px; resize: vertical; padding: 8px 12px;
+  border-radius: 4px; border: 1px solid var(--input-border); background: var(--select-bg); color: var(--text); line-height: 1.6; }
+.logs-note::placeholder { color: var(--muted); }
+.logs-note:focus-visible { outline: 2px solid var(--p3-bg); outline-offset: 1px; }
+.logs-busy { display: flex; align-items: center; gap: 10px; min-height: 64px; }
+.logs-spinner { flex: none; width: 18px; height: 18px; border-radius: 50%; border: 2px solid var(--border);
+  border-top-color: var(--accent); animation: logs-spin 0.8s linear infinite; }
+@keyframes logs-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .logs-spinner { animation-duration: 2.4s; } }
+.logs-code-row { display: flex; align-items: center; justify-content: center; gap: 12px; padding: 14px; border: 1px dashed var(--input-border);
+  border-radius: 6px; background: var(--inset); }
+.logs-code { font-size: 30px; letter-spacing: 6px; color: var(--text); user-select: all; }
+.logs-copied { margin: -6px 0 0; min-height: 1.4em; text-align: center; color: var(--good); font-size: 13px; }
+.logs-error { color: var(--bad); }
+.logs-path { overflow-wrap: anywhere; color: var(--text); font-weight: 500; }
 .support-qr { display: block; align-self: center; width: 276px; max-width: 100%; height: auto; max-height: calc(100vh - 160px);
   object-fit: contain; border-radius: 12px; }
 

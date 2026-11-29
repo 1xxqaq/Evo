@@ -15,6 +15,8 @@
 //   只有定时任务去取（每分钟看一眼，到了换图的时间、或者存着的超过 15 分钟才取，见 refreshMaps），整理成自己的格式
 //   存进 summary 表（name = maps_v1）；这里只读出来，再多人打开也不会去上游（2026-10-28：原来每个 Cloudflare 机房
 //   各取各的，换图那一刻一起去取，撞上对方每秒 5 次的限额）。取不到时照旧给上一次存的
+// - POST /v1/logs：玩家在 Evo 设置页点「发送日志」发来的日志压缩包（2026-11-29 用户决定），存进不公开的 R2 存储桶，
+//   和匿名统计无关、不进 D1。见 logs.js
 // 只收认识的项，格式不对的那一局不存（整份格式不对就回 400）。不存 IP 地址、不写日志、不放 Cookie；
 // 不回 CORS 头，网页里的脚本没法往这里发。
 // 数据不自动删（2026-10-22 用户决定：留着做长期统计，比如看各赛季的变化）。
@@ -22,6 +24,8 @@
 // 部署：cd server/stats && wrangler deploy（第一次：wrangler d1 create evo-stats --location apac，
 // 把 database_id 填进 wrangler.toml，再 wrangler d1 execute evo-stats --remote --file schema.sql）
 // 看统计：python tools/stats_report.py
+
+import { LOGS_PATH, receiveLogs } from "./logs.js";
 
 const MAX_BODY = 256 * 1024;
 const MAX_MATCHES = 100;
@@ -911,6 +915,13 @@ export default {
     if (request.method === "GET" && pathname === "/v1/maps") {
       try {
         return await maps(env);
+      } catch (e) {
+        return reply({ ok: false, error: "server error" }, 500);
+      }
+    }
+    if (pathname === LOGS_PATH) {
+      try {
+        return await receiveLogs(request, env);
       } catch (e) {
         return reply({ ok: false, error: "server error" }, 500);
       }

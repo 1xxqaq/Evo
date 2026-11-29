@@ -17,5 +17,17 @@ binding = "DB"
 database_name = "evo-stats"
 database_id = "909dfd16-857d-45fa-96cd-bc828da97e29"  # 2026-10-22 建的，在亚太地区（APAC）
 
+# 玩家在 Evo 设置页点「发送日志」发来的压缩包（2026-11-29，见 logs.js）：不公开的存储桶，30 天自动删除（生命周期规则）。
+# 第一次：wrangler r2 bucket create evo-logs --location apac，再 wrangler r2 bucket lifecycle add evo-logs expire-30d --expire-days 30
+[[r2_buckets]]
+binding = "LOGS"
+bucket_name = "evo-logs"
+
+# 发送日志的限速：同一个 IP 一分钟最多 3 次（只在 Cloudflare 那边计数，不存）
+[[ratelimits]]
+name = "LOG_LIMITER"
+namespace_id = "1001"
+simple = { limit = 3, period = 60 }
+
 [observability]
 enabled = false  # 不记请求日志（里面会有 IP 地址）
