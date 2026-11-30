@@ -72,9 +72,9 @@ def mirror_urls(name):
 
 
 # 压缩包里带不带"只登记"的小安装程序（带了，压缩包版一键更新以后就会原地变成安装版，code/installed.py）。
-# 2026-11-30 先关着：卸载程序在 Claude 的命令行里跑不起来，要等用户自己从"应用和功能"卸载试过、确认正常再改成 True
-# （见 docs/底座.md「安装程序」）。exe 安装程序照样做，只是 publish.py 还不传它
-REGISTER_STUB = False
+# 2026-11-30 打开：用户从"应用和功能"卸载试过、小安装程序真的登记 + 卸载也试过，都正常（见 docs/底座.md「安装程序」）。
+# 改成 False 就不带了（老玩家不会被变成安装版）。exe 安装程序照样做，只是 publish.py 还不传它
+REGISTER_STUB = True
 
 CHECK_IMAGE = ROOT / "captures" / "live" / "20261016_211452" / "05_222749.png"
 CHECK_EXPECT = "总结页 第 8 名，击杀/助攻/击倒 3/0/3，伤害 688"  # 这张截图的正确结果
