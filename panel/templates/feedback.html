@@ -400,7 +400,7 @@
       return;
     }
     if (e.target.closest(".fb-report")) {
-      return ask("举报第 " + n + " 条？", "广告、骂人、和 Evo 无关的内容可以举报。3 个人举报以后会先藏起来，等开发者看。", "举报", function () {
+      return ask("举报第 " + n + " 条？", "这是广告、骂人、恶意灌水的内容", "举报", function () {
         return post(URLS.act + "report", { post: n }).then(function (res) {
           if (!res.ok) throw res;
           reported[n] = true;
