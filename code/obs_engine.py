@@ -605,6 +605,15 @@ class EmbeddedRecording(obs_control.ObsRecording):
                 "bitrate": (self.plan or {}).get("bitrate"), "audio": {"tracks": tracks} if tracks else None,
                 "obs": {"embedded": True}}
 
+    def remux_extra(self):
+        """转 MP4 时给每条音轨写上名字（混音 / 游戏 / 电脑上所有的声音 / 麦克风，和 Evo 自己录的一样），只有第 1 条是默认：
+        OBS 录的每条都叫"OBS Audio Handler"、都标成默认（2026-11-30 用户打的那一局），别的播放器里分不出。"""
+        tracks = self.plan["audio_tracks"] if self.plan else []
+        if not tracks:
+            return []
+        return [*recorder.track_title_args(tracks),
+                *[x for i in range(len(tracks)) for x in (f"-disposition:a:{i}", "default" if i == 0 else "0")]]
+
     # ---------- 对局中、停下 ----------
 
     def poll(self):

@@ -232,7 +232,8 @@ def real_checks(tmp):
     before = set(crashes.glob("*")) if crashes.exists() else set()
     out_dir = tmp / "录像"
     logs = []
-    rec = obs_engine.EmbeddedRecording(ffmpeg, recorder.Options(source="desktop", size="1080p", fps=60, audio=False),
+    rec = obs_engine.EmbeddedRecording(ffmpeg, recorder.Options(source="desktop", size="1080p", fps=60, audio=True,
+                                                                audio_source="system", mic=True),
                                        out_dir, log=logs.append, rules=rules, obs_dir=obs_dir)
     rec.start(None)
     proc = rec.proc
@@ -252,10 +253,15 @@ def real_checks(tmp):
         mp4 is not None and mp4.parent.parent == out_dir and video is not None and video.group(1) == "h264"
         and video.group(2) == "1920x1080" and float(video.group(3)) == 60 and 1.5 < (meta.get("duration") or 0) < 3.5
         and any("内置 OBS" in line and "开始" in line for line in logs))
-    out[f".json：写着内置 OBS、编码器、码率、整个屏幕；倒地在 {t} 秒（应约 0.5）"] = (
+    out[f".json：写着内置 OBS、编码器、码率、整个屏幕、三条音轨；倒地在 {t} 秒（应约 0.5）"] = (
         meta.get("options", {}).get("engine") == "obs" and meta.get("obs", {}).get("embedded") is True
         and meta.get("encoder") in rules["obs_encoders"]["h264"] and meta.get("bitrate") and t is not None and 0.3 < t < 1.2
-        and meta.get("options", {}).get("source") == "desktop")
+        and meta.get("options", {}).get("source") == "desktop" and meta.get("audio") == {"tracks": ["mix", "system", "mic"]})
+    audio = re.findall(r"Stream #0:\d+.*?: Audio: .*", info)
+    titles = [t.strip() for t in re.findall(r"handler_name\s*: (.+)", info)[1:]]  # 第一个是画面（OBS Video Handler）
+    out[f"MP4 里三条音轨写着名字（{titles}），只有第 1 条是默认（{['default' in a for a in audio]}；OBS 录的原来每条都叫"
+        f" OBS Audio Handler、都是默认）"] = (
+        titles == ["混音", "电脑上所有的声音", "麦克风"] and ["(default)" in a for a in audio] == [True, False, False])
     out[f"全程看不到 OBS（窗口 {windows}）；内置 OBS 不连外网（{away or '没有'}）；录完 OBS 关了、临时文件夹清空、没有崩溃报告"] = (
         windows == [] and away == [] and proc.poll() is not None
         and not list((out_dir / obs_engine.TEMP_DIR_NAME).glob("*"))

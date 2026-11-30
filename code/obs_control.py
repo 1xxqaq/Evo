@@ -560,6 +560,10 @@ class ObsRecording:
         """.json 里要换掉、补上的几项（内置 OBS 写上编码器、码率、音轨；obs 那一项合并进去）。"""
         return {}
 
+    def remux_extra(self):
+        """转 MP4 时多加的 ffmpeg 参数（内置 OBS 给每条音轨写上名字、只有第 1 条是默认；玩家自己的 OBS 照原样）。"""
+        return []
+
     def since_t0(self):
         return self.clock() - self.t0
 
@@ -646,7 +650,8 @@ class ObsRecording:
             out = out.with_name(out.stem + "_evo.mp4")
         # 只换封装（-c copy）：画面、声音原样搬过去，不重新压缩；所有画面、声音轨都留（-map），字幕、数据轨 MP4 装不下，不要
         code, err = recorder.run_ffmpeg(self.ffmpeg, ["-y", "-loglevel", "error", "-i", str(source), "-map", "0:v",
-                                                      "-map", "0:a?", "-c", "copy", "-movflags", "+faststart", str(out)],
+                                                      "-map", "0:a?", "-c", "copy", *self.remux_extra(),
+                                                      "-movflags", "+faststart", str(out)],
                                         timeout=1800)
         if code != 0 or not out.exists():
             out.unlink(missing_ok=True)
