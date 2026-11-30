@@ -1,7 +1,7 @@
 """发布新版本。先改 storage.py 的 APP_VERSION 和 release/更新内容.txt 并提交，然后：
 
     python tools/publish.py --dry-run   试一遍：准备压缩包、预览官网要改的地方和更新日志的原文，不上传任何东西
-    python tools/publish.py             第一段：确认更新日志的原文后，上传压缩包和官网，逐项核对
+    python tools/publish.py             第一段：确认更新日志的原文后，上传压缩包、安装程序和官网，逐项核对
     python tools/publish.py --github    第二段：传到 GitHub Releases（先 git push origin main），GitHub Actions 自动传给 Mirror酱
     python tools/publish.py --live      第三段：确认 Mirror酱 也收到了，上传 latest.json，开着"自动检查新版本"的 Evo 开始提醒更新
 
@@ -20,19 +20,21 @@
      然后显示更新日志页要加的这一版（原文），确认过才往下做，没确认就什么都不上传；
      同时出这一版的更新公告图（release_card.py，release/<版本号>截图/更新公告.png，只存本机、不上传；
      2026-12-01 用户要的，发 QQ 群、B站、抖音用），出不了图只提醒、不挡发布
-  2. 上传压缩包和补丁包到 R2 存储桶（dl.evotracker.cn）；线上已经是同一个文件就跳过
+  2. 上传压缩包、安装程序（Evo-<版本号>-setup.exe，release.py 第 7 步做的，2026-11-30 起）和补丁包到 R2 存储桶
+     （dl.evotracker.cn）；线上已经是同一个文件就跳过
   3. 从 dl.evotracker.cn 下载回来，核对 SHA-256
   4. 上传压缩包和补丁包到腾讯云 COS（国内线路，2026-10-24 用户决定；2026-10-28 起官网的"国内下载"和 0.4.3 起的
      一键更新都先用它）；
      线上已经是同一个文件就跳过
   5. 从 COS 下载回来，核对 SHA-256
-  6. 改官网：site/index.html 的国内下载链接（COS）、海外下载链接（R2）、版本号、大小、SHA-256；
+  6. 改官网：site/index.html 下载区的常规下载（安装程序，2026-11-30 起）、免安装版（压缩包）、国内下载链接、
+     版本号、大小、两个 SHA-256（SITE_FIELDS）；
      site/changelog.html 最上面加这一版（内容来自 latest.json，也就是 release/更新内容.txt），"最新"标签挪过来
   7. 上传官网（Cloudflare Pages）；线上已经是新版本就跳过
-  8. 打开 evotracker.cn，确认下载链接和 SHA-256 已经是新的，更新日志页有这一版
+  8. 打开 evotracker.cn，确认安装程序、免安装版的链接和 SHA-256 已经是新的，更新日志页有这一版
 第二段（--github，2026-11-01 用户决定：多一个下载的地方；2026-11-04 起在 --live 之前）：
-  12. 把压缩包传到 GitHub Releases（标签 v<版本号>，说明是更新内容和 SHA-256）。要先 git push origin main。
-      发布以后 GitHub Actions 把压缩包和更新日志传给 Mirror酱（几分钟，gh run list 看进度）
+  12. 把压缩包和安装程序传到 GitHub Releases（标签 v<版本号>，说明是更新内容和 SHA-256）。要先 git push origin main。
+      发布以后 GitHub Actions 把压缩包和更新日志传给 Mirror酱（只传压缩包；几分钟，gh run list 看进度）
 第三段（--live）：
   9. 再核对一次线上的压缩包、补丁包（R2 比 MD5，COS 比记下的 SHA-256，不用重新下载）和官网；
      问一下 Mirror酱 上是不是已经是这个版本（还不是就停下；Mirror酱 出了问题、不想等就加 --skip-mirror）
@@ -86,6 +88,11 @@ NOTE_GROUPS = (("新增", "chg-new"), ("改进", "chg-better"), ("修复", "chg-
 ZIP_NAME = f"Evo-{APP_VERSION}-win64.zip"
 ZIP = DIST / ZIP_NAME
 ZIP_URL = f"{DL}/{ZIP_NAME}"
+# exe 安装程序（release.py 第 7 步用压缩包里的文件做的，2026-11-30 起）：官网的"常规下载"是它，压缩包是"免安装版"。
+# 只传 R2（COS 恢复后也传）和 GitHub Releases；Mirror酱 只收压缩包（EXE 要另一个 RID，只能整包下）
+SETUP_NAME = f"Evo-{APP_VERSION}-setup.exe"
+SETUP = DIST / SETUP_NAME
+SETUP_URL = f"{DL}/{SETUP_NAME}"
 LATEST = DIST / "latest.json"
 LATEST_URL = f"{DL}/latest.json"
 COS = update_check.COS_BASE  # 国内线路：腾讯云 COS 的存储桶（还没设时是 None，不能发布）
@@ -160,10 +167,12 @@ def online_version():
 
 
 def site_is_new(digest):
-    """线上官网的国内下载、海外下载链接和 SHA-256 是不是已经是这个压缩包的，更新日志页有没有这一版。"""
+    """线上官网的安装程序、免安装版（压缩包）、国内下载链接和 SHA-256 是不是已经是这一版的，更新日志页有没有这一版。"""
+    setup = setup_digest()
     html, changelog = remote_bytes(SITE_URL), remote_bytes(CHANGELOG_URL)
     html = html.decode("utf-8") if html is not None else ""
     return (ZIP_URL in html and (COS_PAUSED or MIRROR_URL in html) and digest in html
+            and setup is not None and SETUP_URL in html and setup in html
             and changelog is not None and f'id="v{APP_VERSION}"' in changelog.decode("utf-8"))
 
 
@@ -214,9 +223,27 @@ def zip_commit(path):
     return m.group(1) if m and not m.group(2) else None
 
 
+def setup_digest():
+    """安装程序打包时记下的 SHA-256（dist 里的 .sha256）；还没有安装程序时返回 None。"""
+    record = DIST / f"{SETUP_NAME}.sha256"
+    if not (SETUP.is_file() and record.is_file()):
+        return None
+    return record.read_text(encoding="utf-8").split()[0]
+
+
+def need_setup():
+    """dist 里要有这一版的安装程序，返回它的 SHA-256。"""
+    digest = setup_digest()
+    if digest is None:
+        raise Stop(f"dist 里没有 {SETUP_NAME}（或它的 .sha256）：装好 Inno Setup 7，删掉 dist 里的压缩包，重新运行 python tools/publish.py")
+    return digest
+
+
 def packages(latest):
-    """要传到 R2 和 COS 的文件：[(文件名, 本机的文件, SHA-256)]。压缩包在最前面，补丁包来自 latest.json。"""
+    """要传到 R2 和 COS 的文件：[(文件名, 本机的文件, SHA-256)]。压缩包在最前面，然后是安装程序（有的话），补丁包来自 latest.json。"""
     out = [(ZIP_NAME, ZIP, latest["download"]["sha256"])]
+    if setup_digest():
+        out.append((SETUP_NAME, SETUP, setup_digest()))
     for patch in latest["download"].get("patches", {}).values():
         name = patch["url"].rsplit("/", 1)[-1]
         out.append((name, DIST / name, patch["sha256"]))
@@ -225,7 +252,9 @@ def packages(latest):
 
 def ready(head):
     """dist 里的压缩包、SHA-256、补丁包、latest.json 都是当前提交、当前版本的吗？"""
-    if not (ZIP.is_file() and LATEST.is_file() and (DIST / f"{ZIP_NAME}.sha256").is_file()):
+    if not (ZIP.is_file() and LATEST.is_file() and (DIST / f"{ZIP_NAME}.sha256").is_file()) or setup_digest() is None:
+        return False
+    if SETUP.stat().st_mtime < ZIP.stat().st_mtime:  # 安装程序是用这个压缩包做的，比它晚
         return False
     commit = zip_commit(ZIP)
     same_commit = commit is not None and (head.startswith(commit) or commit.startswith(head))
@@ -256,6 +285,10 @@ def prepare():
     return digest, ZIP.stat().st_size, json.loads(LATEST.read_text(encoding="utf-8"))
 
 
+def content_type(name):
+    return "application/zip" if name.endswith(".zip") else "application/octet-stream"  # 安装程序：浏览器直接下载
+
+
 def upload_r2(files, dry_run):
     for name, path, _ in files:
         info = remote_info(f"{DL}/{name}")
@@ -268,7 +301,7 @@ def upload_r2(files, dry_run):
             print(f"    （试运行）会上传 {path} → R2 {BUCKET}/{name}")
             continue
         wrangler("r2", "object", "put", f"{BUCKET}/{name}", "--file", str(path), "--remote",
-                 "--content-type", "application/zip")
+                 "--content-type", content_type(name))
 
 
 def upload_cos(files, dry_run):
@@ -280,7 +313,7 @@ def upload_cos(files, dry_run):
             print(f"    （试运行）会上传 {path} → COS {name}")
             continue
         print(f"    上传 {name}（{path.stat().st_size / 2**20:.1f} MB）→ COS …", flush=True)
-        cos.upload(path, name, "application/zip", digest)
+        cos.upload(path, name, content_type(name), digest)
 
 
 def verify(files, base, fresh):
@@ -294,26 +327,40 @@ def verify(files, base, fresh):
         print("    ✅ 和本机的一样")
 
 
-def update_site(digest, size, dry_run):
-    """改 site/index.html 里的国内下载链接、海外下载链接、版本号、大小、SHA-256。返回有没有改动。"""
-    html = INDEX.read_bytes().decode("utf-8")  # 按原样读写，不改换行符
-    old_version = re.search(r"dl\.evotracker\.cn/Evo-(\d+\.\d+\.\d+)-win64\.zip", html)
-    old_digest = re.search(r"<code>([0-9a-f]{64})</code>", html)
-    if not (old_version and old_digest):
-        raise Stop("site/index.html 里找不到海外下载链接或 SHA-256，网页的写法可能变了，请手动改")
-    old_version, old_digest = old_version.group(1), old_digest.group(1)
-    sizes = re.findall(r"约 (\d+) MB", html)
-    if len(sizes) != 2:
-        raise Stop(f"site/index.html 里的\"约 … MB\"应该有 2 处，找到 {len(sizes)} 处：网页的写法可能变了，请手动改")
-    changes = [  # (说明, 原文, 新文, 网页里应该有几处)；COS 停用期间提示框里也有一个海外下载链接
-        ("海外下载链接", f"{DL}/Evo-{old_version}-win64.zip", ZIP_URL, 2 if COS_PAUSED else 1),
-        ("首屏版本号", f"<span>v{old_version} 预览版</span>", f"<span>v{APP_VERSION} 预览版</span>", 1),
-        ("下载区标题", f"<h3>Evo {old_version} 预览版</h3>", f"<h3>Evo {APP_VERSION} 预览版</h3>", 1),
-        ("SHA-256", f"<code>{old_digest}</code>", f"<code>{digest}</code>", 1),
-    ] + [("大小", f"约 {s} MB", f"约 {round(size / 2**20)} MB", sizes.count(s)) for s in sorted(set(sizes))]
+# 官网下载区发版时要换的地方（2026-11-30 起"常规下载"是安装程序，压缩包是"免安装版"）：
+# (说明, 正则：第 2 组是要换的值, 网页里应该有几处)
+SITE_FIELDS = (
+    ("首屏版本号", r"(<span>v)(\d+\.\d+\.\d+)( 预览版</span>)", 1),
+    ("下载区标题", r"(<h3>Evo )(\d+\.\d+\.\d+)( 预览版</h3>)", 1),
+    ("安装程序链接", r'(https://dl\.evotracker\.cn/)(Evo-\d+\.\d+\.\d+-setup\.exe)(")', 2),  # 下载区、Mirror酱 说明窗口各一个
+    ("免安装版链接", r'(https://dl\.evotracker\.cn/)(Evo-\d+\.\d+\.\d+-win64\.zip)(")', 1),
+    ("安装程序大小", r'(data-size="setup">约 )(\d+)( MB)', 2),  # 首屏、下载区
+    ("免安装版大小", r'(data-size="zip">约 )(\d+)( MB)', 1),
+    ("安装程序 SHA-256", r'(<code data-sha="setup">)([0-9a-f]{64})(</code>)', 1),
+    ("免安装版 SHA-256", r'(<code data-sha="zip">)([0-9a-f]{64})(</code>)', 1),
+)
 
-    mirrors = {m[1] for m in MIRROR_LINK.findall(html)}  # 国内下载（COS）：首屏和下载区各一个，地址一样
-    found = len(MIRROR_LINK.findall(html))
+
+def update_site(digest, size, setup_sha, dry_run):
+    """改 site/index.html 下载区的版本号、安装程序和免安装版（压缩包）的链接、大小、SHA-256，和国内下载链接。返回有没有改动。"""
+    html = INDEX.read_bytes().decode("utf-8")  # 按原样读写，不改换行符
+    values = {
+        "首屏版本号": APP_VERSION, "下载区标题": APP_VERSION, "安装程序链接": SETUP_NAME, "免安装版链接": ZIP_NAME,
+        "安装程序大小": str(round(SETUP.stat().st_size / 2**20)), "免安装版大小": str(round(size / 2**20)),
+        "安装程序 SHA-256": setup_sha, "免安装版 SHA-256": digest,
+    }
+    new = html
+    for label, pattern, expected in SITE_FIELDS:
+        found = re.findall(pattern, new)
+        if len(found) != expected:
+            raise Stop(f"site/index.html 里的{label}应该有 {expected} 处，找到 {len(found)} 处：网页的写法可能变了，请手动改")
+        olds, value = sorted({m[1] for m in found}), values[label]
+        if olds != [value]:
+            new = re.sub(pattern, lambda m: m.group(1) + value + m.group(3), new)
+            print(f"    {label}（{expected} 处）：{'、'.join(olds)} → {value}")
+
+    mirrors = {m[1] for m in MIRROR_LINK.findall(new)}  # 国内下载：带 data-mirror 的 <a>
+    found = len(MIRROR_LINK.findall(new))
     if found != MIRROR_LINKS or len(mirrors) != 1:
         raise Stop(f"site/index.html 里的国内下载链接（带 data-mirror 的 <a>）应该有 {MIRROR_LINKS} 处、地址一样，"
                    f"找到 {found} 处、{len(mirrors)} 种地址：网页的写法可能变了，请手动改")
@@ -322,17 +369,11 @@ def update_site(digest, size, dry_run):
             raise Stop(f"COS 停用中，官网的国内下载链接应该是 {PAUSED_HREF}（打开 Mirror酱 的说明窗口），"
                        f"现在是 {mirrors.pop()}：请手动核对")
         print(f"    国内下载链接：COS 停用中，打开 Mirror酱 的说明窗口（{PAUSED_HREF}）")
-    else:
-        changes.append(("国内下载链接", mirrors.pop(), MIRROR_URL, MIRROR_LINKS))
+    elif mirrors != {MIRROR_URL}:
+        old = mirrors.pop()
+        new = new.replace(f'href="{old}"', f'href="{MIRROR_URL}"')
+        print(f"    国内下载链接：{old} → {MIRROR_URL}")
 
-    new = html
-    for label, old, replacement, expected in changes:
-        found = new.count(old)
-        if found != expected:
-            raise Stop(f"site/index.html 里的{label}应该有 {expected} 处，找到 {found} 处：网页的写法可能变了，请手动改")
-        if old != replacement:
-            new = new.replace(old, replacement)
-            print(f"    {label}（{found} 处）：{old} → {replacement}")
     if new == html:
         print("    已经是这个版本，不用改")
         return False
@@ -454,9 +495,13 @@ def publish(dry_run, changelog_ok):
     step(1, "准备压缩包和补丁包")
     digest, size, latest = prepare()
     files = packages(latest)
+    setup_sha = need_setup()
     print(f"    {ZIP_NAME}，{size / 2**20:.0f} MB，SHA-256 {digest}")
-    for name, path, _ in files[1:]:
-        print(f"    补丁包 {name}，{path.stat().st_size / 2**20:.1f} MB")
+    for name, path, sha in files[1:]:
+        if name == SETUP_NAME:
+            print(f"    安装程序 {name}，{path.stat().st_size / 2**20:.0f} MB，SHA-256 {sha}")
+        else:
+            print(f"    补丁包 {name}，{path.stat().st_size / 2**20:.1f} MB")
     online = online_version()
     print(f"    线上的 latest.json 现在是 {online or '（没有）'}")
     if online and version_tuple(online) >= version_tuple(APP_VERSION):
@@ -472,7 +517,7 @@ def publish(dry_run, changelog_ok):
     else:
         confirm_changelog(code, changelog_ok)
 
-    step(2, "上传压缩包和补丁包到 R2（dl.evotracker.cn）")
+    step(2, "上传压缩包、安装程序和补丁包到 R2（dl.evotracker.cn）")
     upload_r2(files, dry_run)
 
     step(3, "从 dl.evotracker.cn 下载回来核对 SHA-256")
@@ -494,7 +539,7 @@ def publish(dry_run, changelog_ok):
         verify(files, COS, fresh=False)
 
     step(6, "改官网 site/index.html 和更新日志页 site/changelog.html")
-    update_site(digest, size, dry_run)
+    update_site(digest, size, setup_sha, dry_run)
     update_changelog(entry, dry_run)
 
     step(7, "上传官网（Cloudflare Pages）")
@@ -515,8 +560,9 @@ def publish(dry_run, changelog_ok):
             time.sleep(5)
         else:
             raise Stop(f"{SITE_URL} 上还不是新的下载链接和 SHA-256，或者 {CHANGELOG_URL} 还没有这一版，过一会儿重新运行 python tools/publish.py 看看")
-        links = "海外下载链接" if COS_PAUSED else "国内下载和海外下载链接"
-        print(f"    ✅ {SITE_URL} 的{links}是 {ZIP_NAME}，SHA-256 也对；{CHANGELOG_URL} 有 {APP_VERSION}")
+        mirror = "" if COS_PAUSED else "、国内下载"
+        print(f"    ✅ {SITE_URL} 的常规下载是 {SETUP_NAME}、免安装版是 {ZIP_NAME}{mirror}，SHA-256 也对；"
+              f"{CHANGELOG_URL} 有 {APP_VERSION}")
 
     if dry_run:
         print("\n试运行完成，没有上传任何东西。正式上传：python tools/publish.py")
@@ -538,6 +584,7 @@ def go_live(yes, skip_mirror=False):
     if (not COS and not COS_PAUSED) or latest.get("download", {}).get("mirrors") != release.mirror_urls(ZIP_NAME):
         raise Stop("dist/latest.json 里的国内线路和 update_check.COS_BASE、release.COS_PAUSED 不一样："
                    "删掉 dist 里的压缩包，重新运行 python tools/publish.py")
+    need_setup()
     for name, path, digest in packages(latest):
         if not path.is_file() or remote_info(f"{DL}/{name}") != (path.stat().st_size, md5(path)):
             raise Stop(f"R2 上的 {name} 和本机的不一样（或者还没传）：先运行 python tools/publish.py")
@@ -546,7 +593,7 @@ def go_live(yes, skip_mirror=False):
     if not site_is_new(sha256(ZIP)):
         raise Stop("官网还不是这个版本：先运行 python tools/publish.py")
     where = "R2" if COS_PAUSED else "R2 和 COS"
-    print(f"    ✅ {where}上的压缩包、补丁包，还有官网，都是这个版本")
+    print(f"    ✅ {where}上的压缩包、安装程序、补丁包，还有官网，都是这个版本")
     check_mirror(skip_mirror)
     local = LATEST.read_bytes()
     r2_done = remote_bytes(LATEST_URL) == local
@@ -624,19 +671,32 @@ def gh(*args):
     return subprocess.run([exe, *args], cwd=ROOT, check=True, capture_output=True, text=True, encoding="utf-8").stdout
 
 
-def github_notes(latest, digest):
-    """GitHub Releases 上这一版的说明（Markdown）：更新内容按"新增""改进""修复"分组（同官网更新日志页），怎么用、SHA-256。"""
+def github_notes(latest, digest, setup_sha):
+    """GitHub Releases 上这一版的说明（Markdown）：更新内容按"新增""改进""修复"分组（同官网更新日志页），怎么装、SHA-256。"""
     lines = []
     for name, _, items in changelog_groups(latest["notes"]):
         lines += [f"## {name}", *(f"- {item}" for item in items), ""]
     lines += [
         "---",
-        f"下载下面的 `{ZIP_NAME}`，解压后打开 `Evo` 文件夹里的 `Evo.exe`。已经装了 Evo 的，在设置页点\"立即更新\"就行。",
-        f"官网下载的是同一个文件：{SITE_URL}",
+        f"下载下面的 `{SETUP_NAME}`，双击安装（可以自己选安装位置；开始菜单和 Windows 的\"应用和功能\"里有 Evo，能卸载）。",
+        f"不想安装就下载 `{ZIP_NAME}`（免安装版），解压后打开 `Evo` 文件夹里的 `Evo.exe`。",
+        "已经装了 Evo 的，在设置页点\"立即更新\"就行。",
+        f"官网下载的是同样的文件：{SITE_URL}",
         "",
-        f"SHA-256：`{digest}`",
+        f"SHA-256（安装程序）：`{setup_sha}`",
+        f"SHA-256（免安装版）：`{digest}`",
     ]
     return "\n".join(lines) + "\n"
+
+
+def github_sha256(name):
+    url = f"https://github.com/{GITHUB_REPO}/releases/download/{TAG}/{name}"
+    request = urllib.request.Request(url, headers={"User-Agent": f"Evo-publish/{APP_VERSION}"})
+    got = hashlib.sha256()
+    with urllib.request.urlopen(request, timeout=300) as r:
+        for block in iter(lambda: r.read(1 << 20), b""):
+            got.update(block)
+    return url, got.hexdigest()
 
 
 def publish_github():
@@ -646,9 +706,11 @@ def publish_github():
     latest = json.loads(LATEST.read_text(encoding="utf-8"))
     if latest.get("version") != APP_VERSION:
         raise Stop(f"dist/latest.json 写的是 {latest.get('version')}，不是 {APP_VERSION}：先运行 python tools/publish.py")
+    setup_sha = need_setup()
     # 2026-11-04 起在 --live 之前传（Mirror酱 从 GitHub Releases 拿压缩包）：只要第一段做完了，R2 和官网已经是这个版本
-    if remote_info(f"{DL}/{ZIP_NAME}") != (ZIP.stat().st_size, md5(ZIP)) or not site_is_new(sha256(ZIP)):
-        raise Stop(f"R2 上的压缩包或官网还不是 {APP_VERSION}：先运行 python tools/publish.py")
+    on_r2 = all(remote_info(f"{DL}/{p.name}") == (p.stat().st_size, md5(p)) for p in (ZIP, SETUP))
+    if not on_r2 or not site_is_new(sha256(ZIP)):
+        raise Stop(f"R2 上的压缩包、安装程序或官网还不是 {APP_VERSION}：先运行 python tools/publish.py")
     commit = zip_commit(ZIP)
     if not commit:
         raise Stop(f"{ZIP_NAME} 不是从提交好的代码打的")
@@ -656,31 +718,32 @@ def publish_github():
     if "origin/main" not in git("branch", "-r", "--contains", full):
         raise Stop(f"压缩包的提交 {commit} 还没推到 GitHub：先 git push origin main（推之前查一遍没有小程序的文件）")
     digest = sha256(ZIP)
+    files = [(ZIP_NAME, ZIP, digest), (SETUP_NAME, SETUP, setup_sha)]  # Mirror酱 的 Actions 只拿 Evo-*-win64.zip
     try:
         assets = json.loads(gh("release", "view", TAG, "--repo", GITHUB_REPO, "--json", "assets"))["assets"]
     except subprocess.CalledProcessError:
         assets = None  # 还没有这一版
     if assets is None:
         notes = DIST / f"github-notes-{APP_VERSION}.md"
-        notes.write_text(github_notes(latest, digest), encoding="utf-8")
-        print(f"    新建 {TAG}（提交 {commit}），上传 {ZIP_NAME}（{ZIP.stat().st_size / 2**20:.0f} MB）…", flush=True)
-        gh("release", "create", TAG, str(ZIP), "--repo", GITHUB_REPO, "--target", full,
+        notes.write_text(github_notes(latest, digest, setup_sha), encoding="utf-8")
+        print(f"    新建 {TAG}（提交 {commit}），上传 {ZIP_NAME}（{ZIP.stat().st_size / 2**20:.0f} MB）"
+              f"和 {SETUP_NAME}（{SETUP.stat().st_size / 2**20:.0f} MB）…", flush=True)
+        gh("release", "create", TAG, str(ZIP), str(SETUP), "--repo", GITHUB_REPO, "--target", full,
            "--title", f"Evo {APP_VERSION} 预览版", "--notes-file", str(notes))
-    elif not any(a["name"] == ZIP_NAME for a in assets):
-        print(f"    {TAG} 已经有了，补传 {ZIP_NAME} …", flush=True)
-        gh("release", "upload", TAG, str(ZIP), "--repo", GITHUB_REPO)
     else:
-        print(f"    {TAG} 和 {ZIP_NAME} 已经在 GitHub 上了")
-    print("    下载回来核对 SHA-256 …", flush=True)
-    url = f"https://github.com/{GITHUB_REPO}/releases/download/{TAG}/{ZIP_NAME}"
-    request = urllib.request.Request(url, headers={"User-Agent": f"Evo-publish/{APP_VERSION}"})
-    got = hashlib.sha256()
-    with urllib.request.urlopen(request, timeout=300) as r:
-        for block in iter(lambda: r.read(1 << 20), b""):
-            got.update(block)
-    if got.hexdigest() != digest:
-        raise Stop(f"{url} 的 SHA-256 是 {got.hexdigest()}，和本机的不一样")
-    print(f"    ✅ 和本机的一样：https://github.com/{GITHUB_REPO}/releases/tag/{TAG}")
+        have = {a["name"] for a in assets}
+        missing = [path for name, path, _ in files if name not in have]
+        if missing:
+            print(f"    {TAG} 已经有了，补传 {'、'.join(p.name for p in missing)} …", flush=True)
+            gh("release", "upload", TAG, *map(str, missing), "--repo", GITHUB_REPO)
+        else:
+            print(f"    {TAG}、{ZIP_NAME}、{SETUP_NAME} 已经在 GitHub 上了")
+    for name, _, want in files:
+        print(f"    下载 {name} 回来核对 SHA-256 …", flush=True)
+        url, got = github_sha256(name)
+        if got != want:
+            raise Stop(f"{url} 的 SHA-256 是 {got}，和本机的不一样")
+    print(f"    ✅ 都和本机的一样：https://github.com/{GITHUB_REPO}/releases/tag/{TAG}")
     print("\nGitHub Actions 正在把压缩包和更新日志传给 Mirror酱（几分钟，gh run list 看进度）。"
           "传完以后最后一步：python tools/publish.py --live")
 
