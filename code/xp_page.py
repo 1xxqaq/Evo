@@ -127,9 +127,10 @@ def read_field(engine, img, name, spec, cfg):
 
 
 def _read_progress_by_layout(engine, img, spec, cfg, next_text):
-    """繁体新旧界面都写 RP：先看下一段位行确定布局，分不出时不把旧界面的起点 0 当作进度。"""
+    """繁体、英文新旧界面都写 RP：先看下一段位行确定布局（旧界面写"下個排名：""NEXT RANK:"，规则里的 old_layout；
+    新界面是"719 RP ▶ 白金 I"），分不出时不把旧界面的起点 0 当作进度。"""
     text = next_text.replace(" ", "")
-    if re.search(r"下[個个]排名", text):
+    if re.search(spec["old_layout"], text):
         spot = {**spec, **spec["also"][0]}
     elif re.match(r"\d+RP", text, re.IGNORECASE):
         spot = spec

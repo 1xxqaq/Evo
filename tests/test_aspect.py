@@ -1,6 +1,7 @@
-"""游戏画面比例（16:9 / 16:10 / 4:3 / 5:4）：界面摆法的换算（layout.py）、自动检测（game_aspect.py）、设置页的选项，
-以及用 16:10、4:3 实战截图把画面判断、读数、整局记录都走一遍。5:4（2026-11-29 加的）只有网友的一组截图，
-在 test_adapt_1126.py 里测；这里的几段 4:3 截图要在多比一种 5:4 时照样投对票。
+"""游戏画面比例（16:9 / 16:10 / 4:3 / 5:4 / 21:9）和黑边：界面摆法的换算（layout.py）、自动检测（game_aspect.py）、
+设置页的选项，以及用 16:10、4:3 实战截图把画面判断、读数、整局记录都走一遍。5:4（2026-11-29 加的）、21:9 和 4:3 带黑边
+（2026-11-30）只有网友的几组截图，在 test_adapt_1126.py 里测；这里只测换算和找黑边的规矩（用画出来的截图）。
+这里的几段 4:3 截图要在多比一种 5:4 时照样投对票。
 
 2026-10-20 用户在 2560×1440（16:9）显示器上用 DX12 全屏 + 启动项 -w 2560 -h 1600 / -w 2560 -h 1920 各打了排位
 （16:10 一局、4:3 两局），用 tools/frame_capture.py 每秒截一张整屏：截图都是 2560×1440，里面的界面按 16:10、4:3 摆好再压扁。
@@ -138,8 +139,64 @@ def layout_checks():
     squeezed = layout.Mapping((1440, 2560), base, "bottom", aspect=16 / 10).box(box)
     out[f"2560×1440 的截图、游戏是 16:10（DX12 拉伸）：先按 16:10 摆、再压扁（{squeezed}）"] = \
         squeezed == (133, 1344, 160, 1356)
-    out["比 16:9 更宽的（21:9，还没校准）：照旧横竖各自拉伸"] = \
-        layout.Mapping((1440, 3440), base, "bottom").box(box) == old_box(box, 3440, 1440)
+    wide = {str(a): layout.Mapping((1440, 3440), base, a).box(box)
+            for a in (["bottom", "left"], "bottom", ["top", "right"], ["top", 0.25])}
+    out[f"3440×1440（21:9）：按高缩放 1.333 倍，左右多出 660（基准像素），贴左边 / 居中（只写竖着的）/ 贴右边 / 0.25（{wide}）"] = \
+        list(wide.values()) == [(133, 1333, 160, 1347), (573, 1333, 600, 1347), (1013, 1333, 1040, 1347),
+                                (353, 1333, 380, 1347)]
+    out["2560×1080（21:9）：按高缩放，贴右边往右移 640"] = \
+        layout.Mapping((1080, 2560), base, ["top", "right"]).box(box) == (740, 1000, 760, 1010)
+    bars = (0, 120 / 1440, 0, 120 / 1440)
+    boxed = {a: layout.Mapping((1440, 1920), base, a, bars=bars).box(box) for a in ("top", "center", "bottom")}
+    out[f"1920×1440 上下各 120 黑边：里面 1920×1200 按 16:10 摆，再往下挪 120（{boxed}）"] = \
+        boxed == {"top": (100, 1120, 120, 1130), "center": (100, 1180, 120, 1190), "bottom": (100, 1240, 120, 1250)}
+    out["有黑边时游戏的比例照旧是视频设置里的 4:3（含黑边）：结果一样"] = \
+        layout.Mapping((1440, 1920), base, "top", aspect=4 / 3, bars=bars).box(box) == boxed["top"]
+    layout.set_bars(bars)
+    out["set_bars 设了以后不另给黑边也只用黑边里面"] = layout.Mapping((1440, 1920), base, "top").box(box) == boxed["top"]
+    layout.set_bars(None)
+    return out
+
+
+def bars_checks():
+    """黑边（game_aspect.find_bars、BarWatch，记录程序里的 AspectWatcher）：用画出来的截图，不用实拍。"""
+    out = {}
+    boxed = np.zeros((1440, 1920, 3), np.uint8)
+    boxed[120:1320] = 90
+    black = np.zeros((1440, 1920, 3), np.uint8)
+    covered = boxed.copy()
+    covered[10:90, 1500:1900] = 200  # 黑边上弹出一个通知
+    wide = np.full((1080, 1920, 3), 90, np.uint8)
+    wide[:, :96] = 0  # 16:9 左右发黑
+    wide[:, -96:] = 0
+    found = {k: game_aspect.find_bars(f) for k, f in (("有黑边", boxed), ("全黑", black), ("通知盖住", covered),
+                                                      ("16:9 左右发黑", wide))}
+    out[f"找黑边：上下各 120 / 整张全黑看不出 / 通知盖住这张不算 / 16:9 不看左右（{found}）"] = found == {
+        "有黑边": (0.0, 120 / 1440, 0.0, 120 / 1440), "全黑": "?", "通知盖住": None, "16:9 左右发黑": None}
+
+    watch = game_aspect.BarWatch()
+    steps = [watch.update(f) for f in (boxed, black, boxed)]
+    first = watch.bars
+    steps += [watch.update(f) for f in (covered, covered, black, covered)]
+    gone = watch.bars
+    steps += [watch.update(f) for f in (boxed, boxed, np.zeros((1080, 1920, 3), np.uint8))]
+    out[f"连着 2 次看到黑边才用（全黑那张不算）；通知盖住连着 3 次才去掉；截图大小变了马上去掉（{steps}）"] = (
+        steps == [False, False, True, False, False, False, True, False, True, True] and first is not None
+        and gone is None and watch.bars is None)
+
+    log, clock = [], [0.0]
+    watcher = game_aspect.AspectWatcher(log.append, clock=lambda: clock[0])
+    for _ in range(4):
+        watcher.check(boxed)
+        clock[0] += 0.3
+    early = layout.bars()
+    clock[0] += game_aspect.BARS_SECONDS
+    watcher.check(boxed)
+    out[f"记录程序每 {game_aspect.BARS_SECONDS:g} 秒看一眼，连着 2 次有黑边就设给 layout、写一行日志（{log[-1]}）"] = (
+        early is None and layout.bars() == (0.0, 120 / 1440, 0.0, 120 / 1440)
+        and log[-1] == "游戏画面：上下各 120 像素黑边，里面 1920×1200，只认里面那一块")
+    watcher.reset()
+    out["停止记录后没有黑边"] = layout.bars() is None and layout.game_aspect() is None
     return out
 
 
@@ -426,8 +483,8 @@ def replay_checks(folder, w, h, want_rows, ratio, guess=False):
 
 
 def main():
-    print("游戏画面比例（16:9 / 16:10 / 4:3 / 5:4）")
-    checks = {**layout_checks(), **detect_checks(), **guess_watcher_checks(), **panel_checks()}
+    print("游戏画面比例（16:9 / 16:10 / 4:3 / 5:4 / 21:9）和黑边")
+    checks = {**layout_checks(), **bars_checks(), **detect_checks(), **guess_watcher_checks(), **panel_checks()}
     checks.update({f"第 31 赛季：{k}": v for k, v in s31_checks().items()})
     if not (ASPECT_16_10.is_dir() and ASPECT_4_3.is_dir()):
         print(f"  ⏭ 跳过截图部分：找不到 {ASPECT_16_10} 或 {ASPECT_4_3}（截图不在仓库里）")

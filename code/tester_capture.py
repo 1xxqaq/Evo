@@ -75,7 +75,7 @@ WEAPON_GAP = 1.0  # 同一把隔这么久存一张
 WEAPON_SAVES = 3  # 每个样子存几张（tools/weapon_templates.py 要至少 2 张一样的才做参照图）
 WEAPON_NEW = 0.3  # 图标的白色像素有这么多不一样（占两者合起来的），算换了一把
 WEAPON_FALLBACK = 10.0  # 这么久没存过就存一张
-CROP_BOX = [1400, 880, 520, 200]  # 右下角存无损的一块（1920×1080 基准，贴下边）：武器栏的图标和下面两把武器的名字
+CROP_BOX = [1400, 880, 520, 200]  # 右下角存无损的一块（1920×1080 基准，贴下边、贴右边）：武器栏的图标和下面两把武器的名字
 
 
 # ---------- 截屏 ----------
@@ -311,7 +311,7 @@ def page_areas(shape):
     h, w = shape[:2]
     fh, fw = -(-h // FINE_STEP), -(-w // FINE_STEP)
     keep, label = np.ones((fh, fw), bool), np.zeros((fh, fw), bool)
-    for aspect in ASPECTS.values():
+    for aspect in (w / h, *ASPECTS.values()):  # 截图本身的比例（如 21:9）也算上
         for box, area, value in ((BADGE_BOX, keep, False), (LABEL_BOX, label, True)):
             x0, y0, x1, y1 = Mapping((h, w), [1920, 1080], "top", aspect).box(box)
             area[max(0, y0) // FINE_STEP:-(-y1 // FINE_STEP), max(0, x0) // FINE_STEP:-(-x1 // FINE_STEP)] = value
@@ -461,7 +461,7 @@ class WeaponRecorder(Recorder):
         self.saved += 1
         self.last_save = tick
         files.append(self._save("frames", f"{self.saved:04d}_{now:%H%M%S}_{w}x{h}.jpg", encode_jpeg(frame, SMALL_WIDTH)))
-        x0, y0, x1, y1 = Mapping(frame.shape, self.cfg["base_resolution"], "bottom", self.aspect).box(CROP_BOX)
+        x0, y0, x1, y1 = Mapping(frame.shape, self.cfg["base_resolution"], ["bottom", "right"], self.aspect).box(CROP_BOX)
         x0, y0, x1, y1 = max(0, x0), max(0, y0), min(w, x1), min(h, y1)
         buf = io.BytesIO()
         Image.fromarray(np.ascontiguousarray(frame[y0:y1, x0:x1, 2::-1])).save(buf, "PNG")

@@ -1,4 +1,4 @@
-"""游戏画面的宽高比（16:9、16:10、4:3、5:4）：Evo 按它换算界面在截图上的位置（见 layout.py）。
+"""游戏画面的宽高比（16:9、16:10、4:3、5:4、21:9）和黑边：Evo 按它们换算界面在截图上的位置（见 layout.py）。
 
 截图的尺寸只说明显示器的比例：DX12 全屏用拉伸分辨率（如启动项 -w 2560 -h 1600）时，游戏按 16:10 摆界面，
 再压扁成显示器的 2560×1440，截图看起来还是 16:9。所以要另外知道游戏自己用的分辨率（2026-10-20 用户决定）：
@@ -11,6 +11,14 @@
   1diot 的文件里没有分辨率，4:3 拉伸被当成 16:9，什么都认不出）。认出来之前按截图的比例
 记录程序每隔几秒看一眼（AspectWatcher：设置改了、文件改了才重新读），变了就写一行日志。
 
+21:9（2026-11-30 网友的 3440×1440 截图）：截图本身就是游戏画面的比例（3440×1440、2560×1080、3840×1600 都算 21:9，
+各用自己的比例换算），视频设置文件里的全屏分辨率、看游戏画面认（截图本身的比例总在比的几种里）都照常用，
+界面怎么摆见 layout.py。设置页还不能手动选 21:9。
+
+黑边（2026-11-30 网友 1920×1440 的截图：4:3 的分辨率、没加去黑边的启动项，Apex 自己在上下加黑边，中间是 16:10 的画面）：
+记录程序每秒看一眼截图上下是不是纯黑（find_bars，规则在 config/aspect.json），连着几次一样才换（BarWatch），
+设给 layout.set_bars()：换算时只用黑边里面那一块。只抓 Apex 的窗口、截整个屏幕时黑边都在截图里，一样看。
+
 查看自动检测的结果：python code/game_aspect.py
 
 app_settings 用到时才 import：测试工具（evo_tester.py）只读视频设置文件，不能连带 import paths.py
@@ -18,6 +26,7 @@ app_settings 用到时才 import：测试工具（evo_tester.py）只读视频�
 """
 
 import ctypes
+import json
 import os
 import sys
 import time
@@ -36,6 +45,11 @@ CHECK_SECONDS = 5  # 记录程序每隔几秒看一眼设置和视频设置文�
 GUESS_SECONDS = 1.0  # 看游戏画面认比例时每隔几秒认一次（每次 40–90 毫秒；认出来就不再认）
 GUESS_VOTES = 3  # 同一种比例认出这么多次才算数
 GUESS_HINT = "记录时看游戏画面认"  # 设置页、测试工具里说明读不到文件里的分辨率时怎么办
+WIDE = ("21:9", 2.3, 2.45)  # 宽高比在这两个数之间的都叫 21:9（3440×1440 是 2.39、2560×1080 是 2.37、3840×1600 是 2.4）
+BARS_SECONDS = 1.0  # 记录程序每隔几秒看一眼黑边
+# 识别规则文件（config/aspect.json）：不 import paths.py（见本文件开头），自己找 config 文件夹
+CONFIG_FILE = ((Path(sys._MEIPASS) if getattr(sys, "frozen", False) else Path(__file__).resolve().parent.parent)
+               / "config" / "aspect.json")
 
 
 def _saved_games():
@@ -66,6 +80,8 @@ def name(aspect):
     for label, value in ASPECTS.items():
         if abs(aspect - value) < layout.SAME_ASPECT:
             return label
+    if WIDE[1] <= aspect <= WIDE[2]:
+        return WIDE[0]
     r = Fraction(aspect).limit_denominator(20)
     return f"{r.numerator}:{r.denominator}" if r.denominator <= 20 else f"{aspect:.2f}:1"
 
@@ -118,6 +134,76 @@ def current(path=None):
         return ASPECTS[picked], f"设置页手动选的 {picked}"
     aspect, why = from_video_config(path)
     return aspect, f"自动检测（{why}）"
+
+
+def bar_rules():
+    """config/aspect.json 里的黑边规则。"""
+    return json.loads(CONFIG_FILE.read_text(encoding="utf-8"))["letterbox"]
+
+
+def find_bars(frame, rules=None):
+    """看一张截图上下有没有黑边（规则见 config/aspect.json 的 letterbox）。返回：
+    - (左, 上, 右, 下) 各占截图宽、高的几成：有黑边，里面是 pictures 里的一种画面
+    - None：没有黑边（截图不比 pictures 窄，或者黑边该在的地方有画面）
+    - "?"：看不出来（黑边该在的地方是黑的，里面也几乎全黑，比如加载画面）
+    只看上下：Apex 只在比 16:10 窄的分辨率上加黑边；16:9、21:9 的截图不看（左右发黑的画面不会被当成黑边）。"""
+    rules = rules or bar_rules()
+    h, w = frame.shape[:2]
+    for picture in rules["pictures"]:
+        if w / h > picture - layout.SAME_ASPECT:
+            continue
+        size = (h - w / picture) / 2  # 上下各多高
+        n = int(size) - 2  # 黑边里离画面两个像素以外的
+        if n < 4:
+            continue
+        bands, inside = (frame[:n], frame[h - n:]), frame[int(size) + 2:h - int(size) - 2]
+        bars = (0.0, size / h, 0.0, size / h)
+        dark = [float((band[::2, ::2, :3].max(axis=2) <= rules["dark"]).mean()) for band in bands]
+        if min(dark) < rules["dark_share"]:
+            continue
+        if float((inside[::4, ::4, :3].max(axis=2) > rules["dark"]).mean()) < rules["content_share"]:
+            return "?"
+        return bars
+    return None
+
+
+class BarWatch:
+    """连着看几张截图定下有没有黑边（config/aspect.json：连续 votes 次看到黑边才用，连续 gone_votes 次没有才去掉；
+    看不出来的不算）。截图大小变了从头看。"""
+
+    def __init__(self, rules=None):
+        self.rules = rules or bar_rules()
+        self.size = None
+        self.bars = None  # 现在用的黑边
+        self.seen, self.count = None, 0  # 最近连着看到的结果、连着几次
+
+    def update(self, frame):
+        """看一张截图。黑边变了返回 True（新的在 self.bars）。"""
+        h, w = frame.shape[:2]
+        if (w, h) != self.size:
+            self.size, self.seen, self.count = (w, h), None, 0
+            if self.bars is not None:
+                self.bars = None
+                return True
+        found = find_bars(frame, self.rules)
+        if found == "?":
+            return False
+        if found == self.bars:
+            self.seen, self.count = None, 0
+            return False
+        self.count = self.count + 1 if found == self.seen else 1
+        self.seen = found
+        if self.count < self.rules["votes" if found is not None else "gone_votes"]:
+            return False
+        self.bars, self.seen, self.count = found, None, 0
+        return True
+
+
+def bars_text(bars, shape):
+    """黑边的说明，写日志用：如"上下各 120 像素黑边，里面 1920×1200"。"""
+    h, w = shape[:2]
+    top = bars[1]
+    return f"上下各 {round(top * h)} 像素黑边，里面 {w}×{round(h * (1 - 2 * top))}"
 
 
 class AspectGuess:
@@ -196,10 +282,13 @@ class AspectWatcher:
     宽高比变了就设给 layout，并写一行日志。fixed：测试时直接指定（如 "16:10"），不看设置和文件。
     guess：AspectGuess。自动检测、文件里没有能用的全屏分辨率时，每隔 GUESS_SECONDS 秒用它认一次，
     同一种比例认出 GUESS_VOTES 次就用它（之前按截图的比例）；不给就一直按截图的比例。
-    认出来以后，同样大小的截图上不再认（视频设置文件又改了、还是没有分辨率时照用）。"""
+    认出来以后，同样大小的截图上不再认（视频设置文件又改了、还是没有分辨率时照用）。
+    bars：BarWatch，每隔 BARS_SECONDS 秒看一眼有没有黑边，变了就设给 layout、写一行日志；None = 不看（测试时）。"""
 
-    def __init__(self, log, clock=time.monotonic, path=None, fixed=None, guess=None):
+    def __init__(self, log, clock=time.monotonic, path=None, fixed=None, guess=None, bars="default"):
         self.log, self.clock, self.path, self.fixed, self.guess = log, clock, path, fixed, guess
+        self.bars = BarWatch() if bars == "default" else bars
+        self.next_bars = None
         self.next_check = None
         self.state = None  # (设置, 文件修改时间, 截图尺寸)：都没变就不用重新读
         self.announced = None
@@ -213,6 +302,13 @@ class AspectWatcher:
         if self.next_check is None or now >= self.next_check:
             self.next_check = now + CHECK_SECONDS
             self._look(frame)
+        if self.bars is not None and (self.next_bars is None or now >= self.next_bars):
+            self.next_bars = now + BARS_SECONDS
+            if self.bars.update(frame):
+                layout.set_bars(self.bars.bars)
+                h, w = frame.shape[:2]
+                self.log(f"游戏画面：{bars_text(self.bars.bars, frame.shape)}，只认里面那一块" if self.bars.bars
+                         else f"游戏画面：没有黑边了（截图 {w}×{h}）")
         if self.guessing is not None and (self.next_guess is None or now >= self.next_guess):
             self.next_guess = now + GUESS_SECONDS
             self._guess(frame)
@@ -263,8 +359,9 @@ class AspectWatcher:
         self.guessing = None
 
     def reset(self):
-        """停止记录时：换算回"和截图一样"，不影响同一个进程里以后的事（如测试）。"""
+        """停止记录时：换算回"和截图一样"、没有黑边，不影响同一个进程里以后的事（如测试）。"""
         layout.set_game_aspect(None)
+        layout.set_bars(None)
 
 
 def main():

@@ -115,11 +115,11 @@ class LobbyReader:
         wholes = []  # 只有一个分数的那几行（"16523 排位点数""▶ 62 RP"），见下面
         tiers = []  # 以段位名开头的每一行：(段位, 文字里的段)，见 pick_tier
         for text, score in self._lines(frame, panel):
+            tier = parse_tier(text, names)
+            if tier and score >= panel.get("tier_min_score", panel["min_score"]):
+                tiers.append((tier[0], tier[1] if score >= c["text_division_score"] else None))
             if score < panel["min_score"]:
                 continue
-            tier = parse_tier(text, names)
-            if tier:
-                tiers.append((tier[0], tier[1] if score >= c["text_division_score"] else None))
             compact = text.replace(" ", "")
             lines.append(compact)
             m = re.search(patterns["progress"], compact)

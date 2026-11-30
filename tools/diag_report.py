@@ -52,13 +52,21 @@ def aspect_of(info):
     return None, "Apex 视频设置里没有能用的全屏分辨率"
 
 
+def read_frame(zf, name):
+    """读一张截图，顺便按它有没有黑边设好 layout（和记录程序一样，见 game_aspect.find_bars；这里一张一张看，不等连着几次）。"""
+    img = read_image(zf, name)
+    bars = game_aspect.find_bars(img)
+    layout.set_bars(bars if isinstance(bars, tuple) else None)
+    return img
+
+
 def guess_aspect(zf, frames, legends, detector, why):
     """视频设置里没有能用的全屏分辨率：和记录程序一样看游戏画面认（game_aspect.AspectGuess），
     按顺序一张一张认，同一种比例认出 GUESS_VOTES 次就用它；一直认不出就和截图一样。"""
     guess = game_aspect.AspectGuess(legends, lambda: list(detector.detectors.values()))
     votes = Counter()
     for name in frames:
-        found, where = guess.vote(read_image(zf, name))
+        found, where = guess.vote(read_frame(zf, name))
         if found is None:
             continue
         votes[found] += 1
@@ -110,7 +118,7 @@ def main():
     screens, legend_votes, first = Counter(), Counter(), {}
     out = []
     for i, name in enumerate(frames, 1):
-        img = read_image(zf, name)
+        img = read_frame(zf, name)
         screen = detector.detect(img)
         own = legends.identify(img)
         if screen:
