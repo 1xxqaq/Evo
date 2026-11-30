@@ -3,6 +3,8 @@
 不用真的 OBS：起一个假的 OBS 控制接口（本机 WebSocket，照 obs-websocket 5 的协议回答）。
 - 连接：要密码时没给 / 给错 / 给对；OBS 没开（连不上）；对方发 ping 要回 pong；超过 64 KB 的消息读得全
 - 读 OBS 的设置文件：开没开、端口、密码（不要密码时密码为空）、文件坏了；录制策略、存的端口密码
+- 便携版 OBS（12-01 玩家 U9FNQT）：设置在 OBS 自己的文件夹里，%APPDATA% 里是一份旧的；以实际连上为准，
+  不要密码时不存旧密码，几份设置挨个试；记下 OBS 在哪，打开便携版时加 --portable
 - 录一局（要 ffmpeg 和显卡编码器做一段假的 OBS 录像）：开始、记事件、停下，OBS 的 MKV 原样转成 MP4 放进保存位置
   （只换封装：画面、声音的编码和帧数不变），旁边 .json 的事件时刻对得上、有缩略图，原文件删掉；
   OBS 已经在录（玩家自己开的）不动它；OBS 没交出文件；
@@ -11,7 +13,8 @@
 - 接进记录程序：录制策略选 OBS、录像开着时，一开始 OBS 没开就帮玩家打开；开局时 OBS 刚打开这一局不录；开着就用 OBS 录；
   选 Evo 时不碰 OBS
 - 设置页：录制策略一行（改了就存、刷新页面）；选 OBS 时画质、声音、麦克风那几项不显示，写 OBS 的状态、有"从 OBS 读取"；
-  读取：没装 OBS、控制接口没打开、读到了（存下端口和密码，密码不出现在页面上）；开关不因为没有显卡编码器打不开
+  读取：没装 OBS、控制接口没打开、读到了（存下端口和密码，密码不出现在页面上）、读到的设置是旧的但实际连得上；
+  开关不因为没有显卡编码器打不开
 
 运行：python tests/test_obs.py
 """
@@ -271,6 +274,93 @@ def config_checks(tmp):
     return out
 
 
+def portable_checks(tmp):
+    """便携版 OBS（12-01 玩家 U9FNQT）：设置在 OBS 自己的文件夹里；%APPDATA% 里那份是旧的。不连真的 OBS（这台电脑上可能开着）。"""
+    out = {}
+    root = tmp / "OBS便携版"
+    exe = root / "bin" / "64bit" / "obs64.exe"
+    exe.parent.mkdir(parents=True)
+    exe.write_bytes(b"")
+    plain = tmp / "OBS装好的" / "bin" / "64bit" / "obs64.exe"
+    plain.parent.mkdir(parents=True)
+    plain.write_bytes(b"")
+    portable_file = root / "config" / obs_control.CONFIG_FILE
+    portable_file.parent.mkdir(parents=True)
+    appdata = tmp / "appdata_obs.json"
+
+    def write(path, port, password, enabled=True):
+        path.write_text(json.dumps({"server_enabled": enabled, "server_port": port, "auth_required": bool(password),
+                                    "server_password": password}), encoding="utf-8")
+
+    out["便携版：设置在 OBS 文件夹的 config 里（obs64.exe 往上两层）；装好的、路径太短的不算"] = (
+        obs_control.portable_root(exe) == root / "config" and obs_control.portable_root(plain) is None
+        and obs_control.portable_root(Path("C:/obs64.exe")) is None)
+
+    real = (obs_control.running, obs_control.running_exe, obs_control.config_path, obs_control.find_exe,
+            obs_control.DEFAULT_PORT, obs_control.subprocess.Popen)
+    obs_control.running = lambda processes=None: bool(processes)
+    obs_control.running_exe = lambda processes=None: exe if processes else None
+    obs_control.config_path = lambda: appdata
+    obs_control.find_exe = lambda settings=None: obs_control.saved_exe(settings)
+    on = [(1, "obs64.exe")]  # 假的进程列表：OBS 开着
+    open_obs, locked = FakeObs(password=""), FakeObs()
+    open_obs.start()
+    locked.start()
+    try:
+        write(appdata, open_obs.port, "Old-PW", enabled=False)  # 旧的：写着没开、要密码
+        write(portable_file, open_obs.port, "")
+        player = obs_control.find_settings({}, processes=on)
+        out[f"开着的是便携版：读它自己文件夹里的设置，连上了；不存旧密码，记下 OBS 在哪（{player}）"] = (
+            player["version"] == "33.0.1" and player["conf"] == {"port": open_obs.port, "password": "", "exe": str(exe)})
+        portable_file.unlink()
+        stale = obs_control.find_settings({}, processes=on)
+        out[f"只读到 %APPDATA% 里旧的（写着没开、要密码），实际连得上：以连上为准，不存旧密码（{stale}）"] = (
+            stale["version"] == "33.0.1" and stale["enabled"] and stale["conf"]["password"] == "")
+        write(portable_file, locked.port, "wrong")
+        write(appdata, locked.port, PASSWORD)
+        second = obs_control.find_settings({}, processes=on)
+        out[f"要密码时：第一份设置的密码不对，挨个试，用连得上的那份（{second['conf']['password']}）"] = (
+            second["version"] == "33.0.1" and second["conf"]["password"] == PASSWORD)
+        write(portable_file, open_obs.port, "", enabled=False)
+        appdata.unlink()
+        open_obs.close()
+        off = obs_control.find_settings({}, processes=on)
+        out[f"都连不上：照第一份设置说（没打开就说没打开）（{off['enabled']}、{(off['error'] or '')[:20]}…）"] = (
+            off["version"] is None and off["enabled"] is False and off["error"] and "连不上" in off["error"])
+        write(portable_file, 4466, "")
+        saved = {"recording_obs": {"port": 4455, "password": "", "exe": str(exe)}}
+        closed = obs_control.find_settings(saved, processes=[])
+        out[f"OBS 没开着：读上次记下的便携版 OBS 的设置，不去连（{closed}）"] = (
+            closed["version"] is None and closed["error"] is None and closed["conf"] == {"port": 4466, "password": "", "exe": str(exe)})
+        portable_file.unlink()
+        out["一份设置也没有、OBS 也没开着：None（页面说没找到 OBS 的设置）"] = obs_control.find_settings({}, processes=[]) is None
+        default = FakeObs(password="")
+        default.start()
+        obs_control.DEFAULT_PORT = default.port
+        try:
+            guess = obs_control.find_settings({}, processes=on)
+        finally:
+            default.close()
+        out[f"一份设置也没读到、OBS 开着：试默认端口、不带密码（{guess and guess['conf']}）"] = (
+            guess is not None and guess["version"] == "33.0.1" and guess["conf"]["port"] == default.port)
+        obs_control.find_exe = real[3]
+        gone = {"recording_obs": {"exe": str(tmp / "没有" / "obs64.exe")}}
+        out["找 OBS：先用'从 OBS 读取'时记下的位置（便携版只能靠它）；记下的文件没了不用"] = (
+            obs_control.find_exe(saved) == exe and obs_control.saved_exe(gone) is None and obs_control.saved_exe({}) is None)
+        started = []
+        obs_control.subprocess.Popen = lambda args, **kw: started.append(args)
+        obs_control.launch(exe)
+        obs_control.launch(plain)
+        out[f"帮玩家打开便携版 OBS 时加 --portable（玩家可能是用这个参数开的便携模式）；装好的不加（{started}）"] = (
+            len(started) == 2 and started[0][-1] == "--portable" and "--portable" not in started[1])
+    finally:
+        (obs_control.running, obs_control.running_exe, obs_control.config_path, obs_control.find_exe,
+         obs_control.DEFAULT_PORT, obs_control.subprocess.Popen) = real
+        open_obs.close()
+        locked.close()
+    return out
+
+
 def make_obs_file(ffmpeg, path):
     """做一段像 OBS 录的 MKV（H.264 + AAC，2 秒），用显卡编码器；做不成返回 None。"""
     encoder = recorder.pick_encoder(ffmpeg, recorder.Options(source="lavfi:testsrc2=s=640x360:r=30"), recorder.load_rules())
@@ -485,12 +575,13 @@ class FakeObsTools:
     """假的找 OBS、看开没开、打开它。"""
 
     def __init__(self, running=False, exe=r"D:\OBS\bin\64bit\obs64.exe"):
-        self.is_running, self.exe, self.launched = running, exe, []
+        self.is_running, self.exe, self.launched, self.asked = running, exe, [], []
 
     def running(self):
         return self.is_running
 
-    def find_exe(self):
+    def find_exe(self, settings=None):
+        self.asked.append(settings)  # 带着设置找（便携版 OBS 要靠设置里记下的位置）
         return self.exe
 
     def launch(self, exe):
@@ -529,7 +620,7 @@ def match_checks(tmp):
     out[f"录制策略 OBS、录像开着：记录程序一开始 OBS 没开就帮玩家打开（{launched_at_start}）；开局时 OBS 刚打开这一局不录"
         f"（{[l for l in logs if '来不及' in l]}）；OBS 开着就用 OBS 录，带上设置（端口、密码在里面）"] = (
         launched_at_start == [tools.exe] and late is None and any("来不及" in line for line in logs)
-        and used is not None and used.kind == "obs" and used.extra.get("settings") is settings)
+        and tools.asked and all(a is settings for a in tools.asked) and used is not None and used.kind == "obs" and used.extra.get("settings") is settings)
     tools2 = FakeObsTools(running=False)
     FakeRec.made = []
     mr2 = match_recording.MatchRecorder(lambda s: None, settings=lambda: {"recording_enabled": True}, data_dir=tmp,
@@ -559,11 +650,12 @@ def panel_checks(tmp):
     out = {}
     client, token = panel_app.app.test_client(), panel_app.app.config["TOKEN"]
     real = (recorder.find_ffmpeg, obs_control.find_exe, obs_control.running, obs_control.config_path,
-            panel_recordings.check_encoders)
+            panel_recordings.check_encoders, obs_control.running_exe)
     tried = []
     recorder.find_ffmpeg = lambda *_, **__: "ffmpeg.exe"
-    obs_control.find_exe = lambda: Path(r"D:\OBS\bin\64bit\obs64.exe")
+    obs_control.find_exe = lambda settings=None: Path(r"D:\OBS\bin\64bit\obs64.exe")
     obs_control.running = lambda processes=None: False
+    obs_control.running_exe = lambda processes=None: None
     config = tmp / "obs-websocket.json"
     obs_control.config_path = lambda: config
 
@@ -612,13 +704,27 @@ def panel_checks(tmp):
             and "开启 WebSocket 服务器" in disabled and enabled.startswith("status:读到了。OBS 现在没开着")
             and app_settings.get("recording_obs") == {"port": 4466, "password": "Secret-PW"}
             and "Secret-PW" not in page and "Apex 启动时 Evo 会帮你打开" in section(page))
+        open_obs = FakeObs(password="")
+        open_obs.start()
+        try:
+            config.write_text(json.dumps({"server_enabled": False, "server_port": open_obs.port, "auth_required": True,
+                                          "server_password": "Old-PW"}), encoding="utf-8")
+            obs_control.running = lambda processes=None: True
+            stale = read()
+        finally:
+            obs_control.running = lambda processes=None: False
+            open_obs.close()
+        out[f"从 OBS 读取：读到的设置写着没打开、要密码（旧的），可是 OBS 开着、不要密码，实际连得上：说已连上（{stale}），"
+            f"不存旧密码（12-01 玩家 U9FNQT 的便携版 OBS）"] = (
+            stale.startswith("status:读到了，已连上 OBS 33.0.1") and "还没打开" not in stale
+            and app_settings.get("recording_obs") == {"port": open_obs.port, "password": ""})
         client.post("/settings/recording/strategy", data={"token": token, "strategy": "evo"}, headers=fetch)
         back = section(client.get("/settings").get_data(as_text=True))
         out["改回 Evo：画质那几项回来，OBS 的状态和按钮不见了"] = (
             'id="rec-size"' in back and "从 OBS 读取" not in back and "画质、声音和其他参数请直接在 OBS 里设置" not in back)
     finally:
         (recorder.find_ffmpeg, obs_control.find_exe, obs_control.running, obs_control.config_path,
-         panel_recordings.check_encoders) = real
+         panel_recordings.check_encoders, obs_control.running_exe) = real
         for key in ("recording_enabled", "recording_strategy", "recording_obs", panel_recordings.CHECK_KEY):
             app_settings.set_value(key, None)
     return out
@@ -630,6 +736,7 @@ def main():
         tmp = Path(folder)
         checks = connection_checks()
         checks.update(config_checks(tmp))
+        checks.update(portable_checks(tmp))
         checks.update(edge_checks(tmp))
         checks.update(match_checks(tmp))
         checks.update(panel_checks(tmp))

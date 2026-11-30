@@ -748,7 +748,8 @@ def settings_view():
         "enabled": enabled, "blocked": blocked,
         # 录制策略（2026-11-29）：选 OBS 时画质、声音、麦克风那几项不显示（OBS 里设置），下面写 OBS 连没连上
         "strategy": strategy, "strategies": [{"value": k, "name": STRATEGY_NAMES.get(k, k)} for k in obs_control.STRATEGIES],
-        "obs": obs_control.describe(obs_conf) if strategy == "obs" else None, "obs_read": obs_conf is not None,
+        "obs": obs_control.describe(obs_conf, settings=settings) if strategy == "obs" else None,
+        "obs_read": obs_conf is not None,
         "encoder": f"{family_name(encoder)} 显卡" if encoder else None,
         "win10_note": WIN10_NOTE if recorder.window_capture_has_border() else None,
         "recheck": bool(blocked and ffmpeg),  # 检测不过：开关下面放"重新检测"按钮
@@ -878,28 +879,21 @@ def save_strategy():
 
 @bp.post("/settings/recording/obs/read")
 def read_obs():
-    """"从 OBS 读取"（2026-11-29 用户要的按钮）：读 OBS 自己存的控制接口设置（端口、密码），存进设置；OBS 开着就试着连一次。
-    只读 OBS 的设置文件，不改它；控制接口没打开时告诉玩家在 OBS 里怎么打开。"""
-    found = obs_control.read_config()
+    """"从 OBS 读取"（2026-11-29 用户要的按钮）：读 OBS 自己存的控制接口设置（端口、密码），存进设置；OBS 开着就试着连。
+    只读 OBS 的设置文件，不改它；控制接口没打开时告诉玩家在 OBS 里怎么打开。以实际连上为准（obs_control.find_settings：
+    12-01 玩家用便携版 OBS，读到的是一份旧设置，明明连上了还说"控制接口还没打开"）。"""
+    found = obs_control.find_settings(app_settings.load())
     if found is None:
         return _done("obs", "没找到 OBS 的设置：装了 OBS 吗？要 28 以上的版本（2022 年 8 月以后的）", error=True)
-    app_settings.set_value(obs_control.CONF_KEY, {"port": found["port"], "password": found["password"]})
+    app_settings.set_value(obs_control.CONF_KEY, found["conf"])
+    if found["version"] is not None:
+        return _done("obs", f"读到了，已连上 OBS {found['version']}".rstrip())
     if not found["enabled"]:
         return _done("obs", f"读到了，但 OBS 的控制接口还没打开：{obs_control.ENABLE_HINT}，点\"确定\"以后再点一次\"从 OBS 读取\"",
                      error=True)
-    if not obs_control.running():
+    if found["error"] is None:
         return _done("obs", "读到了。OBS 现在没开着，Apex 启动时 Evo 会帮你打开")
-    try:
-        client = obs_control.connect(obs_control.saved_conf(app_settings.load()), timeout=2)
-    except obs_control.ObsError as e:
-        return _done("obs", f"读到了，但连不上：{e}", error=True)
-    try:
-        version = client.request("GetVersion").get("obsVersion") or ""
-    except obs_control.ObsError as e:
-        return _done("obs", f"读到了，但连不上：{e}", error=True)
-    finally:
-        client.close()
-    return _done("obs", f"读到了，已连上 OBS {version}".rstrip())
+    return _done("obs", f"读到了，但连不上：{found['error']}", error=True)
 
 
 def family_name(encoder):

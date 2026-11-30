@@ -3,7 +3,8 @@
 只通过 OBS 28 起自带的控制接口（obs-websocket 5：本机的 WebSocket，只连 127.0.0.1）让它开始、停止录制。
 OBS 怎么抓画面、什么画质、几条音轨都按玩家自己在 OBS 里的设置；Evo 不碰游戏进程（原则 1）。
 - ObsClient：自己写的最小 WebSocket 客户端（RFC 6455，只用标准库，不加依赖）+ obs-websocket 5 的握手、密码、请求
-- read_config：读 OBS 自己存的控制接口设置（开没开、端口、密码），设置页"从 OBS 读取"用
+- read_config / find_settings：读 OBS 自己存的控制接口设置（开没开、端口、密码），设置页"从 OBS 读取"用；
+  便携版 OBS 的设置在它自己的文件夹里（12-01 玩家 U9FNQT 碰到的），几份设置挨个试，以实际连上为准
 - find_exe / running / launch：找 OBS、看开没开、帮玩家打开（看到 Apex 启动时，match_recording）
 - ObsRecording：和 recorder.Recording 一样的用法（start / poll / mark / hud_change / since_t0 / finish），
   停下以后把 OBS 录的文件原样转成 MP4（只换封装、不重新压缩，画质不变，加 +faststart：剪高光读文件开头的索引），
@@ -27,9 +28,10 @@ import recorder
 
 STRATEGY_KEY = "recording_strategy"  # 录制策略："evo"（默认，Evo 自己用 ffmpeg 录）/ "obs"
 STRATEGIES = ("evo", "obs")
-CONF_KEY = "recording_obs"  # {"port": 4455, "password": "…"}：设置页"从 OBS 读取"存的
+CONF_KEY = "recording_obs"  # {"port": 4455, "password": "…", "exe": "…"}：设置页"从 OBS 读取"存的（exe 只在知道时有）
 DEFAULT_PORT = 4455
 EXE_NAME = "obs64.exe"
+CONFIG_FILE = Path("obs-studio") / "plugin_config" / "obs-websocket" / "config.json"  # 在 OBS 的设置文件夹里的位置
 EVENTS_OUTPUTS = 1 << 6  # obs-websocket 5 的事件分组：输出（录制开始、停下）
 STARTED, STOPPED = "OBS_WEBSOCKET_OUTPUT_STARTED", "OBS_WEBSOCKET_OUTPUT_STOPPED"
 GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"  # WebSocket 握手（RFC 6455）
@@ -56,6 +58,13 @@ def saved_conf(settings):
     return {"port": port, "password": str(conf.get("password") or "")}
 
 
+def saved_exe(settings):
+    """"从 OBS 读取"时记下的 OBS（obs64.exe）在哪：便携版不在注册表里，要靠它打开 OBS。没记过、文件没了返回 None。"""
+    conf = (settings or {}).get(CONF_KEY)
+    exe = conf.get("exe") if isinstance(conf, dict) else None
+    return Path(exe) if exe and Path(exe).is_file() else None
+
+
 class ObsError(Exception):
     """连不上、密码不对、OBS 说请求失败……给玩家看的原因在 str(e) 里。"""
 
@@ -67,8 +76,54 @@ class ObsTimeout(ObsError):
 # ---------- OBS 在哪、开没开、设置 ----------
 
 def config_path():
-    """OBS 存控制接口设置的文件（OBS 28–33 都在这里）。"""
-    return Path(os.environ.get("APPDATA", "")) / "obs-studio" / "plugin_config" / "obs-websocket" / "config.json"
+    """装好的 OBS 存控制接口设置的文件（OBS 28–33 都在这里）。便携版的在 OBS 自己的文件夹里，见 portable_root。"""
+    return Path(os.environ.get("APPDATA", "")) / CONFIG_FILE
+
+
+def portable_root(exe):
+    """便携版 OBS（标题栏写着"便携模式"）的设置文件夹，不是便携版返回 None。
+    obs64.exe 在 <OBS 文件夹>\\bin\\64bit 里，便携版的设置在 <OBS 文件夹>\\config（OBS 32 的源码：便携模式时
+    GetAppConfigPath 用 "../../config"，相对 bin\\64bit），装好的 OBS 用 %APPDATA%。这个文件夹里有 obs-studio 就算便携版。"""
+    try:
+        root = Path(exe).parents[2] / "config"
+    except (IndexError, TypeError):
+        return None
+    return root if (root / "obs-studio").is_dir() else None
+
+
+def _exe_path(pid):
+    """一个进程的程序文件在哪，查不到返回 None。只问 Windows 要路径（最低的查询权限，和任务管理器"打开文件位置"一样），
+    不读那个进程的内存。只用来找 OBS（不用在游戏上）。"""
+    import ctypes
+    from ctypes import wintypes
+    kernel32 = ctypes.WinDLL("kernel32")
+    kernel32.OpenProcess.restype = wintypes.HANDLE
+    kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+    kernel32.QueryFullProcessImageNameW.argtypes = [wintypes.HANDLE, wintypes.DWORD, wintypes.LPWSTR,
+                                                    ctypes.POINTER(wintypes.DWORD)]
+    kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+    handle = kernel32.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION：只能查名字这类信息
+    if not handle:
+        return None
+    try:
+        buf = ctypes.create_unicode_buffer(32768)
+        size = wintypes.DWORD(len(buf))
+        return Path(buf.value) if kernel32.QueryFullProcessImageNameW(handle, 0, buf, ctypes.byref(size)) else None
+    finally:
+        kernel32.CloseHandle(handle)
+
+
+def running_exe(processes=None):
+    """开着的 OBS 的 obs64.exe 在哪（便携版不在注册表里，只能这样找）；没开着、查不到返回 None。"""
+    if processes is None:
+        import game_detect
+        processes = game_detect.processes()
+    for pid, name in processes:
+        if name == EXE_NAME:
+            path = _exe_path(pid)
+            if path:
+                return path
+    return None
 
 
 def read_config(path=None):
@@ -88,8 +143,12 @@ def read_config(path=None):
             "password": str(data.get("server_password") or "") if auth else ""}
 
 
-def find_exe():
-    """OBS 装在哪（obs64.exe），找不到返回 None。先看安装程序（和 Steam 版）写在注册表里的位置，再看默认的安装位置。"""
+def find_exe(settings=None):
+    """OBS 在哪（obs64.exe），找不到返回 None。先看"从 OBS 读取"时记下的（便携版只能靠它），
+    再看安装程序（和 Steam 版）写在注册表里的位置，最后看默认的安装位置。"""
+    saved = saved_exe(settings)
+    if saved:
+        return saved
     import winreg
     bases = []
     for root, key in ((winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\OBS Studio"),
@@ -121,10 +180,12 @@ def running(processes=None):
 def launch(exe):
     """帮玩家打开 OBS：缩到托盘里打开（不弹窗口、不抢游戏的焦点），工作目录要是 OBS 自己的文件夹（不然 OBS 找不到语言文件）。
     不跟 Evo 绑在一起（Evo 关了 OBS 照样开着，用户 11-29 定的：Evo 打开的 OBS 不替玩家关），优先级"正常"
-    （记录程序自己是"低于正常"，子进程默认跟着低，OBS 会掉帧）。打开了返回 True。"""
+    （记录程序自己是"低于正常"，子进程默认跟着低，OBS 会掉帧）。便携版加 --portable（玩家可能是用这个参数开的便携模式，
+    不是靠 OBS 文件夹里的 portable_mode.txt；不加的话 OBS 会去用 %APPDATA% 里的设置）。打开了返回 True。"""
     flags = subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.NORMAL_PRIORITY_CLASS
+    args = [str(exe), "--minimize-to-tray"] + (["--portable"] if portable_root(exe) else [])
     try:
-        subprocess.Popen([str(exe), "--minimize-to-tray"], cwd=str(Path(exe).parent), creationflags=flags,
+        subprocess.Popen(args, cwd=str(Path(exe).parent), creationflags=flags,
                          stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, close_fds=True)
     except OSError:
         return False
@@ -350,10 +411,60 @@ def connect(conf, timeout=3.0):
     return ObsClient(conf["port"], conf["password"], timeout=timeout).connect()
 
 
-def describe(conf, timeout=1.5):
+def find_settings(settings=None, processes=None, timeout=2):
+    """"从 OBS 读取"：找 OBS 现在用的控制接口设置。只读 OBS 的设置文件，不改它。
+    可能的设置文件按先后：开着的 OBS、上次记下的 OBS、装好的 OBS 自己文件夹里的（便携版），最后是 %APPDATA% 里的
+    （装好的 OBS 用的；以前不是用便携模式开过 OBS 的电脑上这里会留一份旧的：12-01 玩家 U9FNQT 的就写着"没开、要密码"，
+    其实他的便携版 OBS 开着、不要密码）。
+    OBS 开着时挨个试着连，以实际连上为准（一份都没有就试默认端口、不带密码）；连上了、OBS 不要密码时不存读到的密码。
+    返回 {"conf": 要存进设置的 {"port", "password"(, "exe")}, "enabled": 那份设置里开没开, "version": 连上的 OBS 版本
+    （没连上、没去连是 None）, "error": 连不上的原因（没去连是 None）}；一份设置也没找到、也连不上返回 None。"""
+    if processes is None:
+        import game_detect
+        processes = game_detect.processes()
+    is_running = running(processes)
+    exe = running_exe(processes) if is_running else None
+    keep = exe or saved_exe(settings)  # 记下 OBS 在哪：便携版找不到，Apex 启动时要靠它打开
+    exes = []
+    for one in (exe, keep, find_exe()):
+        if one and one not in exes:
+            exes.append(one)
+    paths = [root / CONFIG_FILE for root in map(portable_root, exes) if root] + [config_path()]
+    found = [conf for conf in map(read_config, dict.fromkeys(paths)) if conf]
+
+    def result(conf, version=None, error=None, enabled=None):
+        out = {"port": conf["port"], "password": conf["password"], **({"exe": str(keep)} if keep else {})}
+        return {"conf": out, "enabled": conf["enabled"] if enabled is None else enabled, "version": version, "error": error}
+
+    if not is_running:
+        return result(found[0]) if found else None
+    error, tried = None, set()
+    for conf in found or [{"enabled": True, "port": DEFAULT_PORT, "password": "", "auth": False}]:
+        if (conf["port"], conf["password"]) in tried:
+            continue
+        tried.add((conf["port"], conf["password"]))
+        try:
+            client = connect(conf, timeout)
+        except ObsError as e:
+            error = error or str(e)
+            continue
+        try:
+            version = client.request("GetVersion").get("obsVersion") or ""
+        except ObsError as e:
+            error = error or str(e)
+            continue
+        finally:
+            client.close()
+        if not client.hello.get("authentication"):  # OBS 没开身份认证：读到的密码是旧的，不存
+            conf = {**conf, "password": ""}
+        return result(conf, version=version, enabled=True)
+    return result(found[0], error=error) if found else None
+
+
+def describe(conf, timeout=1.5, settings=None):
     """设置页上 OBS 的状态：{"ok": 连上了没有, "text": 给玩家看的一句话}。没开着时不去连（几毫秒就知道）。
     没装、没开着、连上了这三句 2026-11-29 用户改过。"""
-    if find_exe() is None and not running():
+    if find_exe(settings) is None and not running():
         return {"ok": False, "text": "没有找到本机的 OBS：请先安装 OBS（28 以上的版本），装好以后点\"从 OBS 读取\""}
     if conf is None:
         return {"ok": False, "text": "还没读取 OBS 的设置：点\"从 OBS 读取\""}

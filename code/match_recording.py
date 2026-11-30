@@ -132,7 +132,7 @@ class MatchRecorder:
         self.genuine = False  # 正在录的这一段看到过开局画面或结算画面（是正式的一局）；都没看到的多半是靶场，录完不留
         settings = self.settings()
         if settings.get(SETTING, False) and obs_control.strategy(settings) == "obs":
-            self._ensure_obs()  # 记录程序是看到 Apex 启动才开的：这时打开 OBS，开局时就准备好了
+            self._ensure_obs(settings)  # 记录程序是看到 Apex 启动才开的：这时打开 OBS，开局时就准备好了
 
     # ---------- 记录程序调用的 ----------
 
@@ -195,12 +195,12 @@ class MatchRecorder:
             self.said.add(text)
             self.log(text)
 
-    def _ensure_obs(self):
+    def _ensure_obs(self, settings):
         """录制策略是 OBS：OBS 开着返回 "running"；没开着就帮玩家打开（缩在托盘里），打开了返回 "launched"（要等它启动好），
         没找到、打不开返回 None（日志里说一次）。"""
         if self.obs.running():
             return "running"
-        exe = self.obs.find_exe()
+        exe = self.obs.find_exe(settings)  # 便携版 OBS："从 OBS 读取"时记下的位置
         if exe is None:
             self._say_once("录像：录制策略选的是 OBS，但这台电脑上没找到 OBS")
         elif self.obs.launch(exe):
@@ -220,7 +220,7 @@ class MatchRecorder:
         ffmpeg = recorder.find_ffmpeg(settings.get("recording_ffmpeg"), self.data_dir)
         out_dir = Path(settings.get("recording_dir") or self.data_dir / "recordings")
         if obs_control.strategy(settings) == "obs":
-            ready = self._ensure_obs()
+            ready = self._ensure_obs(settings)
             if ready != "running":  # 开局时 OBS 才打开（中途换成了 OBS、或者玩家把它关了）：这一局来不及
                 if ready == "launched":
                     self.log("录像：OBS 刚打开，这一局来不及录，下一局开始用 OBS 录")
