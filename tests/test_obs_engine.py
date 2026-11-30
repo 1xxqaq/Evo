@@ -3,6 +3,8 @@
 不用真的 OBS 的：
 - 找精简版 OBS 的文件夹；从 OBS 日志里读能用的编码器、N 卡驱动太旧时要哪一版；按顺序挑编码器（AV1 编不了改 H.264、一个都没有）
 - 设置文件的锁：一个进程用着时另一个等（等不到也照样往下做）
+- 打包（tools/build.py 的 add_obs）：精简版 OBS 放进 Evo\obs，不带 config；许可证说明写上 OBS 的版本；
+  控制接口那个位置是 OBS 原来的 obs-websocket（会监听网络）时不打包
 - Evo 崩了以后：OBS 录到一半的文件转成 MP4（"_未完成"），空文件删掉，这一局正在写的不动
 - 编码器的设置照 Evo 自己给 ffmpeg 的（码率、最高 1.5 倍、每 2 秒一个关键帧、B 帧按厂家）
 - 设置页的画质、声音翻译成 OBS 的：1080p / 原画面、窗口采集为主显示器采集藏着、只录 Apex / 电脑上所有的声音 / 麦克风（音轨怎么分）
@@ -219,6 +221,42 @@ def match_checks(tmp):
     return out
 
 
+def packaging_checks(tmp):
+    """打包：tools/build.py 的 add_obs（用一个假的小 OBS 文件夹，不复制真的 99 MB）。"""
+    import sys
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tools"))
+    import build
+    out = {}
+    fake = tmp / "fake_obs_build"
+    for rel, data in (("bin/64bit/obs64.exe", b"exe"), ("core/obs-websocket/obs-websocket.dll", b"x" * 16384),
+                      ("config/obs-studio/global.ini", b"[General]"), ("BUILD.txt", "OBS Studio 33.0.1.0，从……".encode())):
+        (fake / rel).parent.mkdir(parents=True, exist_ok=True)
+        (fake / rel).write_bytes(data)
+    real = build.OBS_BUILD, build.DIST
+    try:
+        build.OBS_BUILD, build.DIST = fake, tmp / "pack" / "Evo"
+        (build.DIST / "licenses").mkdir(parents=True)
+        (build.DIST / "licenses" / "README.txt").write_text("", encoding="utf-8")
+        build.add_obs()
+        packed = build.DIST / "obs"
+        note = (build.DIST / "licenses" / "README.txt").read_text(encoding="utf-8")
+        copied = ((packed / "bin/64bit/obs64.exe").exists() and not (packed / "config").exists()
+                  and (packed / "BUILD.txt").exists())
+        (fake / "core/obs-websocket/obs-websocket.dll").write_bytes(b"x" * 1_200_000)  # OBS 原来的控制接口
+        shutil.rmtree(packed)
+        try:
+            build.add_obs()
+            refused = "打包了"
+        except SystemExit as e:
+            refused = str(e)
+    finally:
+        build.OBS_BUILD, build.DIST = real
+    out[f"打包：内置 OBS 放进 Evo\obs，不带 config；许可证说明写上 OBS 33.0.1、GPL、源码地址；控制接口是 OBS 原来的就不打包（{refused[:30]}…）"] = (
+        copied and "OBS Studio 33.0.1" in note and "GPL" in note and "github.com/obsproject/obs-studio" in note
+        and "不是 Evo 的控制插件" in refused)
+    return out
+
+
 def lock_checks(tmp):
     """设置文件的锁：一个用着时另一个等；等不到（timeout）也照样往下做，不卡死。"""
     out = {}
@@ -252,6 +290,7 @@ def recover_checks(tmp, ffmpeg, sample):
     os.utime(old, (time.time() - 3600, time.time() - 3600))
     os.utime(empty, (time.time() - 3600, time.time() - 3600))
     cutoff = time.time()
+    time.sleep(0.1)  # Windows 记文件时间的钟约 15 毫秒走一格：紧接着写的文件可能记得比 cutoff 还早（真录时 OBS 要启动一两秒才写）
     current = left / "2026-11-30 21-00-00.mp4"  # 这一局正在写的（开录以后才改过）
     shutil.copy2(sample, current)
     os.utime(current, None)  # copy2 连修改时间一起复制了：改成现在
@@ -373,6 +412,7 @@ def main():
         checks.update(pipe_checks())
         checks.update(match_checks(tmp))
         checks.update(lock_checks(tmp))
+        checks.update(packaging_checks(tmp))
         checks.update(real_checks(tmp))
         shutil.rmtree(tmp, ignore_errors=True)
     return report(checks)

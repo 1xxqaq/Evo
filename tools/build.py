@@ -8,13 +8,18 @@
 5. 放进录像用的精简版 ffmpeg（WITH_FFMPEG；先 python tools/build_ffmpeg.py 编好，在 dist/ffmpeg）：
    Evo\\ffmpeg\\ 里是 ffmpeg.exe、它的许可证、BUILD.txt（源码地址、怎么编的）。0.7.0 起正式版也带（2026-11-21 用户定的：
    录像直接做正式版，设置页照旧标"实验"、默认关）；不带时设置页找不到 ffmpeg 就不显示"录像"一栏
-6. 打印打包结果的大小
+6. 放进录像用的精简版 OBS（2026-11-30 用户定的：录制策略"Evo"用内置 OBS 录，见 docs/录像.md"内置 OBS"；
+   先 python tools/obs_lite.py 做好，在 dist/obs）：Evo\\obs\\ 里是精简版 OBS（约 99 MB，压缩以后约 40 MB）。
+   不带 obs\\config（开发电脑上测试留下的设置、日志）：玩家电脑上 Evo 每局重写设置、OBS 写日志，这些文件进了压缩包和
+   一键更新的清单，补丁包拼新版本时核对不过（国内渠道直接更新不了）
+7. 打印打包结果的大小
 
 需要先安装 PyInstaller（只在开发时用，不会装进程序里）：python -m pip install pyinstaller
 """
 
 import importlib.metadata
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -40,6 +45,15 @@ FFMPEG_NOTE = """
 - ffmpeg\\ffmpeg.exe（录像用）：FFmpeg（https://ffmpeg.org），GNU LGPL 2.1 或更新版本，按 LGPL 的要求单独一个程序；
   是 Evo 的 tools/build_ffmpeg.py 编的精简版，改过两处源码（改了什么见 ffmpeg\\BUILD.txt，改过的地方写着 "Evo 2026-11-28"），
   源码地址和编译参数也见 ffmpeg\\BUILD.txt，它和静态链进去的库（libvpl 等）的许可证见 ffmpeg\\licenses
+"""
+OBS_BUILD = ROOT / "dist" / "obs"  # tools/obs_lite.py 做好的
+OBS_CONTROL_MAX = 200 * 1024  # 控制接口那个位置放的必须是 Evo 自己的小插件（约 15 KB）：OBS 原来的 obs-websocket 约 1.2 MB，会监听网络
+OBS_NOTE = """
+- obs\\（录像用）：OBS Studio {version}（https://obsproject.com），GNU GPL 2.0 或更新版本，按 GPL 的要求单独一个程序，
+  许可证全文见 obs\\data\\obs-studio\\license\\gplv2.txt，源码：https://github.com/obsproject/obs-studio（标签 {tag}）。
+  是 Evo 的 tools/obs_lite.py 从官方程序精简的：只删了录像用不到的文件、没改 OBS 的程序，删了什么见 obs\\BUILD.txt。
+  里面有两种小插件是 Evo 写的：core\\obs-websocket\\obs-websocket.dll（控制插件：本机命名管道，开始、停止录像）、
+  其余 core 里换下来的空壳插件，源码在 Evo 仓库的 tools/obs_evo_control.c、tools/obs_stub.c（GNU AGPL-3.0）
 """
 # 微软的 WebView2 常青版引导程序（Evergreen Bootstrapper），微软允许随软件分发
 WEBVIEW2_URL = "https://go.microsoft.com/fwlink/p/?LinkId=2124703"
@@ -116,6 +130,24 @@ def add_ffmpeg():
     print(f"录像用的 ffmpeg：{size / 1024 ** 2:.1f} MB（WITH_FFMPEG = {WITH_FFMPEG!r}，版本 {APP_VERSION}）")
 
 
+def add_obs():
+    """放进录像用的精简版 OBS（不带 config：运行时再建），许可证说明加一段 OBS 的。"""
+    exe = OBS_BUILD / "bin" / "64bit" / "obs64.exe"
+    control = OBS_BUILD / "core" / "obs-websocket" / "obs-websocket.dll"
+    if not exe.exists():
+        raise SystemExit(f"{APP_VERSION} 要带录像用的内置 OBS，但 {OBS_BUILD} 里没有：先 python tools/obs_lite.py")
+    if not control.exists() or control.stat().st_size > OBS_CONTROL_MAX:
+        raise SystemExit(f"{control} 不是 Evo 的控制插件（OBS 原来的 obs-websocket 会监听网络）：重新运行 python tools/obs_lite.py")
+    shutil.copytree(OBS_BUILD, DIST / "obs", ignore=lambda folder, names: {"config"} if Path(folder) == OBS_BUILD else set())
+    build_txt = (OBS_BUILD / "BUILD.txt").read_text(encoding="utf-8")
+    found = re.search(r"OBS Studio (\d+\.\d+\.\d+)", build_txt)
+    version = found.group(1) if found else "?"
+    with open(DIST / "licenses" / "README.txt", "a", encoding="utf-8") as f:
+        f.write(OBS_NOTE.format(version=version, tag=version))
+    size = sum(p.stat().st_size for p in (DIST / "obs").rglob("*") if p.is_file())
+    print(f"录像用的内置 OBS {version}：{size / 1024 ** 2:.0f} MB（不带 config）")
+
+
 def main():
     make_icon()
     get_webview2_setup()
@@ -123,6 +155,7 @@ def main():
     add_licenses()
     if with_ffmpeg():
         add_ffmpeg()
+        add_obs()  # 录制策略"Evo"用内置 OBS 录：带 ffmpeg（录完转 MP4、剪高光）的版本都带
     files = [p for p in DIST.rglob("*") if p.is_file()]
     size = sum(p.stat().st_size for p in files)
     exe = DIST / "Evo.exe"
