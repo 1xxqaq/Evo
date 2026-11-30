@@ -97,7 +97,8 @@ TESTS = {"总结页停留": "test_summary_page", "轻量（按需加载模型）
          "设置页「发送日志」（打包、用户名换掉、发出去、出错、存到桌面、按钮和接口）": "test_send_logs",
          "反馈版（反馈编号、页面和入口、列表和缓存、发帖、顶 / 举报 / 删、连不上）": "test_feedback",
          "用玩家自己的 OBS 录（连 OBS 的控制接口、读 OBS 的设置、录完原样转 MP4、记录程序帮着打开 OBS、设置页的录制策略）": "test_obs",
-         "内置 OBS 录像（设置翻译成 OBS 的、挑编码器、控制插件的管道、不联网；有精简版 OBS 时真录一段）": "test_obs_engine"}
+         "内置 OBS 录像（设置翻译成 OBS 的、挑编码器、控制插件的管道、不联网；有精简版 OBS 时真录一段）": "test_obs_engine",
+         "更新公告图（分组和网页、出图、条数多时分两栏、太多时报错、publish.py 出不了图不停下；没有 Edge 跳过出图）": "test_release_card"}
 
 # 云同步（微信小程序）的测试只在开发者电脑上，不上传 GitHub（2026-10-24 用户决定）：有就一起跑
 if (HERE / "test_cloud_sync.py").is_file():

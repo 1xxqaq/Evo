@@ -98,7 +98,7 @@ SECTIONS = [
                                "（国内渠道）；读的是 tag 指向的那个提交里的这两个文件")]),
     ("开发用的脚本（tools/）", "做素材", [
         "tools/make_icon.py", "tools/make_sounds.py", "tools/splash_fonts.py", "tools/legend_icons.py", "tools/weapon_templates.py",
-        "tools/feature_cards.py", "tools/window_shots.py"]),
+        "tools/feature_cards.py", "tools/release_card.py", "tools/window_shots.py"]),
     ("开发用的脚本（tools/）", "查问题、看数据", [
         "tools/ocr_probe.py", "tools/frame_capture.py", "tools/legend_capture.py", "tools/log_speed.py",
         "tools/diag_report.py", "tools/fetch_logs.py", "tools/tester_preview.py", "tools/stats_report.py", "tools/audience_report.py", "tools/d1_usage.py", "tools/summary_check.py", "tools/demo_data.py", "tools/demo_seasons.py",

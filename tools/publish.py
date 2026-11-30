@@ -17,7 +17,9 @@
 第一段：
   1. 准备压缩包：dist 里已经有当前提交打的压缩包就直接用，否则运行 release.py
      （检查提交、测试、打包、自检、压缩、算 SHA-256、做补丁包、写 latest.json）；
-     然后显示更新日志页要加的这一版（原文），确认过才往下做，没确认就什么都不上传
+     然后显示更新日志页要加的这一版（原文），确认过才往下做，没确认就什么都不上传；
+     同时出这一版的更新公告图（release_card.py，release/<版本号>截图/更新公告.png，只存本机、不上传；
+     2026-12-01 用户要的，发 QQ 群、B站、抖音用），出不了图只提醒、不挡发布
   2. 上传压缩包和补丁包到 R2 存储桶（dl.evotracker.cn）；线上已经是同一个文件就跳过
   3. 从 dl.evotracker.cn 下载回来，核对 SHA-256
   4. 上传压缩包和补丁包到腾讯云 COS（国内线路，2026-10-24 用户决定；2026-10-28 起官网的"国内下载"和 0.4.3 起的
@@ -66,6 +68,7 @@ import code_path  # noqa: F401  先把 code/ 加进搜索路径，下面才能 i
 import cos
 import mirrorchyan
 import release
+import release_card
 import update_check
 from release import DIST, README_NAME, Stop, git, sha256
 from storage import APP_VERSION
@@ -384,6 +387,17 @@ def changelog_entry(latest):
     return text, "\n".join(html), hashlib.sha256(text.encode("utf-8")).hexdigest()[:6]
 
 
+def make_card(latest):
+    """出这一版的更新公告图（同样的更新内容、发布日期），和原文一起给开发者看。只存本机；出不了图只提醒，不挡发布。"""
+    out = release_card.default_path(APP_VERSION)
+    try:
+        layout = release_card.make(changelog_groups(latest["notes"]), APP_VERSION, latest["date"], out)
+    except release_card.CardError as e:
+        print(f"\n    ⚠ 更新公告图没出来：{e}。不影响发布；改好后单独运行 python tools/release_card.py")
+        return
+    print(f"\n    更新公告图（发 QQ 群、B站、抖音用，只存本机）：{out}（{layout}），打开看一眼")
+
+
 def ask_yes(prompt):
     """在终端里问一句，输入 y 才算同意。没有终端可问（比如被别的程序调用）时返回 None。
     Windows 上标准输入接到 NUL 时 isatty() 也是 True，所以还要接住读不到输入的 EOFError。"""
@@ -451,6 +465,7 @@ def publish(dry_run, changelog_ok):
     print("\n    官网更新日志页最上面会加这一版（原文）：")
     for line in text.splitlines():
         print(f"      {line}")
+    make_card(latest)
     print(f"    核对码：{code}")
     if dry_run:
         print(f"    （试运行）正式发布前要确认这段原文；确认过以后：python tools/publish.py --changelog-ok {code}")

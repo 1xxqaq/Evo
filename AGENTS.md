@@ -20,6 +20,7 @@ Evo：一个轻量、开源的 Apex Legends 战绩记录器，面向 PC 玩家�
 | 做录像（整局录像、进度条上的事件；2026-11-20 起） | [docs/录像.md](docs/录像.md)（定下来的做法、分步）；实测数据在 [docs/录屏实测.md](docs/录屏实测.md) |
 | 审 PR（学弟 wzxlll33、其他网友提的） | [docs/PR_review.md](docs/PR_review.md)：每次都照它做 |
 | 给新版本做宣传图（新功能配图） | [release/做图流程.md](release/做图流程.md)：每次都照它做（`python tools/feature_cards.py`），风格不要自己改 |
+| 发版的更新公告图（每次发版都出，把更新内容做成一张图；2026-12-01 起） | `publish.py` 显示更新日志原文时自动出 `release/<版本号>截图/更新公告.png`，发给用户看一眼；单独出 `python tools/release_card.py`。风格（官网同款黑白蓝、只出横版）见 [release/做图流程.md](release/做图流程.md)「更新公告图」，不要自己改 |
 | 写这一版的更新内容（`release/更新内容.txt`） | [release/更新内容写法.md](release/更新内容写法.md)：照用户的口吻写草稿（2026-11-30 从用户改过的 13 次草稿里学的），用户每次改定以后把这一次的例子补进去 |
 
 - 一个窗口做一件事（2026-10-28 用户说的工作方式），东西按主题放、不按时间放：
