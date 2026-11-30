@@ -2,8 +2,11 @@
 // 地址 https://stats.evotracker.cn。只有用户在 Evo 里同意了才会发过来（code/telemetry.py）。
 //
 // - POST /v1/report：{"id": 匿名编号, "version": Evo 版本号, "ping": 日活（每天一份，可以没有）, "matches": [每局，最多 100 个],
-//   "usage": [每局对局中 Evo 自己的占用，最多 20 个，2026-11-15 以后的 Evo 才发，可以没有]}
-//   日活按（编号, 日期）存一行，每局、每局的占用按（编号, 对局编号）存一行，再发同一个就覆盖
+//   "usage": [每局对局中 Evo 自己的占用，最多 20 个，2026-11-15 以后的 Evo 才发，可以没有],
+//   "profile": 电脑和设置（跟 ping 一起，记在 ping 那一天）, "daily": [过完了的日子的使用情况，最多 31 天]}
+//   （profile、daily 是 2026-11-30 加的，见"每天的电脑和使用情况"那一节）
+//   日活按（编号, 日期）存一行，每局、每局的占用按（编号, 对局编号）存一行，再发同一个就覆盖。
+//   回答 {"ok": true, "stored", "rejected", "daily": 收下了几天的使用情况}：Evo 看到 daily 才删掉本机攒着的
 // - POST /v1/delete：{"id": 匿名编号}：删掉这个编号发过的所有数据（Evo 0.3.7、0.3.8 设置页的"关闭并删除已发送的数据"；
 //   之后的版本去掉了这个按钮，2026-10-24 用户决定。老版本还在用，这里留着）
 // - GET /v1/summary：全体玩家的汇总（Evo 数据页"全体玩家"，2026-10-24 用户决定；格式见"全体玩家的汇总"那一节）。
@@ -55,6 +58,22 @@ const MAX_USAGE = 20;
 const USAGE_MINUTES = [0, 600];
 const USAGE_CPU_CORE = [0, 6400];  // 占一个核的 %：64 个核全占满是 6400
 const USAGE_MEMORY = [1, 65536];  // MB
+// 每天的电脑和使用情况（2026-11-30 用户决定，开店、找赞助商要更细的数据）：存进 daily 表，每个编号每天一行（见 schema.sql）。
+// - profile（跟日活一起，每天一份）：显卡、CPU 型号，内存档位（GB），主显示器刷新率，是不是笔记本，游戏语言，时区（比 UTC 快几分钟），
+//   录像开没开、录制策略、绑没绑派圈助手、开机自启，"你是从哪儿知道 Evo 的"的答案。写进 ping 那一天的那一行
+// - daily（那一天过完以后发）：pages {页面: [前台秒数, 打开次数]}、live {平台: 播了几秒}、jump {平台: 跳到浏览器几次}、
+//   hours {"0"–"23": 那个小时开了几局}。写进那一天的那一行；只改这几列，不动 profile 那几列（反过来也一样）
+// 页面名、平台名只查写法不查名单（Evo 以后加页面、加平台不用改服务器）
+const MAX_DAILY = 31;
+const NAME_KEY = /^[a-z][a-z_]{0,23}$/;
+const HOUR_KEY = /^(1?[0-9]|2[0-3])$/;
+const SOURCES = new Set(["bilibili", "douyin", "xiaoheihe", "qq", "friend", "other"]);
+const LANG = /^(auto|[a-z]{2}(-[A-Z]{2})?)$/;
+const STRATEGY = /^[a-z]{1,16}$/;
+const DAY_SECONDS = [0, 86400];
+const PROFILE_COLUMNS = ["gpu", "cpu", "ram_gb", "refresh", "laptop", "lang", "tz", "recording", "rec_strategy", "paiquan",
+                         "autostart", "source"];
+const ACTIVITY_COLUMNS = ["pages", "live", "jump", "hours"];
 
 class Bad extends Error {}
 
@@ -119,6 +138,42 @@ function ping(p) {
   return { day: p.day, screen: pattern(p.screen, SIZE), game_res: pattern(p.game_res, SIZE), game_mode: mode, aspect };
 }
 
+function flag(value) {
+  if (value === null || value === undefined) return null;
+  if (typeof value !== "boolean") throw new Bad();
+  return value ? 1 : 0;
+}
+
+function profile(p) {
+  if (typeof p !== "object" || p === null || Array.isArray(p)) throw new Bad();
+  const source = p.source ?? null;
+  if (source !== null && !SOURCES.has(source)) throw new Bad();
+  return { gpu: text(p.gpu, 80), cpu: text(p.cpu, 80), ram_gb: number(p.ram_gb, [1, 4096]), refresh: number(p.refresh, [20, 1000]),
+           laptop: flag(p.laptop), lang: pattern(p.lang, LANG), tz: number(p.tz, [-840, 840]), recording: flag(p.recording),
+           rec_strategy: pattern(p.rec_strategy, STRATEGY), paiquan: flag(p.paiquan), autostart: flag(p.autostart), source };
+}
+
+// {名字: 数字} 或 {名字: [数字, 数字]}（pages）→ 按名字排好的 JSON 文字；空的、没有是 null
+function counts(value, keyRe, maxKeys, ranges) {
+  if (value === null || value === undefined) return null;
+  if (typeof value !== "object" || Array.isArray(value)) throw new Bad();
+  const entries = Object.entries(value);
+  if (entries.length > maxKeys) throw new Bad();
+  for (const [key, v] of entries) {
+    if (!keyRe.test(key)) throw new Bad();
+    const list = ranges.length > 1 ? v : [v];
+    if (!Array.isArray(list) || list.length !== ranges.length) throw new Bad();
+    list.forEach((x, i) => { if (number(x, ranges[i]) === null) throw new Bad(); });
+  }
+  return entries.length ? JSON.stringify(Object.fromEntries(entries.sort(([a], [b]) => (a < b ? -1 : 1)))) : null;
+}
+
+function activity(d) {
+  if (typeof d !== "object" || d === null || Array.isArray(d) || typeof d.day !== "string" || !DAY.test(d.day)) throw new Bad();
+  return { day: d.day, pages: counts(d.pages, NAME_KEY, 40, [DAY_SECONDS, [0, 10000]]), live: counts(d.live, NAME_KEY, 16, [DAY_SECONDS]),
+           jump: counts(d.jump, NAME_KEY, 16, [[0, 1000]]), hours: counts(d.hours, HOUR_KEY, 24, [[0, 500]]) };
+}
+
 function match(m) {
   if (typeof m !== "object" || m === null || typeof m.k !== "string" || !KEY.test(m.k)) throw new Bad();
   const mates = m.mates ?? [];
@@ -156,6 +211,7 @@ async function report(body, env) {
   const version = text(body.version, 20);
   const now = new Date().toISOString();
   const statements = [];
+  let rejectedExtra = 0;  // profile、daily 里格式不对、没存的（算进回答的 rejected）
   if (body.ping !== undefined && body.ping !== null) {
     const p = ping(body.ping);
     statements.push(env.DB.prepare(
@@ -165,6 +221,41 @@ async function report(body, env) {
          game_res = excluded.game_res, game_mode = excluded.game_mode, aspect = excluded.aspect,
          received_at = excluded.received_at`,
     ).bind(body.id, p.day, version, p.screen, p.game_res, p.game_mode, p.aspect, now));
+    // 电脑和设置：记在这份日活那一天的那一行（格式不对就不存这一项，日活照收）
+    if (body.profile !== undefined && body.profile !== null) {
+      try {
+        const f = profile(body.profile);
+        statements.push(env.DB.prepare(
+          `INSERT INTO daily (id, day, version, ${PROFILE_COLUMNS.join(", ")}, profile_at)
+           VALUES (?, ?, ?, ${PROFILE_COLUMNS.map(() => "?").join(", ")}, ?)
+           ON CONFLICT (id, day) DO UPDATE SET version = excluded.version,
+             ${PROFILE_COLUMNS.map((c) => `${c} = excluded.${c}`).join(", ")}, profile_at = excluded.profile_at`,
+        ).bind(body.id, p.day, version, ...PROFILE_COLUMNS.map((c) => f[c]), now));
+      } catch (e) {
+        if (!(e instanceof Bad)) throw e;
+        rejectedExtra = 1;
+      }
+    }
+  }
+  // 过完了的日子的使用情况：每天写进那一天的那一行，只改这几列
+  const days = body.daily ?? [];
+  if (!Array.isArray(days) || days.length > MAX_DAILY) throw new Bad();
+  let storedDays = 0;
+  for (const raw of days) {
+    let d;
+    try {
+      d = activity(raw);
+    } catch (e) {
+      if (!(e instanceof Bad)) throw e;
+      rejectedExtra += 1;
+      continue;
+    }
+    storedDays += 1;
+    statements.push(env.DB.prepare(
+      `INSERT INTO daily (id, day, version, ${ACTIVITY_COLUMNS.join(", ")}, activity_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT (id, day) DO UPDATE SET version = coalesce(daily.version, excluded.version),
+         ${ACTIVITY_COLUMNS.map((c) => `${c} = excluded.${c}`).join(", ")}, activity_at = excluded.activity_at`,
+    ).bind(body.id, d.day, version, ...ACTIVITY_COLUMNS.map((c) => d[c]), now));
   }
   const matches = body.matches ?? [];
   if (!Array.isArray(matches) || matches.length > MAX_MATCHES) throw new Bad();
@@ -213,7 +304,8 @@ async function report(body, env) {
     ).bind(body.id, u.k, u.day, u.version, u.minutes, u.cpu_core, u.memory, u.memory_peak, now));
   }
   if (statements.length) await env.DB.batch(statements);
-  return reply({ ok: true, stored: matches.length + usages.length - rejected, rejected });
+  return reply({ ok: true, stored: matches.length + usages.length - rejected, rejected: rejected + rejectedExtra,
+                 daily: storedDays });
 }
 
 async function remove(body, env) {
@@ -221,6 +313,7 @@ async function remove(body, env) {
     env.DB.prepare("DELETE FROM pings WHERE id = ?").bind(body.id),
     env.DB.prepare("DELETE FROM matches WHERE id = ?").bind(body.id),
     env.DB.prepare("DELETE FROM usage WHERE id = ?").bind(body.id),
+    env.DB.prepare("DELETE FROM daily WHERE id = ?").bind(body.id),
     // 全体玩家汇总的中间结果（summary_pairs）里这个编号的也删掉，先记下他打过哪几天：那几天的部分和下一个小时重建（见 refreshSummary）。
     // 要重建的日子和之前没重建完的合在一起
     env.DB.prepare(
@@ -231,7 +324,7 @@ async function remove(body, env) {
     ).bind(DAYS_DIRTY, new Date().toISOString(), body.id),
     env.DB.prepare("DELETE FROM summary_pairs WHERE id = ?").bind(body.id),
   ]);
-  return reply({ ok: true, deleted: results.slice(0, 3).reduce((n, r) => n + (r.meta?.changes ?? 0), 0) });
+  return reply({ ok: true, deleted: results.slice(0, 4).reduce((n, r) => n + (r.meta?.changes ?? 0), 0) });
 }
 
 // ---------- 全体玩家的汇总（GET /v1/summary）----------

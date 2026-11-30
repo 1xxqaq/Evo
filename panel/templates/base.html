@@ -214,6 +214,25 @@
   </div>
 </section>
 {% endif %}
+{% if ask_source %}
+{# "你是从哪儿知道 Evo 的"（2026-11-30）：开了匿名统计的人，在总览页顶部问一次（前面的提问都答完了才问，一次只问一件事）。
+   点一个选项就提交；"跳过"以后不再问。选项都是一样的普通按钮（不引导点哪一个），放不下时换行；答案跟日活一起发（telemetry.py） #}
+<section class="card ask-card ask-source" aria-labelledby="h-ask-source">
+  <div class="ask-text">
+    <h2 id="h-ask-source">你是从哪儿知道 Evo 的？</h2>
+    <p class="setting-desc" id="ask-source-desc">选一个就好，答案会跟匿名统计一起发给开发者，让我们知道该在哪儿多宣传。</p>
+  </div>
+  <form method="post" action="{{ url_for('telemetry_source') }}" class="ask-actions ask-source-options"
+        role="group" aria-labelledby="h-ask-source" aria-describedby="ask-source-desc">
+    <input type="hidden" name="token" value="{{ token }}">
+    <input type="hidden" name="next" value="{{ request.full_path }}">
+    {% for value, label in source_options %}
+    <button type="submit" class="btn" name="source" value="{{ value }}">{{ label }}</button>
+    {% endfor %}
+    <button type="submit" class="btn-text ask-source-skip" name="source" value="skip">跳过</button>
+  </form>
+</section>
+{% endif %}
 {% for category, message in get_flashed_messages(with_categories=true) %}
 <div class="flash flash-{{ category }}" role="status">{{ message }}</div>
 {% endfor %}
@@ -704,6 +723,54 @@
     });
   });
 </script>
+{% if activity_page %}
+<script>
+  // 匿名统计开着时（2026-11-30）：这一页在前台的秒数——窗口在最前面、没最小化才算（document.hasFocus、visibilityState），
+  // 每分钟报一次、离开这一页时报一次，托盘进程按天累加，跟日活一起发（telemetry.add_activity）。只报页面名和秒数。
+  // "打开次数"：从别的页面换过来才算一次（同一页里的操作也会重新打开这一页，那些不算）。
+  // 看直播页另外报各平台播了几秒（window.evoLiveSeconds）、跳到浏览器的次数（evoActivity.jump）
+  (function () {
+    var page = {{ activity_page|tojson }}, url = {{ url_for('telemetry_activity')|tojson }}, token = {{ token|tojson }};
+    var opened = true;
+    try {
+      opened = sessionStorage.getItem("evo-act-page") !== page;
+      sessionStorage.setItem("evo-act-page", page);
+    } catch (e) {}
+    var spent = 0, since = null, jumps = {};
+    function active() { return document.visibilityState === "visible" && document.hasFocus(); }
+    function tick() {
+      var now = Date.now();
+      if (since !== null) spent += now - since;
+      since = active() ? now : null;
+    }
+    function flush(leaving) {
+      tick();
+      var seconds = Math.floor(spent / 1000), live = window.evoLiveSeconds ? window.evoLiveSeconds() : null;
+      var hasJump = Object.keys(jumps).length > 0;
+      if (!seconds && !opened && !live && !hasJump) return;
+      spent -= seconds * 1000;
+      var form = new FormData();
+      form.append("token", token);
+      form.append("page", page);
+      form.append("seconds", String(seconds));
+      form.append("open", opened ? "1" : "0");
+      if (live) form.append("live", JSON.stringify(live));
+      if (hasJump) form.append("jump", JSON.stringify(jumps));
+      opened = false;
+      jumps = {};
+      if (leaving && navigator.sendBeacon) navigator.sendBeacon(url, form);
+      else fetch(url, { method: "POST", body: form, keepalive: true }).catch(function () {});
+    }
+    window.addEventListener("focus", tick);
+    window.addEventListener("blur", tick);
+    document.addEventListener("visibilitychange", tick);
+    window.addEventListener("pagehide", function () { flush(true); });
+    setInterval(function () { flush(false); }, 60000);
+    tick();
+    window.evoActivity = { jump: function (platform) { jumps[platform] = (jumps[platform] || 0) + 1; } };
+  })();
+</script>
+{% endif %}
 {% if in_app %}
 <script>
   // Evo 窗口的标题栏按钮、拖动、改大小：交给 app_window.py 里的 WindowApi

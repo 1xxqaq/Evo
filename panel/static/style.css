@@ -268,6 +268,10 @@ body:has(.side) { padding-left: var(--side-w); }
 .ask-card p { margin: 0; line-height: 1.7; }
 .ask-actions { display: flex; gap: 8px; }
 .ask-actions form { margin: 0; }
+/* "你是从哪儿知道 Evo 的"（2026-11-30）：六个选项放在说明下面一整行，放不下时换行；"跳过"在最后 */
+.ask-source .ask-source-options { flex: 1 1 100%; flex-wrap: wrap; align-items: center; margin: 0; }
+.ask-source .ask-source-options .btn { min-width: 76px; justify-content: center; }
+.ask-source .ask-source-skip { margin-left: 4px; }
 
 /* 弹窗：认出了新的玩家名，问"是不是同一个人"（base.html）。用浏览器自带的 <dialog>：
    打开时焦点在第一个选项上，Tab 不会跑到弹窗外面，Esc = 稍后再问 */

@@ -458,6 +458,33 @@
       try { player.pause(); player.unload(); player.detachMediaElement(); player.destroy(); } catch (e) {}
     }
     function stopAll() { cells.forEach(stopCell); }
+
+    // 匿名统计开着时（2026-11-30，base.html 的 evoActivity）：每 5 秒看一眼哪些平台在播——Evo 自己的播放器真的在放、
+    // 或者摆着官方嵌入播放器（看不出放没放，摆着就算）；窗口最小化时不算。同一个平台几格一起放只算一份时间。
+    // 只记平台和秒数，不记看的是谁。跳到浏览器（去 X 看、发弹幕、送礼物、打开直播间）记一次
+    if (window.evoActivity) {
+      var liveSeconds = {};
+      setInterval(function () {
+        if (document.visibilityState !== "visible") return;
+        var on = {};
+        cells.forEach(function (cell) {
+          var p = cell.id ? byId[cell.id] : null;
+          if (!p || !cell.key) return;
+          var playing = cell.key.indexOf("play:") === 0 && cell.video && !cell.video.paused && cell.video.readyState >= 3;
+          if (playing || cell.key.indexOf("embed:") === 0) on[p.platform] = true;
+        });
+        Object.keys(on).forEach(function (platform) { liveSeconds[platform] = (liveSeconds[platform] || 0) + 5; });
+      }, 5000);
+      window.evoLiveSeconds = function () {  // base.html 报的时候来拿，拿走就清零
+        var out = Object.keys(liveSeconds).length ? liveSeconds : null;
+        liveSeconds = {};
+        return out;
+      };
+      document.addEventListener("click", function (e) {
+        var link = e.target.closest && e.target.closest("a[data-jump]");
+        if (link) window.evoActivity.jump(link.dataset.jump);
+      }, true);
+    }
     // 声音：玩家没点静音时，只有选中的那一格出声
     function applyAudio() {
       var off = saved("evo-watch-muted", "0") === "1";
@@ -593,6 +620,7 @@
           var box = message(p.platform_name + "的直播暂时不能在 Evo 里直接播放", "可以去" + p.platform_name + "看 " + p.name + " 的直播，会用你的浏览器打开。");
           var link = el("a", "watch-primary", "打开" + p.platform_name + "直播间");
           link.href = p.url;
+          link.dataset.jump = p.platform;  // 匿名统计：跳到浏览器去哪个平台看（下面"看直播的时长"那一段）
           link.target = "_blank";
           link.rel = "noopener noreferrer";
           box.append(link);
@@ -639,6 +667,7 @@
       [["watch-danmu", "发弹幕"], ["watch-gift", "送礼物"], ["watch-go", "看直播"]].forEach(function (pair) {
         var link = $(pair[0]);
         link.href = p.url;
+        link.dataset.jump = p.platform;
         link.title = "用浏览器打开 " + p.name + " 的" + p.platform_name + "直播间" + pair[1];
       });
       $("watch-go-text").textContent = "去" + p.platform_name + "看";

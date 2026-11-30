@@ -68,7 +68,36 @@ CREATE TABLE IF NOT EXISTS usage (
   PRIMARY KEY (id, k)
 );
 
+-- 每天的电脑和使用情况（2026-11-30 用户决定，开店、找赞助商要更细的数据；这以后的 Evo 才发，见 worker.js"每天的电脑和使用情况"）。
+-- 每个编号每天一行：电脑和设置跟那天的日活一起来（profile_at），那天的使用情况等那天过完以后跟下一份日活一起来（activity_at），
+-- 两次各改各的几列。tools/audience_report.py 读
+CREATE TABLE IF NOT EXISTS daily (
+  id TEXT NOT NULL,
+  day TEXT NOT NULL,  -- 用户电脑上的日期
+  version TEXT,  -- Evo 版本号
+  gpu TEXT,  -- 显卡型号（专用显存最多的那块），如 NVIDIA GeForce RTX 4060
+  cpu TEXT,  -- CPU 型号，如 AMD Ryzen 7 7800X3D
+  ram_gb INTEGER,  -- 内存档位：4 / 8 / 12 / 16 / 24 / 32 / 48 / 64 / 96 / 128（不超过实际大小的最大一档）
+  refresh INTEGER,  -- 主显示器刷新率（Hz）
+  laptop INTEGER,  -- 1 = 有电池（笔记本），0 = 没有
+  lang TEXT,  -- 游戏语言：zh-CN / zh-TW / en，auto = 还没认出来
+  tz INTEGER,  -- 时区：比 UTC 快几分钟（北京时间 480）
+  recording INTEGER,  -- 1 = 录像开着
+  rec_strategy TEXT,  -- 录制策略：evo / obs
+  paiquan INTEGER,  -- 1 = 绑定了派圈助手；GitHub 上的 Evo 没有这个功能，是空的
+  autostart INTEGER,  -- 1 = 开机自启；用源码运行时是空的
+  source TEXT,  -- 从哪儿知道 Evo 的：bilibili / douyin / xiaoheihe / qq / friend / other；没答、跳过是空的
+  pages TEXT,  -- JSON {页面: [Evo 窗口在前台时停在这一页的秒数, 打开次数]}
+  live TEXT,  -- JSON {平台: 在 Evo 里看直播播了几秒}（不记看的是谁）
+  jump TEXT,  -- JSON {平台: 从 Evo 跳到浏览器看直播几次}
+  hours TEXT,  -- JSON {"0"–"23": 那个小时开了几局}（开局时间 = 结束时间减去存活时间）
+  profile_at TEXT,  -- 收到电脑和设置的时间（UTC）
+  activity_at TEXT,  -- 收到使用情况的时间（UTC）
+  PRIMARY KEY (id, day)
+);
+
 CREATE INDEX IF NOT EXISTS pings_day ON pings (day);
+CREATE INDEX IF NOT EXISTS daily_day ON daily (day);  -- audience_report.py 按日期范围读
 CREATE INDEX IF NOT EXISTS matches_day ON matches (day);
 CREATE INDEX IF NOT EXISTS matches_received ON matches (received_at);  -- 汇总前看有没有新数据（只读一行）
 CREATE INDEX IF NOT EXISTS usage_day ON usage (day);  -- 后台「数据」页按天算占用（server/team/statsroll.js，2026-11-19 加的）

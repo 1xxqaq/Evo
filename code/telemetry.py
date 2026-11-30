@@ -25,7 +25,17 @@
 - 每局对局中 Evo 自己的占用（usage，2026-11-15 用户决定；只发同意以后的、最近 10 局里还没发过的，见 evo_usage.py）：
   一串乱码的编号、日期、Evo 版本号、这一段多少分钟、Evo 平均占一个核的百分之几（和电脑有几个核无关）、
   内存的平均和最高（MB）。整台电脑的 CPU、有几个核这些不发
-不发：游戏名、ID、队友的名字和 ID、截图、日志、备注（可能有用户自己写的字）、文件路径、电脑信息。
+- 2026-11-30 用户决定加的（开店、找赞助商要更细的数据），都跟日活一起发，一天不多发请求：
+  - 电脑和设置（profile，每份日活带一份，profile_payload）：显卡型号、CPU 型号、内存档位（如 16 GB）、主显示器刷新率、
+    是不是笔记本（有没有电池）（pc_info.py，启动后第一次用到时读一次）；游戏语言（设置页选的，自动识别时是日志里
+    最近一次认出的）、时区（比 UTC 快几分钟）；录像开没开、录制策略、绑没绑派圈助手、开机自启；
+    "你是从哪儿知道 Evo 的"的答案（总览页顶部问一次，只问开了匿名统计的人；跳过就是空的）
+  - 每天的使用情况（daily，那一天过完以后跟下一份日活一起发，daily_pending）：Evo 窗口里每个页面在前台的秒数和
+    打开次数（只发页面名，窗口最小化、在后面时不算）、看直播每个平台播了多少秒（不发看的是谁）、从 Evo 跳到浏览器
+    去哪个平台看了几次、那天各个小时开了几局（开局时间 = 结束时间减去存活时间）。本机先按天累加在
+    data/telemetry_daily.json（add_activity），服务器回答里说收下了（"daily"）才删；老的服务器不认识，就留着下次再发
+不发：游戏名、ID、队友的名字和 ID、截图、日志、备注（可能有用户自己写的字）、文件路径、看了哪个主播、
+电脑的名字和序列号这类能认出是哪台电脑的信息。
 服务器不存 IP 地址（Cloudflare 本身能看到，见隐私政策）。
 
 用到的设置（app_settings）：
@@ -35,6 +45,9 @@
 - telemetry_ping_day：上次发送日活的日期
 - telemetry_ping_missed：用了 Evo、日活还没发出去的日期（从早到晚）
 - telemetry_last：上次发送的时间和结果（只记下来，排查问题用）
+- telemetry_daily_from：从哪天起记每天的使用情况（更新到这一版以后第一次发送、或者打开匿名统计的那天）
+- telemetry_daily_done：服务器收下了哪天（含）以前的使用情况
+- telemetry_source："你是从哪儿知道 Evo 的"的答案（SOURCES 里的一个，跳过是 "skip"；没问过时没有这一项）
 
 测试时把 STATS_URL 换成本机的测试地址（或者设环境变量 EVO_STATS_URL）。
 用法：python code/telemetry.py   → 打印会发送的内容（不发送）
@@ -50,14 +63,16 @@ import threading
 import urllib.error
 import urllib.request
 from datetime import datetime, timedelta
+from pathlib import Path
 
 import app_settings
 import evo_usage
 import game_aspect
 import game_lang
 import net_route
+import pc_info
 import storage
-from paths import DB_PATH
+from paths import DB_PATH, LOG_DIR
 
 DEFAULT_STATS_URL = "https://stats.evotracker.cn"  # 正式地址：只有它连不上时，地图轮换、全体玩家才走国内备用线路（net_route）
 STATS_URL = os.environ.get("EVO_STATS_URL", DEFAULT_STATS_URL).rstrip("/")
@@ -76,6 +91,23 @@ EDITED_FIELDS = frozenset((*MATCH_FIELDS, "participation"))  # 旧版统计服�
 MATE_FIELDS = ("kills", "assists", "knockdowns", "damage")  # 队友每局发的数字（没有名字和 ID）
 COUNT_AFTER = game_lang.load("weapons.json")["count_after_seconds"]  # 武器只算第一次拿到武器多少秒以后的（同数据页）
 _lock = threading.Lock()  # 托盘的定时发送和设置页的按钮可能同时来，一次只让一个发
+# 每天的使用情况、来源问卷（2026-11-30）
+DAILY_PATH = DB_PATH.parent / "telemetry_daily.json"  # {日期: {"pages": {页面: [秒数, 打开次数]}, "live": {平台: 秒数}, "jump": {平台: 次数}}}
+DAILY_FROM_KEY, DAILY_DONE_KEY, SOURCE_KEY = "telemetry_daily_from", "telemetry_daily_done", "telemetry_source"
+SOURCES = ("bilibili", "douyin", "xiaoheihe", "qq", "friend", "other")  # 问卷的选项（页面上的名字见 panel_app.SOURCE_LABELS）
+SKIPPED = "skip"
+MAX_DAILY_DAYS = 30  # 使用情况最多攒这么多天（服务器一直没收下时，更早的丢掉）
+DAY_SECONDS = 86400
+MAX_REPORT_SECONDS = 600  # 页面一次报上来的秒数最多算这么多（正常一分钟报一次）
+MAX_JUMPS = 1000
+KEY = re.compile(r"[a-z][a-z_]{0,23}")  # 页面名、平台名的写法（服务器也这样查）
+# Evo 窗口里的页面：网址对应的 Flask 端点 → 发出去的页面名（不在这里的页面不记）
+PAGES = {"overview": "overview", "matches": "matches", "recordings.page": "recordings", "recordings.watch": "recording_play",
+         "stats": "stats", "seasons.page": "seasons", "esports.page": "esports", "esports.watch": "esports_watch",
+         "esports.streamers": "streamers", "feedback.page": "feedback", "settings": "settings"}
+LANG_LINE = re.compile(r"游戏语言：(.+?)（(?:从|设置页选的)")  # 记录程序认出游戏语言时写的日志（screens.GameScreens）
+LOG_TAIL = 512 * 1024  # 找游戏语言时只读日志最后这么多字节
+_daily_lock = threading.Lock()  # 面板报页面时长（每分钟）和发送时删掉收下的日子可能同时来
 
 
 class SendError(Exception):
@@ -111,9 +143,11 @@ def set_consent(on):
     """页面顶部的提问、设置页的开关。打开时从现在算起：之前结束的局、之前没发出去的日活都不发。"""
     app_settings.set_value(CONSENT_KEY, bool(on))
     app_settings.set_value(MISSED_KEY, None)
+    clear_daily()  # 本机攒着的使用情况：关掉时删掉，打开时从今天重新记
     if on:
         install_id()
         app_settings.set_value(SINCE_KEY, now_text())
+        app_settings.set_value(DAILY_FROM_KEY, now_text()[:10])
 
 
 # ---------- 发送的内容 ----------
@@ -140,6 +174,86 @@ def ping_payload(day):
     return {"day": day, "screen": f"{size[0]}x{size[1]}" if size else None,
             "game_res": f"{int(w)}x{int(h)}" if w.isdigit() and h.isdigit() else None,
             "game_mode": mode, "aspect": game_aspect.choice()}
+
+
+def detected_language(log_dir=None):
+    """记录程序最近一次认出（或设置页选定）的游戏语言：读 Evo 自己的日志最后一段（screens.GameScreens 写的
+    "游戏语言：繁體中文（从大厅认出）"）。没找到返回 None。"""
+    names = {game_lang.label(lang): lang for lang in game_lang.KNOWN}
+    for name in ("evo.log", "evo.log.1"):
+        path = Path(log_dir or LOG_DIR) / name
+        try:
+            with open(path, "rb") as f:
+                f.seek(max(0, path.stat().st_size - LOG_TAIL))
+                text = f.read().decode("utf-8", "replace")
+        except OSError:
+            continue
+        found = LANG_LINE.findall(text)
+        if found:
+            return names.get(found[-1].strip())
+    return None
+
+
+def game_language():
+    """游戏语言：设置页选了哪种就是哪种；自动识别时是日志里最近一次认出的（还没认出过是 "auto"）。"""
+    choice = game_lang.choice()
+    return choice if choice != game_lang.AUTO else (detected_language() or game_lang.AUTO)
+
+
+def tz_minutes():
+    """这台电脑的时区：比 UTC 快几分钟（北京时间是 480）。"""
+    offset = datetime.now().astimezone().utcoffset()
+    return int(offset.total_seconds() // 60) if offset is not None else None
+
+
+def _feature(func):
+    try:
+        return func()
+    except Exception:  # noqa: BLE001  读不到哪一项就空着
+        return None
+
+
+def _autostart_on():
+    import autostart  # 用到时才加载（读注册表）
+
+    return autostart.status()["on"] if autostart.unavailable() is None else None  # 用源码运行时设不了：空着
+
+
+def _paiquan_bound():
+    try:  # 绑定派圈助手（cloud_sync.py）只在开发者电脑上和 0.5.0 起的安装包里有，GitHub 上的 Evo 没有：空着
+        import cloud_sync
+    except ImportError:
+        return None
+    return cloud_sync.bound()
+
+
+def source_answer():
+    """"你是从哪儿知道 Evo 的"的答案：SOURCES 里的一个；没答、跳过是 None。"""
+    value = app_settings.get(SOURCE_KEY)
+    return value if value in SOURCES else None
+
+
+def ask_source():
+    """总览页顶部要不要问"你是从哪儿知道 Evo 的"：开了匿名统计、还没答过也没跳过（2026-11-30 用户定的：没开统计的不问）。"""
+    return consent() is True and app_settings.get(SOURCE_KEY) not in (*SOURCES, SKIPPED)
+
+
+def set_source(value):
+    """问卷的回答：SOURCES 里的一个，或者 SKIPPED（跳过）。别的值不记，返回 False。"""
+    if value not in (*SOURCES, SKIPPED):
+        return False
+    app_settings.set_value(SOURCE_KEY, value)
+    return True
+
+
+def profile_payload():
+    """电脑和设置（每份日活带一份）：配置、游戏语言、时区、几个功能开没开、问卷的答案。"""
+    settings = app_settings.load()
+    strategy = settings.get("recording_strategy")
+    return {**pc_info.profile(), "lang": _feature(game_language), "tz": _feature(tz_minutes),
+            "recording": bool(settings.get("recording_enabled")),
+            "rec_strategy": strategy if strategy in ("evo", "obs") else "evo",  # 同 obs_control.strategy
+            "paiquan": _feature(_paiquan_bound), "autostart": _feature(_autostart_on), "source": source_answer()}
 
 
 def match_key(install, row):
@@ -231,6 +345,125 @@ def pending(conn, install, sent, now=None):
     return out
 
 
+# ---------- 每天的使用情况（2026-11-30）----------
+
+def page_name(endpoint):
+    """Evo 窗口里的这一页发出去叫什么（PAGES）；不记的页面返回 None。"""
+    return PAGES.get(endpoint)
+
+
+def daily_start(today):
+    """从哪天起记使用情况：同意时记下了（set_consent）；更新前就同意了的，从更新以后第一次用到的这天算起
+    （更早的日子不补，开局时段也不补）。"""
+    if not (isinstance(app_settings.get(DAILY_FROM_KEY), str) and DAY.fullmatch(app_settings.get(DAILY_FROM_KEY))):
+        app_settings.set_value(DAILY_FROM_KEY, today)
+
+
+def _load_daily():
+    try:
+        data = json.loads(DAILY_PATH.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return {day: entry for day, entry in data.items() if DAY.fullmatch(day) and isinstance(entry, dict)} \
+        if isinstance(data, dict) else {}
+
+
+def _save_daily(data):
+    DAILY_PATH.parent.mkdir(parents=True, exist_ok=True)
+    DAILY_PATH.write_text(json.dumps(data, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+
+
+def clear_daily():
+    with _daily_lock:
+        DAILY_PATH.unlink(missing_ok=True)
+
+
+def _count(value, high):
+    return value if isinstance(value, int) and not isinstance(value, bool) and 0 <= value <= high else None
+
+
+def add_activity(page=None, seconds=0, opened=False, live=None, jump=None, now=None):
+    """面板报上来的（每分钟一次、离开页面时一次）：这一页在前台的秒数、是不是刚打开，看直播各平台播了几秒、
+    跳到浏览器去哪个平台看了几次。按今天的日期累加进 DAILY_PATH。没同意匿名统计时什么都不记，返回 False。
+    页面名要在 PAGES 里，平台名只查写法（哪几个平台由面板查）；数字不对的那一项不记。"""
+    if consent() is not True:
+        return False
+    day = (now or datetime.now()).strftime("%Y-%m-%d")
+    daily_start(day)
+    seconds = _count(seconds, MAX_REPORT_SECONDS) or 0
+    with _daily_lock:
+        data = _load_daily()
+        entry = data.setdefault(day, {})
+        if page in PAGES.values() and (seconds or opened):
+            pages = entry.setdefault("pages", {})
+            s, n = pages.get(page, [0, 0])
+            pages[page] = [min(s + seconds, DAY_SECONDS), n + (1 if opened else 0)]
+        for field, values, high in (("live", live, DAY_SECONDS), ("jump", jump, MAX_JUMPS)):
+            for key, value in (values or {}).items() if isinstance(values, dict) else ():
+                value = _count(value, high)
+                if isinstance(key, str) and KEY.fullmatch(key) and value:
+                    counts = entry.setdefault(field, {})
+                    counts[key] = min(counts.get(key, 0) + value, high)
+        if not entry:
+            del data[day]
+        oldest = ((now or datetime.now()) - timedelta(days=MAX_DAILY_DAYS)).strftime("%Y-%m-%d")
+        _save_daily({d: e for d, e in sorted(data.items()) if d > oldest})
+    return True
+
+
+def match_hours(conn, since, start, end):
+    """同意以后结束的局，按开局的日期分（start ≤ 日期 < end），每天各个小时开了几局：{日期: {"21": 3, ...}}。
+    开局时间没记（started_at 一直是空的）：用结束时间减去存活时间，没有存活时间时就用结束时间。"""
+    out = {}
+    rows = conn.execute("SELECT ended_at, survival_time FROM matches WHERE ended_at >= ? AND ended_at >= ?",
+                        (since, start)).fetchall()
+    for ended_at, survival in rows:
+        try:
+            began = datetime.strptime(ended_at, "%Y-%m-%d %H:%M:%S")
+        except (TypeError, ValueError):
+            continue
+        if isinstance(survival, int) and 0 < survival < 3 * 3600:
+            began -= timedelta(seconds=survival)
+        day = began.strftime("%Y-%m-%d")
+        if start <= day < end:
+            hours = out.setdefault(day, {})
+            hours[str(began.hour)] = hours.get(str(began.hour), 0) + 1
+    return out
+
+
+def daily_pending(conn, today):
+    """要发的使用情况：过完了的日子（今天以前）、服务器还没收下的（telemetry_daily_done 以后）、从开始记的那天起、
+    最近 MAX_DAILY_DAYS 天，那天有页面时长、看直播或者开过局的。返回 [{"day", "pages", "live", "jump", "hours"}]。"""
+    since, start = app_settings.get(SINCE_KEY), app_settings.get(DAILY_FROM_KEY)
+    if not isinstance(since, str) or not (isinstance(start, str) and DAY.fullmatch(start)):
+        return []
+    done = app_settings.get(DAILY_DONE_KEY)
+    oldest = (datetime.strptime(today, "%Y-%m-%d") - timedelta(days=MAX_DAILY_DAYS)).strftime("%Y-%m-%d")
+    lower = max(start, oldest, (datetime.strptime(done, "%Y-%m-%d") + timedelta(days=1)).strftime("%Y-%m-%d")
+                if isinstance(done, str) and DAY.fullmatch(done) else start)
+    activity = _load_daily()
+    hours = match_hours(conn, since, lower, today)
+    out = []
+    for day in sorted({d for d in activity if lower <= d < today} | set(hours)):
+        entry = activity.get(day, {})
+        out.append({"day": day, "pages": entry.get("pages", {}), "live": entry.get("live", {}),
+                    "jump": entry.get("jump", {}), "hours": hours.get(day, {})})
+    return out
+
+
+def _daily_sent(days, today):
+    """服务器收下了这几天的使用情况：记下收到哪天了，本机攒着的删掉。"""
+    last = max(days)
+    done = app_settings.get(DAILY_DONE_KEY)
+    if not isinstance(done, str) or last > done:
+        app_settings.set_value(DAILY_DONE_KEY, last)
+    with _daily_lock:
+        data = _load_daily()
+        kept = {d: e for d, e in data.items() if d > last or d >= today}
+        if kept != data:
+            _save_daily(kept)
+
+
 # ---------- 联网 ----------
 
 def _post(path, body, timeout=TIMEOUT):
@@ -274,21 +507,25 @@ def _ping_sent(day):
 def send(db_path=DB_PATH, now=None):
     """发送一次：今天还没发过日活就带上，加上没发过、或发过以后又变了的局，和没发过的对局中占用（放在第一个请求里）。
     没同意时什么都不做，返回 None。没有要发的也不联网。
-    返回 {"ok", "matches"（发了几局）, "usage"（发了几局的占用）, "ping"（发了日活没有）, "error", "at"}，有联网时记进设置。"""
+    带日活的请求还带上电脑和设置（profile），第一个请求带上过完了的日子的使用情况（daily，只跟日活一起发，不单独联网）。
+    返回 {"ok", "matches"（发了几局）, "usage"（发了几局的占用）, "ping"（发了日活没有）, "daily"（服务器收下了几天的使用情况）,
+    "error", "at"}，有联网时记进设置。"""
     if consent() is not True:
         return None
     with _lock:
         now = now or datetime.now()
         install, today = install_id(), now.strftime("%Y-%m-%d")
+        daily_start(today)
         sent = _load_sent()
+        days = _ping_days(today)
         conn = storage.connect(db_path)
         try:
             todo = pending(conn, install, sent, now)
+            daily = daily_pending(conn, today) if days else []
         finally:
             conn.close()
         usage = usage_pending(install, sent, db_path)
-        days = _ping_days(today)
-        result = {"ok": True, "matches": 0, "usage": 0, "ping": False, "error": None,
+        result = {"ok": True, "matches": 0, "usage": 0, "ping": False, "daily": 0, "error": None,
                   "at": now.strftime("%Y-%m-%d %H:%M")}
         if not days and not todo and not usage:
             return result
@@ -296,14 +533,18 @@ def send(db_path=DB_PATH, now=None):
         batches += [[]] * (len(days) - len(batches))  # 每个请求带一天的日活，日活比局多时多出来的单独发
         batches = batches or [[]]  # 只有对局中的占用要发
         ping = ping_payload(today) if days else None
+        profile = profile_payload() if days else None
         try:
             for i, batch in enumerate(batches):
                 body = {"id": install, "version": storage.APP_VERSION, "matches": [p for _, p in batch]}
                 if i < len(days):
                     body["ping"] = {**ping, "day": days[i]}
+                    body["profile"] = profile  # 服务器记在这一天的那一行（补发的日子带的也是现在的）
                 if i == 0 and usage:  # 最多 10 局，放在第一个请求里
                     body["usage"] = [p for _, p in usage]
-                _post("/v1/report", body)
+                if i == 0 and daily:  # 最多 30 天，放在第一个请求里（有日活才有）
+                    body["daily"] = daily
+                reply = _post("/v1/report", body)
                 for digest, payload in batch + (usage if i == 0 else []):
                     sent[payload["k"]] = digest
                 _save_sent(sent)
@@ -312,6 +553,10 @@ def send(db_path=DB_PATH, now=None):
                 if "ping" in body:
                     _ping_sent(days[i])
                     result["ping"] = True
+                # 老的服务器不认识 daily、回答里没有这一项：不算发过，留着下次跟日活一起再发
+                if "daily" in body and isinstance(reply.get("daily"), int):
+                    _daily_sent([d["day"] for d in daily], today)
+                    result["daily"] = len(daily)
         except SendError as e:
             result.update(ok=False, error=str(e))
         app_settings.set_value(LAST_KEY, result)
@@ -324,11 +569,20 @@ def preview(conn):
     """一次发送的原样（每局的那一份以最近一局为例），python code/telemetry.py 打印。不联网，也不生成匿名编号。"""
     install = app_settings.get(ID_KEY) if _valid_id(app_settings.get(ID_KEY)) else "（同意后随机生成）"
     row = conn.execute("SELECT * FROM matches ORDER BY ended_at DESC, match_id DESC LIMIT 1").fetchone()
-    body = {"id": install, "version": storage.APP_VERSION, "ping": ping_payload(datetime.now().strftime("%Y-%m-%d")),
+    today = datetime.now().strftime("%Y-%m-%d")
+    body = {"id": install, "version": storage.APP_VERSION, "ping": ping_payload(today), "profile": profile_payload(),
             "matches": [match_payload(conn, row, install)] if row else []}
     usage = evo_usage.recent()
     if usage:
         body["usage"] = [usage_payload(install, usage[-1])]
+    # 使用情况：本机攒着的最近一天（今天的也算上，实际要等这一天过完才发）
+    activity = _load_daily()
+    day = max(activity) if activity else today
+    entry = activity.get(day, {})
+    since = app_settings.get(SINCE_KEY) if isinstance(app_settings.get(SINCE_KEY), str) else ""
+    end = (datetime.strptime(day, "%Y-%m-%d") + timedelta(days=1)).strftime("%Y-%m-%d")
+    body["daily"] = [{"day": day, "pages": entry.get("pages", {}), "live": entry.get("live", {}),
+                      "jump": entry.get("jump", {}), "hours": match_hours(conn, since, day, end).get(day, {})}]
     return json.dumps(body, ensure_ascii=False, indent=2)
 
 

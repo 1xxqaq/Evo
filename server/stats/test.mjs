@@ -235,5 +235,54 @@ for (const a of ["auto", "16:9", "16:10", "4:3", "5:4", "21:9", "32:9"]) aspects
 check(Object.entries(aspects).every(([a, code]) => (a === "32:9" ? code === 400 : code === 200)),
       `日活里设置页的画面比例：5:4、21:9 也收，不认识的（32:9）回 400（${JSON.stringify(aspects)}）`);
 
+// ---------- 每天的电脑和使用情况（profile、daily，2026-11-30）：daily 表一人一天一行，各改各的列，不影响汇总 ----------
+{
+  const env2 = { DB: new FakeD1() };
+  const id = hex(32);
+  const post = async (body) => {
+    const res = await worker.fetch(new Request("https://stats.test/v1/report", { method: "POST",
+      headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id, version: "0.7.7", matches: [], ...body }) }), env2, {});
+    return [res.status, await res.json()];
+  };
+  const row = (day) => env2.DB.rows("SELECT * FROM daily WHERE id = ? AND day = ?", id, day)[0];
+  const prof = { gpu: "NVIDIA GeForce RTX 4060", cpu: "AMD Ryzen 7 7800X3D", ram_gb: 32, refresh: 165, laptop: false, lang: "zh-CN",
+                 tz: 480, recording: true, rec_strategy: "evo", paiquan: null, autostart: true, source: "bilibili" };
+  const ping = { day: "2026-11-30", screen: "2560x1440", game_res: "2560x1440", game_mode: "fullscreen", aspect: "auto" };
+  let [status, got] = await post({ ping, profile: prof });
+  let r = row("2026-11-30");
+  check(status === 200 && got.daily === 0 && r && r.gpu === prof.gpu && r.ram_gb === 32 && r.laptop === 0 && r.recording === 1
+        && r.paiquan === null && r.source === "bilibili" && r.pages === null && r.profile_at,
+        "日活带 profile：写进 daily 那一天的一行（布尔存 0 / 1，没有的是空的）");
+  [status, got] = await post({ ping: { ...ping, day: "2026-12-01" }, profile: { ...prof, refresh: 240 }, daily: [
+    { day: "2026-11-30", pages: { overview: [600, 3], esports_watch: [1200, 1] }, live: { douyu: 900, bilibili: 300 },
+      jump: { huya: 2 }, hours: { 21: 3, 22: 1 } },
+    { day: "2026-11-29", pages: {}, live: {}, jump: {}, hours: { 9: 1 } }] });
+  r = row("2026-11-30");
+  check(status === 200 && got.daily === 2 && got.rejected === 0, `第二天：收下 2 天的使用情况，回答里写着 daily（${JSON.stringify(got)}）`);
+  check(r.gpu === prof.gpu && r.refresh === 165 && JSON.parse(r.pages).overview[0] === 600 && JSON.parse(r.live).douyu === 900
+        && JSON.parse(r.hours)["21"] === 3 && JSON.parse(r.jump).huya === 2,
+        "使用情况写进那一天的那一行，只改那几列（那天的 profile 不变）");
+  check(row("2026-11-29").pages === null && row("2026-11-29").gpu === null && JSON.parse(row("2026-11-29").hours)["9"] === 1,
+        "那天没有日活的行也建起来，空的项存空");
+  check(row("2026-12-01").refresh === 240, "新的一天的 profile 另起一行");
+  await post({ ping: { ...ping, day: "2026-11-30" }, profile: { ...prof, source: null } });
+  check(row("2026-11-30").pages !== null && row("2026-11-30").source === null, "同一天再发 profile：只改 profile 那几列，使用情况还在");
+  [status, got] = await post({ ping: { ...ping, day: "2026-12-02" }, profile: { ...prof, ram_gb: "32", source: "微博" },
+    daily: [{ day: "2026-12-01", pages: { "Bad Page": [1, 1] } }, { day: "2026-12-01x" }, { day: "2026-11-28", live: { douyu: 99999 } },
+            { day: "2026-11-27", pages: { stats: [10] } }, { day: "2026-11-26", hours: { 24: 1 } }, { day: "2026-11-25", live: { twitch: 60 } }] });
+  check(status === 200 && got.daily === 1 && got.rejected === 6 && !row("2026-12-02")?.gpu
+        && env2.DB.rows("SELECT 1 FROM pings WHERE id = ? AND day = '2026-12-02'", id).length === 1,
+        `格式不对的 profile、每一天各自不存，日活和对的那天照收（${JSON.stringify(got)}）`);
+  [status, got] = await post({ daily: Array.from({ length: 32 }, (_, i) => ({ day: `2026-10-${String(i % 28 + 1).padStart(2, "0")}` })) });
+  check(status === 400, "一次超过 31 天：整份格式不对（400）");
+  [status] = await post({ profile: prof });
+  check(status === 200 && !row("2026-12-03"), "没有日活只有 profile：不存（不知道算哪一天）");
+  [status, got] = await post({ ping: { ...ping, day: "2026-12-03" } });
+  check(status === 200 && got.daily === 0 && !row("2026-12-03"), "老版本的 Evo（没有 profile、daily）照旧收下，不建 daily 的行");
+  await worker.fetch(new Request("https://stats.test/v1/delete", { method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ id }) }), env2, {});
+  check(!env2.DB.rows("SELECT 1 FROM daily WHERE id = ?", id).length, "/v1/delete 也删掉 daily 里这个编号的");
+}
+
 console.log(failed ? `\n${failed} 项不通过` : "\n全部通过");
 process.exit(failed ? 1 : 0);

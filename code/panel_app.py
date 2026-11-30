@@ -37,6 +37,7 @@ import game_lang
 import game_window
 import global_stats
 import installed
+import live_status
 import map_rotation
 import mirrorchyan
 import modes
@@ -73,6 +74,9 @@ PER_PAGE = 20
 NAV = (("overview", "总览"), ("matches", "战绩"), ("recordings.page", "录像"), ("stats", "数据"), ("seasons.page", "赛季"),
        ("esports.page", "电竞"), ("settings", "设置"))
 MODES = modes.LABELS  # 模式的值 → 显示的名字（排位、匹配、外卡、其他；见 modes.py）
+# "你是从哪儿知道 Evo 的"的选项（2026-11-30 用户定的；值见 telemetry.SOURCES，顺序就是页面上的顺序）
+SOURCE_LABELS = (("bilibili", "B站"), ("douyin", "抖音"), ("xiaoheihe", "小黑盒"), ("qq", "QQ群"), ("friend", "朋友"),
+                 ("other", "其他"))
 # 修正表单里可以改的字段：(显示名, 最小值, 最大值)
 EDITABLE = {
     "placement": ("名次", 1, 20),
@@ -289,7 +293,10 @@ def security_checks():
     # 修改、删除必须带上口令（防止别的网页偷偷替你提交）
     if request.method == "POST" and request.form.get("token") != app.config["TOKEN"]:
         abort(403)
-    # 正在搬数据文件夹（data_move.py）：这时改的东西会留在旧位置、被删掉，所以先不让改
+    # 正在搬数据文件夹（data_move.py）：这时改的东西会留在旧位置、被删掉，所以先不让改。
+    # 页面在后台报的使用时长（匿名统计）不提示，悄悄丢掉
+    if request.method == "POST" and data_move.busy() and request.endpoint == "telemetry_activity":
+        return "", 204
     if request.method == "POST" and data_move.busy():
         text = "正在搬数据文件夹，搬完 Evo 会重新打开，到时候再改。"
         if autosave():  # 设置页改了就存：写在那一行下面
@@ -327,6 +334,12 @@ def template_globals():
         "ask_desktop": ask_desk,
         # 匿名统计：前面的都回答了以后再问（默认不发；见 telemetry.py）
         "ask_telemetry": not ask_update and not ask_start and not ask_desk and telemetry.consent() is None,
+        # "你是从哪儿知道 Evo 的"（2026-11-30）：开了匿名统计、还没答过的，在总览页顶部问一次（前面的提问都答完了才问）
+        "ask_source": (request.endpoint == "overview" and not ask_update and not ask_start and not ask_desk
+                       and telemetry.ask_source()),
+        "source_options": SOURCE_LABELS,
+        # 匿名统计开着、在 Evo 窗口里：页面在后台报这一页在前台的秒数（base.html 的脚本；telemetry.add_activity）
+        "activity_page": activity_page(),
         "update_offer": offer,
         "update_job": updater.state(offer),
         "update_result": updater.take_result(),  # 刚一键更新过：顶部说一次"已更新到 x.y.z"或"没装上"
@@ -346,6 +359,14 @@ def template_globals():
         "partner": partner_qr(),
         "partner_icon": PARTNER_ICON,
     }
+
+
+def activity_page():
+    """这一页在匿名统计里叫什么（telemetry.PAGES）：只在 Evo 窗口里、开了匿名统计时有，别的时候是 None（页面不报时长）。"""
+    if "EvoApp/" not in request.headers.get("User-Agent", "") or telemetry.consent() is not True:
+        return None
+    name = telemetry.page_name(request.endpoint)
+    return "stats_all" if name == "stats" and request.args.get("view") == "all" else name
 
 
 def ask_autostart():
@@ -1974,6 +1995,36 @@ def telemetry_setting():
     else:
         flash("已关闭匿名统计，不会再发送任何数据。", "ok")
     return back_to_page()
+
+
+@app.post("/settings/telemetry/source")
+def telemetry_source():
+    """"你是从哪儿知道 Evo 的"：总览页顶部的问卷，点一个选项或者"跳过"（2026-11-30）。答案跟下一份日活一起发。"""
+    if telemetry.consent() is True and telemetry.set_source(request.form.get("source")):
+        if request.form.get("source") != telemetry.SKIPPED:
+            flash("谢谢！", "ok")
+    return back_to_page()
+
+
+@app.post("/telemetry/activity")
+def telemetry_activity():
+    """Evo 窗口里的页面在后台报的（base.html、看直播页的脚本，每分钟一次、离开页面时一次）：这一页在前台的秒数、
+    是不是刚打开、看直播各平台播了几秒、跳到浏览器去哪个平台看了几次。累加进本机，跟日活一起发（telemetry.add_activity）。
+    没开匿名统计时什么都不记。"""
+    def numbers(field):  # {平台: 数字}，只留看直播页认识的平台（config/watch.json）
+        try:
+            value = json.loads(request.form.get(field) or "{}")
+        except ValueError:
+            return None
+        return {k: v for k, v in value.items() if k in live_status.PLATFORMS} if isinstance(value, dict) else None
+
+    try:
+        seconds = int(request.form.get("seconds") or 0)
+    except ValueError:
+        seconds = 0
+    telemetry.add_activity(page=request.form.get("page"), seconds=seconds, opened=request.form.get("open") == "1",
+                           live=numbers("live"), jump=numbers("jump"))
+    return "", 204
 
 
 @app.post("/settings/send-logs")

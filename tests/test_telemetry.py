@@ -29,14 +29,18 @@ import app_settings
 import evo_usage
 import game_aspect
 import panel_app
+import pc_info
 import storage
 import telemetry
 
 os.environ["no_proxy"] = "127.0.0.1,localhost"  # 电脑上设了代理时，本机的测试服务器也直接连
 KEYS = (telemetry.CONSENT_KEY, telemetry.SINCE_KEY, telemetry.ID_KEY, telemetry.PING_KEY, telemetry.LAST_KEY,
-        telemetry.MISSED_KEY)
-BODY_KEYS = {"id", "version", "matches", "ping"}
+        telemetry.MISSED_KEY, telemetry.DAILY_FROM_KEY, telemetry.DAILY_DONE_KEY, telemetry.SOURCE_KEY)
+BODY_KEYS = {"id", "version", "matches", "ping", "profile"}
 PING_KEYS = {"day", "screen", "game_res", "game_mode", "aspect"}
+PROFILE_KEYS = {"gpu", "cpu", "ram_gb", "refresh", "laptop", "lang", "tz", "recording", "rec_strategy", "paiquan",
+                "autostart", "source"}
+DAILY_KEYS = {"day", "pages", "live", "jump", "hours"}
 MATCH_KEYS = {"k", "day", "version", "mode", "map", "legend", "mates", "mate_stats", "placement", "kills", "assists",
               "knockdowns", "damage", "rp_delta", "tier", "rp_source", "review", "edited", "weapons"}
 USAGE_KEYS = {"k", "day", "version", "minutes", "cpu_core", "memory", "memory_peak"}
@@ -48,11 +52,16 @@ NOW = datetime(2026, 10, 21, 10, 0)
 class Handler(http.server.BaseHTTPRequestHandler):
     requests = []  # 收到的请求：(路径, 内容)
     status = 200
+    new_server = True  # False：老的服务器（不认识 daily，回答里没有 "daily"）
 
     def do_POST(self):  # noqa: N802
         body = self.rfile.read(int(self.headers.get("Content-Length", 0)))
-        self.requests.append((self.path, json.loads(body.decode("utf-8")), self.headers.get("User-Agent")))
-        reply = json.dumps({"ok": self.status == 200}).encode("utf-8")
+        data = json.loads(body.decode("utf-8"))
+        self.requests.append((self.path, data, self.headers.get("User-Agent")))
+        answer = {"ok": self.status == 200}
+        if self.new_server:
+            answer["daily"] = len(data.get("daily", []))
+        reply = json.dumps(answer).encode("utf-8")
         self.send_response(self.status)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(reply)))
@@ -119,8 +128,9 @@ def send_checks(conn):
     keys = {m["k"] for m in sent_matches()}
     out["同意以前结束的局不发，结束不到 1 小时的也先不发"] = keys == {
         telemetry.match_key(body["id"], storage.get_match(conn, i)) for i in (first, second)}
-    out["只发说好的那几项"] = (
-        set(body) == BODY_KEYS and set(body["ping"]) == PING_KEYS and all(set(m) == MATCH_KEYS for m in body["matches"]))
+    out["只发说好的那几项（日活带上电脑和设置 profile；还没有过完的日子，不带使用情况）"] = (
+        set(body) == BODY_KEYS and set(body["ping"]) == PING_KEYS and set(body["profile"]) == PROFILE_KEYS
+        and all(set(m) == MATCH_KEYS for m in body["matches"]))
     text = json.dumps(body, ensure_ascii=False)
     out["游戏名、队友名字和 ID、备注、截图位置都不在里面"] = not any(s in text for s in SECRETS)
     one = next(m for m in body["matches"] if m["legend"] == "恶灵")
@@ -263,6 +273,162 @@ def usage_checks():
     return out
 
 
+def daily_checks(conn):
+    """每天的使用情况、电脑和设置（2026-11-30）：本机按天累加，过完的日子跟下一份日活一起发，服务器说收下了才删。"""
+    out = {}
+    telemetry.set_consent(False)
+    out["没开匿名统计：页面报的时长不记"] = (
+        telemetry.add_activity("overview", 30, True) is False and not telemetry.DAILY_PATH.exists())
+    telemetry.set_consent(True)
+    out["打开匿名统计：从今天起记使用情况"] = app_settings.get(telemetry.DAILY_FROM_KEY) == datetime.now().strftime("%Y-%m-%d")
+    for key, value in ((telemetry.SINCE_KEY, "2026-11-01 00:00:00"), (telemetry.DAILY_FROM_KEY, "2026-11-10"),
+                       (telemetry.PING_KEY, None), (telemetry.MISSED_KEY, None)):
+        app_settings.set_value(key, value)
+    d11, d12 = datetime(2026, 11, 11, 21), datetime(2026, 11, 12, 20)
+    telemetry.add_activity("overview", 300, True, now=d11)
+    telemetry.add_activity("overview", 60, False, now=d11)
+    telemetry.add_activity("esports_watch", 600, True, live={"douyu": 540, "bilibili": 60}, jump={"huya": 1}, now=d11)
+    telemetry.add_activity("hack", 999, True, live={"Bad Key": 5, "douyu": -3, "twitch": True}, jump="huya", now=d11)
+    telemetry.add_activity("settings", 100000, True, now=d12)  # 一次报太多秒：不算秒数，打开次数照记
+    stored = json.loads(telemetry.DAILY_PATH.read_text(encoding="utf-8"))
+    out["本机按天累加：页面 [秒数, 打开次数]、看直播各平台的秒数、跳到浏览器的次数"] = stored.get("2026-11-11") == {
+        "pages": {"overview": [360, 1], "esports_watch": [600, 1]}, "live": {"douyu": 540, "bilibili": 60}, "jump": {"huya": 1}}
+    out["不认识的页面、写法不对的平台、负数和不是数字的不记；一次报太多秒的不算秒数"] = (
+        stored.get("2026-11-12") == {"pages": {"settings": [0, 1]}})
+    ids = [add_match(conn, "2026-11-11 21:30:00", survival_time=1200),  # 开局 21:10
+           add_match(conn, "2026-11-12 00:10:00", survival_time=1500),  # 开局是前一天 23:45
+           add_match(conn, "2026-11-12 20:00:00"),  # 没有存活时间：按结束时间
+           add_match(conn, "2026-11-09 20:00:00", survival_time=600),  # 开始记以前的日子：不发开局时段
+           add_match(conn, "2026-11-13 10:00:00", survival_time=600)]  # 今天：还没过完，不发
+
+    Handler.new_server, Handler.requests[:] = False, []
+    result = telemetry.send(now=datetime(2026, 11, 13, 12))
+    body = Handler.requests[0][1]
+    daily = {d["day"]: d for d in body.get("daily", [])}
+    out["跟今天的日活一起发过完的日子（第一个请求里），一天一份，只有说好的几项"] = (
+        set(daily) == {"2026-11-11", "2026-11-12"} and all(set(d) == DAILY_KEYS for d in daily.values())
+        and "ping" in body and all("daily" not in b for _, b, _ in Handler.requests[1:]))
+    out["开局时段：结束时间减去存活时间，按开局的日期和小时算"] = (
+        daily["2026-11-11"]["hours"] == {"21": 1, "23": 1} and daily["2026-11-12"]["hours"] == {"20": 1})
+    out["使用情况原样发出去（页面名和秒数，看直播只有平台）"] = (
+        daily["2026-11-11"]["live"] == {"douyu": 540, "bilibili": 60} and daily["2026-11-11"]["pages"]["overview"] == [360, 1])
+    text = json.dumps(body, ensure_ascii=False)
+    out["电脑和设置里没有游戏名、ID、路径"] = not any(s in text for s in SECRETS) and "\\\\" not in json.dumps(body["profile"])
+    out["老的服务器（回答里没有 daily）：不算发过，本机的留着"] = (
+        result["ok"] and result["daily"] == 0 and app_settings.get(telemetry.DAILY_DONE_KEY) is None
+        and "2026-11-11" in json.loads(telemetry.DAILY_PATH.read_text(encoding="utf-8")))
+    Handler.requests.clear()
+    telemetry.send(now=datetime(2026, 11, 13, 13))
+    out["今天的日活发过了：使用情况不单独联网"] = not Handler.requests
+
+    Handler.new_server = True
+    result = telemetry.send(now=datetime(2026, 11, 14, 12))
+    days = [d["day"] for _, b, _ in Handler.requests for d in b.get("daily", [])]
+    left = json.loads(telemetry.DAILY_PATH.read_text(encoding="utf-8")) if telemetry.DAILY_PATH.exists() else {}
+    out["第二天、新的服务器：上次没收下的和昨天的一起发，收下了就记下、本机删掉"] = (
+        days == ["2026-11-11", "2026-11-12", "2026-11-13"] and result["daily"] == 3
+        and app_settings.get(telemetry.DAILY_DONE_KEY) == "2026-11-13" and not any(d <= "2026-11-13" for d in left))
+    Handler.requests.clear()
+    telemetry.send(now=datetime(2026, 11, 15, 12))
+    out["收下过的日子不再发"] = all("daily" not in b for _, b, _ in Handler.requests)
+
+    telemetry.set_consent(False)
+    out["关掉匿名统计：本机攒着的使用情况删掉"] = not telemetry.DAILY_PATH.exists()
+    for match_id in ids:
+        storage.delete_match(conn, match_id)
+    return out
+
+
+def profile_checks():
+    """电脑和设置：pc_info 读的配置、游戏语言、时区、几个功能开关、问卷的答案。"""
+    out = {}
+    profile = telemetry.profile_payload()
+    out["电脑和设置：只有说好的几项，内存是档位、刷新率是整数"] = (
+        set(profile) == PROFILE_KEYS and (profile["ram_gb"] is None or profile["ram_gb"] in pc_info.RAM_STEPS)
+        and (profile["refresh"] is None or isinstance(profile["refresh"], int)) and isinstance(profile["tz"], int))
+    out["型号名字整理过（去掉 (R)、(TM)、频率、几核）"] = (
+        pc_info.clean_name("Intel(R) Core(TM) i7-8700 CPU @ 3.20GHz") == "Intel Core i7-8700"
+        and pc_info.clean_name("AMD Ryzen 7 5800X 8-Core Processor   ") == "AMD Ryzen 7 5800X"
+        and pc_info.clean_name("  ") is None)
+    out["内存档位：不超过实际大小的最大一档"] = [pc_info.ram_step(x) for x in (3, 7.8, 16, 20, 31.8, 200)] == [4, 8, 16, 16, 32, 128]
+    out["显卡：专用显存最多的那块（双显卡笔记本选独显）"] = pc_info.main_gpu(
+        [("AMD Radeon(TM) Graphics", 512 << 20), ("NVIDIA GeForce RTX 4060 Laptop GPU", 8 << 30)]) \
+        == "NVIDIA GeForce RTX 4060 Laptop GPU" and pc_info.main_gpu([]) is None
+    logs = storage.DB_PATH.parent / "lang-logs"
+    logs.mkdir(exist_ok=True)
+    (logs / "evo.log").write_text("2026-11-30 20:00:00 游戏语言：简体中文（从大厅认出）\n"
+                                  "2026-11-30 21:00:00 [21:00:00] 游戏语言：繁體中文（从总结页认出）\n", encoding="utf-8")
+    out["自动识别时：游戏语言取日志里最近一次认出的"] = telemetry.detected_language(logs) == "zh-TW"
+    (logs / "evo.log").write_text("没有游戏语言\n", encoding="utf-8")
+    out["日志里没有：返回 None（发 auto）"] = telemetry.detected_language(logs) is None
+    app_settings.set_value("recording_enabled", True)
+    app_settings.set_value("recording_strategy", "乱写的")
+    profile = telemetry.profile_payload()
+    out["录像开着、录制策略（乱写的算 evo）"] = profile["recording"] is True and profile["rec_strategy"] == "evo"
+    app_settings.set_value("recording_enabled", None)
+    app_settings.set_value("recording_strategy", None)
+    for value, want in (("douyin", "douyin"), (telemetry.SKIPPED, None), ("微博", None)):
+        app_settings.set_value(telemetry.SOURCE_KEY, value)
+        out[f"问卷答案 {value}：发 {want}"] = telemetry.profile_payload()["source"] == want
+    out["问卷：只记认识的选项"] = telemetry.set_source("微博") is False and telemetry.set_source("qq") is True
+    app_settings.set_value(telemetry.SOURCE_KEY, None)
+    return out
+
+
+def source_panel_checks():
+    """总览页顶部的问卷、页面报时长的接口和脚本（2026-11-30）。"""
+    out = {}
+    client, token = panel_app.app.test_client(), panel_app.app.config["TOKEN"]
+    in_app = {"User-Agent": "Mozilla/5.0 EvoApp/1.0"}
+
+    def page(url="/", headers=None):
+        return " ".join(client.get(url, headers=headers).get_data(as_text=True).split())
+
+    ask = "你是从哪儿知道 Evo 的？"
+    app_settings.set_value("update_auto", False)
+    app_settings.set_value(telemetry.SOURCE_KEY, None)
+    telemetry.set_consent(False)
+    out["问卷：没开匿名统计的不问（2026-11-30 用户定的）"] = ask not in page()
+    telemetry.set_consent(True)
+    first = page()
+    out["问卷：开了匿名统计、没答过，总览页顶部问；别的页面不问"] = ask in first and ask not in page("/matches")
+    out["问卷：六个选项一样的普通按钮，加一个跳过"] = all(
+        f'<button type="submit" class="btn" name="source" value="{v}">{label}</button>' in first
+        for v, label in panel_app.SOURCE_LABELS) and 'value="skip">跳过</button>' in first and "btn-primary" not in \
+        first.split('id="h-ask-source"')[1].split("</section>")[0]
+    app_settings.set_value(telemetry.CONSENT_KEY, None)
+    out["问卷：前面的提问（匿名统计）还没答时先不问"] = ask not in page() and "愿意发送匿名的对局数据" in page()
+    telemetry.set_consent(True)
+    got = " ".join(client.post("/settings/telemetry/source", data={"token": token, "source": "xiaoheihe", "next": "/"},
+                               follow_redirects=True).get_data(as_text=True).split())
+    out["点了一个选项：记下答案、说谢谢、不再问"] = (
+        app_settings.get(telemetry.SOURCE_KEY) == "xiaoheihe" and "谢谢" in got and ask not in got)
+    app_settings.set_value(telemetry.SOURCE_KEY, None)
+    client.post("/settings/telemetry/source", data={"token": token, "source": "skip", "next": "/"})
+    out["跳过：不再问"] = app_settings.get(telemetry.SOURCE_KEY) == telemetry.SKIPPED and ask not in page()
+    app_settings.set_value(telemetry.SOURCE_KEY, None)
+    client.post("/settings/telemetry/source", data={"token": token, "source": "微博", "next": "/"})
+    out["不认识的答案不记"] = app_settings.get(telemetry.SOURCE_KEY) is None
+    out["问卷没带口令：拒绝"] = client.post("/settings/telemetry/source", data={"source": "qq"}).status_code == 403
+
+    script = "evo-act-page"
+    out["页面时长的脚本：只在 Evo 窗口里、开了匿名统计时有"] = (
+        script in page("/", in_app) and script not in page("/") and '"stats_all"' in page("/stats?view=all", in_app))
+    telemetry.set_consent(False)
+    out["没开匿名统计：Evo 窗口里也没有这段脚本"] = script not in page("/", in_app)
+    telemetry.set_consent(True)
+    telemetry.clear_daily()
+    r = client.post("/telemetry/activity", data={"token": token, "page": "matches", "seconds": "42", "open": "1",
+                                                 "live": json.dumps({"douyu": 30, "youtube": 99}), "jump": "坏的"})
+    stored = json.loads(telemetry.DAILY_PATH.read_text(encoding="utf-8"))
+    today = stored.get(datetime.now().strftime("%Y-%m-%d"), {})
+    out["报时长的接口：记下秒数和打开次数，看直播只认 watch.json 里的平台"] = (
+        r.status_code == 204 and today.get("pages") == {"matches": [42, 1]} and today.get("live") == {"douyu": 30})
+    out["报时长没带口令：拒绝"] = client.post("/telemetry/activity", data={"page": "matches"}).status_code == 403
+    telemetry.set_consent(False)
+    return out
+
+
 def panel_checks(conn):
     out = {}
     client, token = panel_app.app.test_client(), panel_app.app.config["TOKEN"]
@@ -333,7 +499,8 @@ def main():
     panel_app.app.config["DB"] = storage.DB_PATH
     conn = storage.connect()
     try:
-        checks = {**send_checks(conn), **usage_checks(), **panel_checks(conn)}
+        checks = {**send_checks(conn), **usage_checks(), **daily_checks(conn), **profile_checks(),
+                  **source_panel_checks(), **panel_checks(conn)}
     finally:
         conn.close()
         telemetry.STATS_URL = url
@@ -342,6 +509,7 @@ def main():
             app_settings.set_value(key, None)
         app_settings.set_value("update_auto", None)
         telemetry.SENT_PATH.unlink(missing_ok=True)
+        telemetry.DAILY_PATH.unlink(missing_ok=True)
     return report(checks)
 
 
