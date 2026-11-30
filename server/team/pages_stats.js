@@ -195,6 +195,35 @@ function modelTable(title, counts) {
 
 const yesText = ([yes, known]) => (known ? `${share(yes, known)}（${fmt(yes)} / ${fmt(known)} 人）` : "—");
 
+// 一张能展开的卡片：收起时标题、一句话（sub）、前 3 行的小横条（preview，读屏跳过：展开后的 body 里都有）；点一下展开整张
+function peekCard({ title, sub = "", preview = "", body }) {
+  return `<details class="card peek"><summary><h2>${escape(title)}</h2>${sub ? `<span class="peek-sub">${sub}</span>` : ""}
+    ${preview ? `<span class="peek-preview" aria-hidden="true">${preview}</span>` : ""}</summary>
+    <div class="peek-body">${body}</div></details>`;
+}
+
+// 小横条（全是 span：summary 里只能放这种）：[[名字, 数, 右边的字]]，只取前 3 行，按给的先后
+function previewBars(items) {
+  const top = items.slice(0, 3);
+  const max = Math.max(...top.map((x) => x[1]), 0) || 1;
+  return top.map(([name, v, text]) => `<span class="peek-row"><span class="hb-name">${escape(name)}</span>
+    <span class="hb-track">${v > 0 ? `<span class="hb-bar s1" style="width:${((v / max) * 100).toFixed(1)}%"></span>` : ""}</span>
+    <span class="hb-val">${text}</span></span>`).join("");
+}
+
+// 名字长的（显卡）：只写名字和右边的字，名字太长就截断
+function previewText(items) {
+  return items.slice(0, 3).map(([name, text]) => `<span class="peek-row text"><span class="hb-name">${escape(name)}</span>
+    <span class="hb-val">${text}</span></span>`).join("");
+}
+
+// {键: 人数} → [[名字, 人数, "N 人 · X%"]]，人数多的在前（不含并好的"其他"）
+function countItems(counts, label) {
+  const total = Object.values(counts ?? {}).reduce((s, n) => s + n, 0);
+  return Object.entries(counts ?? {}).filter(([k]) => k !== "").sort((a, b) => b[1] - a[1])
+    .map(([k, n]) => [label(k), n, `${fmt(n)} 人 · ${share(n, total)}`]);
+}
+
 function audienceCards(doc, rows, range, yesterday) {
   const used = rows.filter((r) => !r.missing && r.use?.n);
   const latest = Object.keys(doc.days).filter((d) => d <= yesterday && doc.days[d]?.pc?.n).sort().pop()
@@ -205,8 +234,9 @@ function audienceCards(doc, rows, range, yesterday) {
       0.7.6 之后的 Evo 才发，统计服务器部署、玩家更新以后这里才有数。</p></section>`;
   }
   const rangeName = escape(RANGES[range] ?? "");
-  let out = `<div class="stack"><h2>玩家画像</h2><p class="small muted">匿名统计 0.7.6 之后加的几项。各页面、看直播、开局时段是${rangeName}加起来的；
+  const head = `<div class="stack"><h2>玩家画像</h2><p class="small muted">匿名统计 0.7.6 之后加的几项，点一张卡片展开看全部。各页面、看直播、开局时段是${rangeName}加起来的；
     电脑配置、功能开关、语言、时区、来源每人只算一次，是 ${latest ? escape(latest) : "—"}（最近一个有数的整天）发来的。只有人数，看不到任何一个人的。</p></div>`;
+  const cards = [];
   if (used.length) {
     const pages = {};
     const live = {};
@@ -230,51 +260,65 @@ function audienceCards(doc, rows, range, yesterday) {
       (r.use.hours ?? []).forEach((n, h) => { hours[h] += n; });
     }
     // 横条右边只写短的（手机上放得下），别的数在"看数字"的表里
-    const numbers = (head, list) => `<details class="rest"><summary>看数字</summary><div class="table-wrap"><table class="nums">
-      <thead><tr>${head.map((h) => `<th>${h}</th>`).join("")}</tr></thead><tbody>${list.map((cells) => `<tr>${cells.map((c) => `<td>${c}</td>`).join("")}</tr>`).join("")}</tbody></table></div></details>`;
+    const numbers = (cols, list) => `<details class="rest"><summary>看数字</summary><div class="table-wrap"><table class="nums">
+      <thead><tr>${cols.map((h) => `<th>${h}</th>`).join("")}</tr></thead><tbody>${list.map((cells) => `<tr>${cells.map((c) => `<td>${c}</td>`).join("")}</tr>`).join("")}</tbody></table></div></details>`;
     const pageList = Object.entries(pages).sort((a, b) => b[1][0] - a[1][0]);
     const pageTotal = pageList.reduce((s, [, [v]]) => s + v, 0);
-    out += `<section class="card stack"><h2>Evo 窗口里的各页面</h2>
-      <p class="small muted">Evo 窗口在最前面时停在各页面的时间（最小化、在后面不算）。一共 ${hoursText(pageTotal)}，
-        平均每人每天 ${fmt(pageTotal / 60 / people)} 分钟（${fmt(people)} 人次）。打开次数：从别的页面换过来才算一次。</p>
-      ${bars(pageList.map(([k, [s]]) => [PAGE_NAMES[k] ?? k, s, `${hoursText(s)} · ${share(s, pageTotal)}`]), { keep: true })}
-      ${numbers(["页面", "小时", "占比", "打开次数"], pageList.map(([k, [s, opens]]) => [escape(PAGE_NAMES[k] ?? k), hoursText(s), share(s, pageTotal), fmt(opens)]))}</section>`;
+    const pageItems = pageList.map(([k, [s]]) => [PAGE_NAMES[k] ?? k, s, `${hoursText(s)} · ${share(s, pageTotal)}`]);
+    cards.push(peekCard({ title: "Evo 窗口里的各页面", sub: `一共 ${hoursText(pageTotal)}，平均每人每天 ${fmt(pageTotal / 60 / people)} 分钟`,
+      preview: previewBars(pageItems),
+      body: `<p class="small muted">Evo 窗口在最前面时停在各页面的时间（最小化、在后面不算），${fmt(people)} 人次。打开次数：从别的页面换过来才算一次。</p>
+        ${bars(pageItems, { keep: true })}
+        ${numbers(["页面", "小时", "占比", "打开次数"], pageList.map(([k, [s, opens]]) => [escape(PAGE_NAMES[k] ?? k), hoursText(s), share(s, pageTotal), fmt(opens)]))}` }));
     const liveList = Object.entries(live).sort((a, b) => b[1][0] - a[1][0]);
     const liveTotal = liveList.reduce((s, [, [v]]) => s + v, 0);
+    const liveItems = liveList.map(([k, [s]]) => [PLATFORM_NAMES[k] ?? k, s, `${hoursText(s)} · ${share(s, liveTotal)}`]);
     const jumps = Object.entries(jump).sort((a, b) => b[1][0] - a[1][0]);
-    out += `<section class="card stack"><h2>看直播</h2>
-      <p class="small muted">在 Evo 里看直播，各平台播了多久（同一个平台几格一起放只算一份；不记看的是谁）。一共 ${hoursText(liveTotal)}。</p>
-      ${liveTotal ? bars(liveList.map(([k, [s]]) => [PLATFORM_NAMES[k] ?? k, s, `${hoursText(s)} · ${share(s, liveTotal)}`]), { keep: true })
-        + numbers(["平台", "小时", "占比", "人次", "人均分钟"], liveList.map(([k, [s, n]]) => [escape(PLATFORM_NAMES[k] ?? k), hoursText(s), share(s, liveTotal),
-          fmt(n), fmt(s / 60 / n)])) : '<p class="small muted">还没有人在 Evo 里看过直播。</p>'}
-      ${jumps.length ? `<h3>跳到浏览器去看</h3><p class="small muted">点了"去 X 看""发弹幕""送礼物""打开直播间"的次数（虎牙只能这样看）。</p>
-        ${bars(jumps.map(([k, [n, p]]) => [PLATFORM_NAMES[k] ?? k, n, `${fmt(n)} 次 · ${fmt(p)} 人次`]), { keep: true })}` : ""}</section>`;
+    cards.push(peekCard({ title: "看直播", sub: liveTotal ? `在 Evo 里一共看了 ${hoursText(liveTotal)}` : "还没有人在 Evo 里看过直播",
+      preview: previewBars(liveItems),
+      body: `<p class="small muted">在 Evo 里看直播，各平台播了多久（同一个平台几格一起放只算一份；不记看的是谁）。</p>
+        ${liveTotal ? bars(liveItems, { keep: true }) + numbers(["平台", "小时", "占比", "人次", "人均分钟"], liveList.map(([k, [s, n]]) => [escape(PLATFORM_NAMES[k] ?? k),
+          hoursText(s), share(s, liveTotal), fmt(n), fmt(s / 60 / n)])) : ""}
+        ${jumps.length ? `<h3>跳到浏览器去看</h3><p class="small muted">点了"去 X 看""发弹幕""送礼物""打开直播间"的次数（虎牙只能这样看）。</p>
+          ${bars(jumps.map(([k, [n, p]]) => [PLATFORM_NAMES[k] ?? k, n, `${fmt(n)} 次 · ${fmt(p)} 人次`]), { keep: true })}` : ""}` }));
     const games = hours.reduce((s, n) => s + n, 0);
-    out += `<section class="card stack"><h2>开局时段</h2>
-      <p class="small muted">各小时开了几局（玩家电脑上的时间；开局时间 = 结束时间减去存活时间）。一共 ${fmt(games)} 局。</p>
-      ${bars(hours.map((n, h) => [`${String(h).padStart(2, "0")} 点`, n, `${fmt(n)} 局 · ${share(n, games)}`]), { keep: true })}</section>`;
+    const hourItems = hours.map((n, h) => [`${String(h).padStart(2, "0")} 点`, n, `${fmt(n)} 局 · ${share(n, games)}`]);
+    cards.push(peekCard({ title: "开局时段", sub: `一共 ${fmt(games)} 局，最多的几个小时：`,
+      preview: previewBars([...hourItems].sort((a, b) => b[1] - a[1])),
+      body: `<p class="small muted">各小时开了几局（玩家电脑上的时间；开局时间 = 结束时间减去存活时间）。</p>${bars(hourItems, { keep: true })}` }));
   }
   if (pc) {
-    out += `<section class="card stack"><h2>电脑配置</h2>
-      <p class="small muted">${escape(latest)} 发来电脑配置的 ${fmt(pc.n)} 人。显卡是专用显存最多的那块（双显卡笔记本算独显）；内存按档位（16 是 16 GB 到不满 24 GB）。
-        笔记本（有电池）：${yesText(pc.laptop)}。</p>
-      ${modelTable("显卡", pc.gpu)}${modelTable("CPU", pc.cpu)}
-      <h3>内存</h3>${countBars(pc.ram, {}, { keep: true, label: (k) => `${k} GB` })}
-      <h3>主显示器刷新率</h3>${countBars(pc.refresh, {}, { label: (k) => `${k} Hz` })}</section>`;
-    out += `<section class="card stack"><h2>功能开关、语言和时区</h2>
-      <ul class="small">
-        <li>录像开着：${yesText(pc.recording)}</li>
-        <li>绑定了派圈助手：${yesText(pc.paiquan)}</li>
-        <li>开机自启：${yesText(pc.autostart)}</li></ul>
-      ${Object.keys(pc.strategy ?? {}).length ? `<h3>录制策略（录像开着的人）</h3>${countBars(pc.strategy, STRATEGY_NAMES)}` : ""}
-      <h3>游戏语言</h3>${countBars(pc.lang, LANG_NAMES)}
-      <h3>时区</h3>${countBars(pc.tz, {}, { top: 6, label: (k) => tzName(Number(k)) })}</section>`;
+    const gpuTotal = Object.values(pc.gpu ?? {}).reduce((s, n) => s + n, 0);
+    const gpus = Object.entries(pc.gpu ?? {}).filter(([k]) => k !== "").sort((a, b) => b[1] - a[1]);
+    const ramTop = countItems(pc.ram, (k) => `${k} GB`)[0];
+    cards.push(peekCard({ title: "电脑配置",
+      sub: `笔记本 ${pc.laptop?.[1] ? share(pc.laptop[0], pc.laptop[1]) : "—"}${ramTop ? ` · 内存最多的是 ${ramTop[0]}` : ""} · 显卡前三：`,
+      preview: previewText(gpus.map(([k, n]) => [k, `${fmt(n)} 人 · ${share(n, gpuTotal)}`])),
+      body: `<p class="small muted">${escape(latest)} 发来电脑配置的 ${fmt(pc.n)} 人。显卡是专用显存最多的那块（双显卡笔记本算独显）；内存按档位（16 是 16 GB 到不满 24 GB）。
+          笔记本（有电池）：${yesText(pc.laptop)}。</p>
+        ${modelTable("显卡", pc.gpu)}${modelTable("CPU", pc.cpu)}
+        <h3>内存</h3>${countBars(pc.ram, {}, { keep: true, label: (k) => `${k} GB` })}
+        <h3>主显示器刷新率</h3>${countBars(pc.refresh, {}, { label: (k) => `${k} Hz` })}` }));
+    // 开关的小横条按比例画（满格 = 100%），不按三项里最大的那个
+    const flagRows = [["录像开着", pc.recording], ["派圈助手", pc.paiquan], ["开机自启", pc.autostart]]
+      .map(([name, [yes, known] = [0, 0]]) => `<span class="peek-row"><span class="hb-name">${name}</span>
+        <span class="hb-track">${known && yes ? `<span class="hb-bar s1" style="width:${((yes / known) * 100).toFixed(1)}%"></span>` : ""}</span>
+        <span class="hb-val">${known ? share(yes, known) : "—"}</span></span>`).join("");
+    cards.push(peekCard({ title: "功能开关、语言和时区", sub: `${escape(latest)} 发来的 ${fmt(pc.n)} 人`, preview: flagRows,
+      body: `<ul class="small">
+          <li>录像开着：${yesText(pc.recording)}</li>
+          <li>绑定了派圈助手：${yesText(pc.paiquan)}</li>
+          <li>开机自启：${yesText(pc.autostart)}</li></ul>
+        ${Object.keys(pc.strategy ?? {}).length ? `<h3>录制策略（录像开着的人）</h3>${countBars(pc.strategy, STRATEGY_NAMES)}` : ""}
+        <h3>游戏语言</h3>${countBars(pc.lang, LANG_NAMES)}
+        <h3>时区</h3>${countBars(pc.tz, {}, { top: 6, label: (k) => tzName(Number(k)) })}` }));
     const answered = Object.values(pc.source ?? {}).reduce((s, n) => s + n, 0);
-    out += `<section class="card stack"><h2>从哪儿知道 Evo 的</h2>
-      <p class="small muted">总览页顶部问一次（只问开了匿名统计的人，可以跳过）。${escape(latest)} 开着 Evo 的人里答过的 ${fmt(answered)} 人。</p>
-      ${answered ? countBars(pc.source, SOURCE_NAMES, { top: 6 }) : '<p class="small muted">还没有人答。</p>'}</section>`;
+    cards.push(peekCard({ title: "从哪儿知道 Evo 的", sub: answered ? `${escape(latest)} 开着 Evo 的人里答过的 ${fmt(answered)} 人` : "还没有人答",
+      preview: previewBars(countItems(pc.source, (k) => SOURCE_NAMES[k] ?? k)),
+      body: `<p class="small muted">总览页顶部问一次（只问开了匿名统计的人，可以跳过）。${escape(latest)} 开着 Evo 的人里答过的 ${fmt(answered)} 人。</p>
+        ${answered ? countBars(pc.source, SOURCE_NAMES, { top: 6 }) : ""}` }));
   }
-  return out;
+  return `${head}<div class="peek-grid">${cards.join("")}</div>`;
 }
 
 // 段位识别按版本：所选范围里每个版本的排位局、读到段位的局。局数少的版本并成"其他"

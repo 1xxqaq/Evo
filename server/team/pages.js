@@ -282,6 +282,31 @@ details.note > summary .help { color: inherit; opacity: .85; }
 .hb-bar { display: block; height: 100%; min-width: 2px; border-radius: 0 4px 4px 0; }
 .hb-bar.s1 { background: var(--s1); }
 .hb-val { color: var(--muted); }
+/* 数据页"玩家画像"（2026-11-30 用户要的：两列，点一张展开）：收起时标题、一句话、前 3 行的小横条；展开的那张占满两列。
+   用 details：键盘（Tab、回车）、读屏都能用；小横条读屏跳过（aria-hidden），展开后的内容里都有 */
+.peek-grid { display: grid; gap: 16px; grid-template-columns: 1fr; align-items: start; }
+@media (min-width: 720px) { .peek-grid { grid-template-columns: 1fr 1fr; } }
+details.peek { padding: 0; }
+details.peek[open] { grid-column: 1 / -1; }
+details.peek > summary { list-style: none; cursor: pointer; position: relative; display: flex; flex-direction: column; gap: 10px;
+  padding: 20px; border-radius: 10px; transition: background-color .15s; }
+details.peek > summary::-webkit-details-marker { display: none; }
+details.peek > summary::after { content: "展开 ▾" / ""; position: absolute; top: 20px; right: 20px; font-size: 14px; color: var(--muted); }
+details.peek[open] > summary::after { content: "收起 ▴" / ""; }
+details.peek > summary:hover { background: var(--band); }
+details.peek > summary:hover::after { color: var(--text); }
+details.peek > summary:focus-visible { outline: 2px solid var(--s1); outline-offset: -2px; }
+details.peek > summary h2 { margin: 0; padding-right: 5em; }
+.peek-sub { font-size: 14px; color: var(--muted); }
+.peek-preview { display: flex; flex-direction: column; gap: 8px; }
+details.peek[open] .peek-preview { display: none; }
+.peek-row { display: grid; grid-template-columns: 6em 1fr auto; gap: 10px; align-items: center; font-size: 14px; font-variant-numeric: tabular-nums; }
+.peek-row.text { grid-template-columns: minmax(0, 1fr) auto; }
+.peek-row.text .hb-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.peek-body { display: flex; flex-direction: column; gap: 12px; padding: 0 20px 20px; }
+@media (min-width: 720px) { details.peek > summary { padding: 24px; } details.peek > summary::after { top: 24px; right: 24px; }
+  .peek-body { padding: 0 24px 24px; } }
+@media (prefers-reduced-motion: reduce) { details.peek > summary { transition: none; } }
 .table-wrap { overflow-x: auto; }
 table.nums { border-collapse: collapse; width: 100%; font-size: 14px; font-variant-numeric: tabular-nums; }
 table.nums th, table.nums td { padding: 6px 10px; text-align: right; border-bottom: 1px solid var(--row-border); white-space: nowrap; }

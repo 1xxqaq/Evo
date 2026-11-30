@@ -229,16 +229,25 @@ check("段位分布：本赛季、从高到低、八个段位都列、人数和�
   && distPart.indexOf(">猎杀者<") < distPart.indexOf(">钻石<") && distPart.indexOf(">钻石<") < distPart.indexOf(">菜鸟<")
   && distPart.includes("5 人 · 63%") && distPart.includes("0 人 · 0%") && distPart.includes("<td>4（100%）</td>") && distPart.includes("<td>9 人</td>"));
 // 玩家画像（11-30）：使用情况是所选范围加起来的，电脑和设置取最近一个有数的整天（北京时间的昨天 11-19）
-const part = (h2) => page.text.split(`<h2>${h2}</h2>`)[1]?.split("</section>")[0] ?? "";
+// 每张卡片是 <details class="card peek">：取这张卡片标题后面到下一张卡片之前
+const part = (h2) => page.text.split(`<h2>${h2}</h2>`)[1]?.split('<details class="card peek">')[0] ?? "";
 const usedDays = Object.entries(doc().days).filter(([day, x]) => day >= "2026-10-22" && x.use?.n);
 const overviewHours = usedDays.reduce((s, [, x]) => s + (x.use.pages.overview?.[0] ?? 0), 0) / 3600;
 const pc19 = doc().days["2026-11-19"].pc;
 check("玩家画像：写着口径（范围加起来的、每人算一次的是哪天）", page.text.includes("<h2>玩家画像</h2>") && page.text.includes("是 2026-11-19（最近一个有数的整天）"));
+const grid = page.text.split('<div class="peek-grid">')[1] ?? "";
+check("玩家画像两列卡片（11-30 用户要的）：6 张能展开的卡片，默认都收着；收起时有前 3 行的小横条（读屏跳过），展开后是全部",
+  (grid.match(/<details class="card peek">/g) ?? []).length === 6 && !grid.includes('class="card peek" open')
+  && (grid.match(/<span class="peek-preview" aria-hidden="true">/g) ?? []).length === 6
+  && (part("Evo 窗口里的各页面").split('<div class="peek-body">')[0].match(/class="peek-row"/g) ?? []).length === 3
+  && part("Evo 窗口里的各页面").includes('<div class="peek-body">') && part("电脑配置").includes('class="peek-row text"'));
 check("各页面：总览、看比赛直播，小时、占比、打开次数", part("Evo 窗口里的各页面").includes(">总览<") && part("Evo 窗口里的各页面").includes(">看比赛直播<")
   && part("Evo 窗口里的各页面").includes(`${overviewHours.toLocaleString("en-US", { maximumFractionDigits: 1 })} 小时`) && part("Evo 窗口里的各页面").includes("<th>打开次数</th>"));
 check("看直播：斗鱼的时长，跳到浏览器的虎牙", part("看直播").includes(">斗鱼<") && part("看直播").includes("跳到浏览器去看") && part("看直播").includes(">虎牙<"));
-check("开局时段：24 个小时都列、照钟点排", (part("开局时段").match(/<li>/g) ?? []).length === 24
-  && part("开局时段").indexOf(">00 点<") < part("开局时段").indexOf(">21 点<"));
+const hoursBody = part("开局时段").split('<div class="peek-body">')[1] ?? "";
+check("开局时段：展开后 24 个小时都列、照钟点排；收起时先看局数最多的", (hoursBody.match(/<li>/g) ?? []).length === 24
+  && hoursBody.indexOf(">00 点<") < hoursBody.indexOf(">21 点<")
+  && part("开局时段").split('<div class="peek-body">')[0].indexOf(">23 点<") < part("开局时段").split('<div class="peek-body">')[0].indexOf(">21 点<"));
 check("电脑配置：显卡、CPU 的表，内存档位，刷新率，笔记本比例", part("电脑配置").includes("<td>NVIDIA GeForce RTX 4060</td>")
   && part("电脑配置").includes("<td>AMD Ryzen 7 7800X3D</td>") && part("电脑配置").includes(">32 GB<") && part("电脑配置").includes(">165 Hz<")
   && part("电脑配置").includes(`笔记本（有电池）：`) && part("电脑配置").includes(`/ ${pc19.n} 人`));
