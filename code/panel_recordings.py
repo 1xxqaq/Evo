@@ -852,14 +852,15 @@ def recheck():
 
 @bp.post("/settings/recording/strategy")
 def save_strategy():
-    """录制策略：Evo（自己录）/ OBS（用玩家自己的 OBS 录，2026-11-29）。设置页改了就存，存好了页面重新打开（要显示、藏起几项）。"""
+    """录制策略：Evo（内置 OBS 录）/ OBS（用玩家自己的 OBS 录，2026-11-29）。设置页改了就存，存好了页面重新打开（要显示、藏起几项）。"""
     value = request.form.get("strategy")
     if value not in obs_control.STRATEGIES:
         return _done("strategy", "没保存：选项不对，刷新一下页面再试", error=True)
     app_settings.set_value(obs_control.STRATEGY_KEY, value)
-    if value == "obs":  # 这两句 2026-11-29 用户改的
+    if value == "obs":  # 2026-11-29 用户改的说法
         return _done("strategy", "已更改为使用自己的 OBS 软件录制：画质、声音和其他参数请直接在 OBS 里设置", reload=True)
-    return _done("strategy", "已更改为使用 Evo 自研方案录制：从下一局开始", reload=True)
+    # 改回 Evo 只写"已保存"（和别的设置改了就存一样）：原来那句"已更改为使用 Evo 自研方案录制"2026-11-30 用户去掉了（里面是内置 OBS 了）
+    return _done("strategy", "已保存", reload=True)
 
 
 @bp.post("/settings/recording/obs/read")

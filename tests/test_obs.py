@@ -720,10 +720,11 @@ def panel_checks(tmp):
             f"不存旧密码（12-01 玩家 U9FNQT 的便携版 OBS）"] = (
             stale.startswith("status:读到了，已连上 OBS 33.0.1") and "还没打开" not in stale
             and app_settings.get("recording_obs") == {"port": open_obs.port, "password": ""})
-        client.post("/settings/recording/strategy", data={"token": token, "strategy": "evo"}, headers=fetch)
+        to_evo = client.post("/settings/recording/strategy", data={"token": token, "strategy": "evo"}, headers=fetch).get_json()
         back = section(client.get("/settings").get_data(as_text=True))
-        out["改回 Evo：画质那几项回来，OBS 的状态和按钮不见了"] = (
-            'id="rec-size"' in back and "从 OBS 读取" not in back and "画质、声音和其他参数请直接在 OBS 里设置" not in back)
+        out[f"改回 Evo：只写'已保存'（'Evo 自研方案'那句 2026-11-30 用户去掉了，{to_evo}）；画质那几项回来，OBS 的状态和按钮不见了"] = (
+            to_evo == {"ok": True, "text": "已保存", "reload": True}
+            and 'id="rec-size"' in back and "从 OBS 读取" not in back and "画质、声音和其他参数请直接在 OBS 里设置" not in back)
     finally:
         (recorder.find_ffmpeg, obs_control.find_exe, obs_control.running, obs_control.config_path,
          panel_recordings.check_encoders, obs_control.running_exe) = real
