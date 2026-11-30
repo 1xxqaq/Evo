@@ -1,0 +1,675 @@
+"""内置 OBS 录像：录制策略"Evo"的新录法，Evo 带一份精简的 OBS 录（2026-11-30 用户定的，见 docs/录像.md"内置 OBS"）。
+
+站在 OBS 的肩膀上：显卡编码（N 卡、A 卡、Intel）、抓窗口、录声音这些兼容性问题交给 OBS（Evo 自己用 ffmpeg 录时
+A 卡、驱动版本、5060 都踩过坑）。精简版是 tools/obs_lite.py 做的：安装包里 Evo\\obs，源码运行时 dist\\obs。玩家看不到它：
+- 一局开始时：把设置页的画质（分辨率、帧数、编码格式、码率、B 帧）和声音翻译成 OBS 的设置（便携模式，设置在它自己的
+  文件夹里，不碰玩家自己装的 OBS），隐藏启动（没有窗口、没有托盘图标，2026-11-30 实测），让它开始录；打完让它停、关掉它
+  （开着不录也占约 200 MB 内存，启动只要约 1.5 秒）
+- 怎么控制它：不用 OBS 自带的控制接口 obs-websocket（它监听所有网卡，Windows 会弹防火墙窗口，2026-11-30 实测），
+  用 Evo 自己的小插件（tools/obs_evo_control.c，精简版里顶替 obs-websocket）：一条本机命名管道（名字每次随机，
+  启动时放在环境变量 EVO_OBS_PIPE 里），每次连接发一行命令（status / start / stop / size / swap）、收一行 JSON
+- 抓画面只用窗口采集（Windows Graphics Capture）和显示器采集（桌面复制），不用会注入游戏的"游戏采集"（原则 1）。
+  Windows 10 上窗口采集有黄框（recorder.window_capture_has_border），直接用显示器采集；窗口采集抓不到画面时也换成显示器采集。
+  OBS 在显卡上缩放，显示器采集也能缩成 1080p（Evo 自己的桌面复制不能缩放）。
+  注意：OBS 找窗口时会对各个窗口的进程打开一个只能查程序名的句柄（任务管理器也这样，不读内存）；Evo 自己的 ffmpeg 录法是绕开这一步的
+- 编码器：先探一遍这台电脑上的 OBS 能用哪些（启动一次、读它日志里的 Available Encoders，每次运行记录程序探一次），
+  按 config/recording.json 的 obs_encoders 挑。不能先写一个 OBS 用不了的编码器：它启动时会弹"缺少编码器"的窗
+- 声音：只录 Apex（应用音频采集）/ 电脑上所有的声音（桌面音频），麦克风另开；开了麦克风时第 1 条音轨是混好的，原声各一条
+  （麦克风音量在 OBS 里是整个源的音量：混音和麦克风那条都跟着变，Evo 自己录时只改混音里的）
+- 录完：沿用 obs_control.ObsRecording（停下、原样转成 MP4 放进保存位置、写 .json；对局中被停了照常收那段）
+试验阶段的开关：环境变量 EVO_REC_ENGINE=obs 时录制策略"Evo"用内置 OBS 录（match_recording），不设照旧用 ffmpeg（recorder.Recording）。
+"""
+
+import ctypes
+import ctypes.wintypes as wt
+import json
+import os
+import re
+import secrets
+import subprocess
+import threading
+import time
+import uuid
+from datetime import datetime
+from pathlib import Path
+
+import obs_control
+import paths
+import process_info
+import recorder
+
+ENGINE_ENV = "EVO_REC_ENGINE"  # 试验阶段的开关：obs = 录制策略"Evo"用内置 OBS 录
+DIR_ENV = "EVO_OBS_DIR"  # 精简版 OBS 的文件夹（不设时找 Evo\obs、dist\obs）
+PROFILE = COLLECTION = "Evo"
+TEMP_DIR_NAME = "_recording_obs"  # OBS 录的时候文件放在录像文件夹里的这个子文件夹（转成 MP4 以后删掉）
+VIDEO, FALLBACK, GAME_AUDIO, MIC = "游戏画面", "整个屏幕", "游戏声音", "麦克风"  # OBS 里源的名字（日志里看得到）
+START_SECONDS = 20  # 启动 OBS 到开始录最多等多久
+STOP_SECONDS = 30  # 让 OBS 停下、写完文件最多等多久
+STATUS_SECONDS = 5  # 对局中多久问一次 OBS 还在不在录
+PROBE_SECONDS = 25  # 探编码器时等 OBS 启动好最多等多久
+CAPTURE_CHECK_SECONDS = 3  # 开始录以后等窗口采集出画面最多等多久，等不到换成显示器采集
+QUIT_SECONDS = 5  # 结束 OBS 以后等它退出最多等多久
+PIPE_ENV = "EVO_OBS_PIPE"  # 控制插件的命名管道的名字（tools/obs_evo_control.c 读这个环境变量）
+# 内置 OBS 不联网：启动时把代理设成本机一个没人听的端口（OBS 联网用的 libcurl 认这几个环境变量），它自己的更新检查
+# （rtmp-services 的推流平台列表、win-capture 的游戏采集兼容名单，2026-11-30 实测会连 OBS 官网）一下就失败，录像用不着网
+NO_NETWORK_PROXY = "http://127.0.0.1:9"
+PROXY_VARS = ("http_proxy", "https_proxy", "all_proxy", "no_proxy")
+NORMAL_PRIORITY_CLASS, CREATE_NEW_PROCESS_GROUP = 0x20, 0x200
+TRACK_NAMES = recorder.TRACK_TITLES  # 每条音轨的名字（和 Evo 自己录的一样）
+
+_user32 = ctypes.windll.user32
+
+
+def enabled(environ=None):
+    """试验开关开了没有（EVO_REC_ENGINE=obs）。"""
+    return (environ if environ is not None else os.environ).get(ENGINE_ENV, "").strip().lower() == "obs"
+
+
+def find_dir(environ=None):
+    """精简版 OBS 的文件夹（里面有 bin\\64bit\\obs64.exe），找不到返回 None。依次看：环境变量 EVO_OBS_DIR、
+    Evo 旁边的 obs（安装包里）、项目的 dist\\obs（源码运行时，tools/obs_lite.py 做的）。"""
+    environ = environ if environ is not None else os.environ
+    for folder in (environ.get(DIR_ENV), paths.EXE_DIR / "obs", paths.APP_DIR / "dist" / "obs"):
+        if folder and (Path(folder) / "bin" / "64bit" / "obs64.exe").is_file():
+            return Path(folder)
+    return None
+
+
+def exe_path(obs_dir):
+    return Path(obs_dir) / "bin" / "64bit" / "obs64.exe"
+
+
+def config_dir(obs_dir):
+    return Path(obs_dir) / "config" / "obs-studio"  # 便携模式：设置在 OBS 自己的文件夹里
+
+
+# ---------- 编码器 ----------
+
+def family(encoder):
+    """OBS 的编码器名 → 显卡厂家（nvenc / amf / qsv），用来找 config 里的 b_frames、obs_encoder_settings。"""
+    for name in ("nvenc", "amf", "qsv"):
+        if name in encoder:
+            return name
+    return None
+
+
+def parse_encoders(log_text):
+    """OBS 日志里 Available Encoders 下面列的视频编码器（["obs_nvenc_h264_tex", ...]）。"""
+    found, inside = [], False
+    for line in log_text.splitlines():
+        if "Video Encoders:" in line:
+            inside = True
+        elif "Audio Encoders:" in line or "Startup complete" in line:
+            if inside:
+                break
+        elif inside:
+            m = re.search(r"\t- (\S+) \(", line)
+            if m:
+                found.append(m.group(1))
+    return found
+
+
+def pick_encoder(rules, codec, available):
+    """按 config 的 obs_encoders 顺序（NVIDIA > AMD > Intel）挑第一个这台电脑的 OBS 有的。返回 (编码格式, 编码器)；
+    选了 AV1、显卡编不了时改用 H.264（和 Evo 自己录一样，不要整局不录）；一个都没有返回 (codec, None)。"""
+    table = rules.get("obs_encoders", {})
+    for want in (codec, recorder.FALLBACK_CODEC) if codec != recorder.FALLBACK_CODEC else (codec,):
+        for encoder in table.get(want, []):
+            if encoder in available:
+                return want, encoder
+    return codec, None
+
+
+def encoder_settings(rules, encoder, kbps):
+    """recordEncoder.json 的内容：照 Evo 自己录时给 ffmpeg 的（recorder.encoder_args：平均码率、最高 1.5 倍、每 2 秒一个
+    关键帧、B 帧按厂家），再加上 config 的 obs_encoder_settings（码率控制方式、预设）。"""
+    kind = family(encoder)
+    out = dict(rules.get("obs_encoder_settings", {}).get(kind, {}))
+    out.update({"bitrate": int(kbps), "max_bitrate": int(kbps * 1.5), "keyint_sec": int(rules.get("keyframe_seconds", 2)),
+                "bf": int(rules.get("b_frames", {}).get(kind, 0))})
+    return out
+
+
+_probe_lock = threading.Lock()
+_probed = {}  # OBS 的文件夹 → 能用的视频编码器（每次运行记录程序探一次）
+
+
+def available_encoders(obs_dir, log=print, timeout=PROBE_SECONDS):
+    """这台电脑上的内置 OBS 能用哪些视频编码器：用一份只有 x264（一定有）的设置隐藏启动一次，读它日志里列的，关掉。
+    探不出返回 []。记录程序开始时（看到 Apex 启动）在后台先探（warm_up），开局时就不用等。"""
+    key = str(Path(obs_dir).resolve())
+    with _probe_lock:
+        if key in _probed:
+            return _probed[key]
+        write_config(obs_dir, probe_plan())
+        logs = config_dir(obs_dir) / "logs"
+        before = set(logs.glob("*.txt")) if logs.exists() else set()
+        found, text = [], ""
+        try:
+            proc = launch(obs_dir)
+        except OSError as e:
+            log(f"录像：内置 OBS 打不开（{e.strerror or e}）")
+            return []
+        try:
+            deadline = time.monotonic() + timeout
+            while time.monotonic() < deadline and proc.poll() is None:
+                time.sleep(0.1)
+                new = sorted(set(logs.glob("*.txt")) - before) if logs.exists() else []
+                if new:
+                    text = new[-1].read_text(encoding="utf-8", errors="replace")
+                    if "Startup complete" in text:
+                        found = parse_encoders(text)
+                        break
+        finally:
+            quit_obs(proc)
+        if not found:
+            log("录像：没探出内置 OBS 能用的编码器" + ("（OBS 没启动好）" if "Startup complete" not in text else ""))
+        _probed[key] = found
+        return found
+
+
+def warm_up(log=print):
+    """记录程序开始时在后台探编码器（找不到内置 OBS 就什么都不做）。"""
+    obs_dir = find_dir()
+    if obs_dir is not None:
+        available_encoders(obs_dir, log=log)
+
+
+# ---------- 抓画面 ----------
+
+def window_spec(title, cls, exe):
+    """OBS 认窗口的写法 "标题:类名:程序名"，里面的 # 和 : 要换成 #22、#3A（OBS window-helpers.c 的规矩）。"""
+    def esc(text):
+        return (text or "").replace("#", "#22").replace(":", "#3A")
+    return f"{esc(title)}:{esc(cls)}:{esc(exe)}"
+
+
+def window_info(hwnd):
+    """(标题, 类名, 内容区的宽, 高)：只问 Windows 窗口的事，不打开游戏进程（原则 1）。内容区按真实像素（不受缩放比例影响）。"""
+    title, cls = ctypes.create_unicode_buffer(256), ctypes.create_unicode_buffer(256)
+    _user32.GetWindowTextW(hwnd, title, 256)
+    _user32.GetClassNameW(hwnd, cls, 256)
+    rect = wt.RECT()
+    old = None
+    try:
+        old = _user32.SetThreadDpiAwarenessContext(ctypes.c_void_p(-4))  # 按每个显示器的真实像素量
+    except AttributeError:
+        pass
+    try:
+        _user32.GetClientRect(hwnd, ctypes.byref(rect))
+    finally:
+        if old:
+            _user32.SetThreadDpiAwarenessContext(old)
+    return title.value, cls.value, rect.right - rect.left, rect.bottom - rect.top
+
+
+class DISPLAY_DEVICEW(ctypes.Structure):
+    _fields_ = [("cb", wt.DWORD), ("DeviceName", wt.WCHAR * 32), ("DeviceString", wt.WCHAR * 128),
+                ("StateFlags", wt.DWORD), ("DeviceID", wt.WCHAR * 128), ("DeviceKey", wt.WCHAR * 128)]
+
+
+class DEVMODEW(ctypes.Structure):
+    _fields_ = [("dmDeviceName", wt.WCHAR * 32), ("dmSpecVersion", wt.WORD), ("dmDriverVersion", wt.WORD),
+                ("dmSize", wt.WORD), ("dmDriverExtra", wt.WORD), ("dmFields", wt.DWORD), ("dmPositionX", wt.LONG),
+                ("dmPositionY", wt.LONG), ("dmDisplayOrientation", wt.DWORD), ("dmDisplayFixedOutput", wt.DWORD),
+                ("dmColor", ctypes.c_short), ("dmDuplex", ctypes.c_short), ("dmYResolution", ctypes.c_short),
+                ("dmTTOption", ctypes.c_short), ("dmCollate", ctypes.c_short), ("dmFormName", wt.WCHAR * 32),
+                ("dmLogPixels", wt.WORD), ("dmBitsPerPel", wt.DWORD), ("dmPelsWidth", wt.DWORD),
+                ("dmPelsHeight", wt.DWORD), ("dmDisplayFlags", wt.DWORD), ("dmDisplayFrequency", wt.DWORD),
+                ("rest", ctypes.c_byte * 64)]
+
+
+def primary_monitor():
+    """主显示器：(OBS 显示器采集用的编号（设备接口名，"\\\\?\\DISPLAY#…"）, 宽, 高)，按真实像素。找不到返回 (None, None, None)。
+    Evo 只截主显示器（Apex 开在副屏上记不到），录像也录主显示器。"""
+    adapter = DISPLAY_DEVICEW()
+    adapter.cb = ctypes.sizeof(adapter)
+    i = 0
+    while _user32.EnumDisplayDevicesW(None, i, ctypes.byref(adapter), 0):
+        i += 1
+        if not adapter.StateFlags & 0x4:  # DISPLAY_DEVICE_PRIMARY_DEVICE
+            continue
+        monitor = DISPLAY_DEVICEW()
+        monitor.cb = ctypes.sizeof(monitor)
+        mode = DEVMODEW()
+        mode.dmSize = ctypes.sizeof(DEVMODEW) - 64
+        width = height = None
+        if _user32.EnumDisplaySettingsW(adapter.DeviceName, -1, ctypes.byref(mode)):  # ENUM_CURRENT_SETTINGS
+            width, height = mode.dmPelsWidth, mode.dmPelsHeight
+        if _user32.EnumDisplayDevicesW(adapter.DeviceName, 0, ctypes.byref(monitor), 1):  # EDD_GET_DEVICE_INTERFACE_NAME
+            return monitor.DeviceID or None, width, height
+        return None, width, height
+    return None, None, None
+
+
+# ---------- 写 OBS 的设置 ----------
+
+def probe_plan():
+    """探编码器用的设置：空场景、x264（obs-x264 一定在，不会弹"缺少编码器"）。"""
+    return {"canvas": (1280, 720), "output": (1280, 720), "fps": 30, "encoder": "obs_x264", "encoder_settings": {},
+            "rec_dir": None, "tracks": 1, "track_names": {}, "sources": []}
+
+
+def even(n):
+    return max(2, int(n) // 2 * 2)
+
+
+def write_config(obs_dir, plan):
+    """按 plan 写精简版 OBS 的设置（便携模式，都在 OBS 自己的文件夹里）：配置文件 Evo（画面、输出、编码器）、
+    场景集合 Evo（源）、界面（不弹首次设置向导、关的时候不问、不放托盘图标）。"""
+    conf = config_dir(obs_dir)
+    profile, scenes = conf / "basic" / "profiles" / PROFILE, conf / "basic" / "scenes"
+    for folder in (profile, scenes):
+        folder.mkdir(parents=True, exist_ok=True)
+    (conf / "user.ini").write_text("[General]\nFirstRun=true\nConfirmOnExit=false\n\n[BasicWindow]\n"
+                                   "SysTrayEnabled=false\nSysTrayWhenStarted=false\nPreviewEnabled=false\n", encoding="utf-8")
+    (conf / "global.ini").write_text("[General]\nEnableAutoUpdates=false\nMaxLogs=5\nProcessPriority=Normal\n",
+                                     encoding="utf-8")
+    (cw, ch), (ow, oh) = plan["canvas"], plan["output"]
+    rec_dir = str(plan["rec_dir"] or conf).replace("\\", "\\\\")
+    names = "".join(f"Track{i}Name={name}\n" for i, name in sorted(plan["track_names"].items()))
+    (profile / "basic.ini").write_text(f"""[General]
+Name={PROFILE}
+
+[Video]
+BaseCX={cw}
+BaseCY={ch}
+OutputCX={ow}
+OutputCY={oh}
+FPSType=1
+FPSInt={plan['fps']}
+ScaleType=bicubic
+ColorFormat=NV12
+ColorSpace=709
+ColorRange=Partial
+
+[Audio]
+SampleRate=48000
+ChannelSetup=Stereo
+
+[Output]
+Mode=Advanced
+FilenameFormatting=%CCYY-%MM-%DD %hh-%mm-%ss
+
+[AdvOut]
+RecType=Standard
+RecFilePath={rec_dir}
+RecFormat2=hybrid_mp4
+RecEncoder={plan['encoder']}
+RecAudioEncoder=ffmpeg_aac
+RecTracks={plan['tracks']}
+RecUseRescale=false
+Track1Bitrate=160
+Track2Bitrate=160
+Track3Bitrate=160
+{names}""", encoding="utf-8")
+    (profile / "recordEncoder.json").write_text(json.dumps(plan["encoder_settings"]), encoding="utf-8")
+    sources, items = [], []
+    for n, src in enumerate(plan["sources"], 1):
+        sid = str(uuid.uuid4())
+        sources.append({"id": src["kind"], "versioned_id": src["kind"], "name": src["name"], "uuid": sid,
+                        "settings": src["settings"], "enabled": True, "mixers": src.get("mixers", 0),
+                        "volume": src.get("volume", 1.0), "muted": False})
+        item = {"name": src["name"], "source_uuid": sid, "visible": src.get("visible", True), "locked": True, "id": n}
+        if src.get("video"):  # 画面等比放进画布（多出来的留黑边），在显卡上用双三次缩放（和 Evo 自己录一样）
+            item.update({"pos": {"x": 0.0, "y": 0.0}, "scale": {"x": 1.0, "y": 1.0}, "align": 5, "bounds_type": 2,
+                         "bounds_align": 0, "bounds": {"x": float(cw), "y": float(ch)}, "scale_filter": 2})
+        items.append(item)
+    sources.append({"id": "scene", "versioned_id": "scene", "name": COLLECTION, "uuid": str(uuid.uuid4()),
+                    "settings": {"id_counter": len(items), "custom_size": False, "items": items}})
+    scene = {"name": COLLECTION, "current_scene": COLLECTION, "current_program_scene": COLLECTION,
+             "scene_order": [{"name": COLLECTION}], "sources": sources, "transitions": [],
+             "current_transition": "Fade", "transition_duration": 300}
+    (scenes / f"{COLLECTION}.json").write_text(json.dumps(scene, ensure_ascii=False, indent=1), encoding="utf-8")
+
+
+def make_plan(rules, options, encoder, capture, rec_dir):
+    """把 Evo 的设置（recorder.Options）翻译成 OBS 的：
+    capture = {"mode": "window" / "monitor", "spec": 窗口的写法, "size": 窗口内容区或主显示器的 (宽, 高),
+               "monitor_id": 主显示器的编号}。返回 write_config 用的 plan（还带着给 .json 用的码率、音轨）。"""
+    box = rules["sizes"].get(options.size)
+    canvas = (even(box[0]), even(box[1])) if box else (even(capture["size"][0]), even(capture["size"][1]))
+    bps = recorder.bitrate(rules, *canvas, options.fps, options.codec, options.quality, options.kbps)
+    display = {"kind": "monitor_capture", "name": FALLBACK, "video": True,
+               "settings": {"monitor_id": capture.get("monitor_id") or "", "method": 1, "capture_cursor": False}}
+    if capture["mode"] == "window":  # 窗口采集为主，显示器采集先藏着：窗口抓不到画面时换过去
+        sources = [{"kind": "window_capture", "name": VIDEO, "video": True,
+                    "settings": {"window": capture["spec"], "method": 2, "priority": 2, "cursor": False,
+                                 "client_area": True}},
+                   {**display, "visible": False}]
+    else:
+        sources = [display]
+    sound = None
+    if options.audio and rules.get("audio", True):
+        if options.audio_source == "system":
+            sound = ("system", {"kind": "wasapi_output_capture", "name": GAME_AUDIO, "settings": {"device_id": "default"}})
+        elif capture.get("spec"):
+            sound = ("game", {"kind": "wasapi_process_output_capture", "name": GAME_AUDIO,
+                              "settings": {"window": capture["spec"], "priority": 2}})
+    mic = {"kind": "wasapi_input_capture", "name": MIC, "settings": {"device_id": "default"},
+           "volume": options.mic_volume / 100} if options.audio and options.mic else None
+    tracks, names = [], {}
+    if sound and mic:  # 第 1 条混好的，后面原声各一条（和 Evo 自己录一样）
+        tracks = ["mix", sound[0], "mic"]
+        sources += [{**sound[1], "mixers": 1 | 2}, {**mic, "mixers": 1 | 4}]
+    elif sound or mic:
+        one = sound or ("mic", mic)
+        tracks = [one[0]]
+        sources.append({**one[1], "mixers": 1})
+    names = {i: TRACK_NAMES.get(t, t) for i, t in enumerate(tracks, 1)}
+    return {"canvas": canvas, "output": canvas, "fps": options.fps, "encoder": encoder,
+            "encoder_settings": encoder_settings(rules, encoder, bps / 1000), "rec_dir": rec_dir,
+            "tracks": (1 << max(1, len(tracks))) - 1, "track_names": names, "sources": sources,
+            "bitrate": bps, "audio_tracks": tracks}
+
+
+# ---------- 启动、关掉 OBS ----------
+
+def launch_env(pipe=None, environ=None):
+    """启动内置 OBS 用的环境变量：Evo 的照抄，代理换成不通的（不联网），带上控制插件的管道名（没有就不带）。"""
+    environ = environ if environ is not None else os.environ
+    env = {k: v for k, v in environ.items() if k != PIPE_ENV and k.lower() not in PROXY_VARS}
+    env.update({"http_proxy": NO_NETWORK_PROXY, "https_proxy": NO_NETWORK_PROXY, "all_proxy": NO_NETWORK_PROXY})
+    if pipe:
+        env[PIPE_ENV] = pipe
+    return env
+
+
+def launch(obs_dir, pipe=None):
+    """隐藏启动精简版 OBS（没有窗口：托盘图标关着、启动时让 Windows 藏起来，2026-11-30 实测）。pipe：控制插件开的命名管道
+    的名字（不给就不开，探编码器时）。优先级"正常"（记录程序是"低于正常"，子进程默认跟着低，会掉帧）；
+    放进作业对象：Evo 崩了、被结束，OBS 也跟着退。"""
+    exe = exe_path(obs_dir)
+    info = subprocess.STARTUPINFO()
+    info.dwFlags |= subprocess.STARTF_USESHOWWINDOW
+    info.wShowWindow = 0  # SW_HIDE
+    env = launch_env(pipe)
+    proc = subprocess.Popen([str(exe), "--portable", "--multi", "--disable-updater", "--disable-shutdown-check",
+                             "--disable-missing-files-check", "--profile", PROFILE, "--collection", COLLECTION],
+                            cwd=str(exe.parent), startupinfo=info, creationflags=CREATE_NEW_PROCESS_GROUP | NORMAL_PRIORITY_CLASS,
+                            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=env)
+    process_info.kill_with_me(proc)
+    return proc
+
+
+class PipeError(Exception):
+    """连不上控制插件的管道、回答不对。"""
+
+
+def pipe_request(pipe, command, timeout=2.0):
+    """给控制插件发一行命令，收一行 JSON（dict）。管道还没开（OBS 刚启动）、正忙时 timeout 秒内再试；
+    连上了却一直不回（OBS 卡住、崩了在等人点崩溃提示）也只等到 timeout，不跟着卡死（读写在另一个线程里做）。"""
+    path = rf"\\.\pipe\{pipe}"
+    deadline = time.monotonic() + timeout
+    box = {}
+
+    def talk():
+        while True:
+            try:
+                with open(path, "r+b", buffering=0) as f:
+                    f.write((command + "\n").encode("utf-8"))
+                    data = b""
+                    while not data.endswith(b"\n"):
+                        chunk = f.read(4096)
+                        if not chunk:
+                            break
+                        data += chunk
+                box["data"] = data
+                return
+            except OSError as e:
+                if time.monotonic() >= deadline:
+                    box["error"] = e
+                    return
+                time.sleep(0.05)
+
+    worker = threading.Thread(target=talk, name="内置 OBS 的管道", daemon=True)
+    worker.start()
+    worker.join(max(0.1, deadline - time.monotonic()) + 0.5)
+    if "data" in box:
+        try:
+            return json.loads(box["data"].decode("utf-8"))
+        except ValueError:
+            raise PipeError(f"内置 OBS 的回答不对（{box['data'][:80]!r}）") from None
+    if "error" in box:
+        raise PipeError(f"连不上内置 OBS（{box['error'].strerror or box['error']}）")
+    raise PipeError("内置 OBS 没有回答")
+
+
+def windows_of(pid, visible_only=False):
+    """pid 这个进程的顶层窗口。"""
+    found = []
+
+    @ctypes.WINFUNCTYPE(wt.BOOL, wt.HWND, wt.LPARAM)
+    def visit(hwnd, _):
+        owner = wt.DWORD()
+        _user32.GetWindowThreadProcessId(hwnd, ctypes.byref(owner))
+        if owner.value == pid and (not visible_only or _user32.IsWindowVisible(hwnd)):
+            found.append(hwnd)
+        return True
+    _user32.EnumWindows(visit, 0)
+    return found
+
+
+def quit_obs(proc, wait=QUIT_SECONDS):
+    """关掉 OBS：结束它的进程。只在不录的时候关（录好的文件已经写完）：给隐藏的 OBS 发"关闭窗口"它不理
+    （2026-11-30 实测：5 秒也不退），正在录时它还会把主窗口亮出来问"确定退出吗"；启动参数 --disable-shutdown-check
+    让它下次启动时不因为上次没正常退出而问要不要进安全模式。"""
+    if proc is None or proc.poll() is not None:
+        return
+    proc.kill()
+    try:
+        proc.wait(wait)
+    except subprocess.TimeoutExpired:
+        pass
+
+
+# ---------- 录一局 ----------
+
+class EmbeddedRecording(obs_control.ObsRecording):
+    """用内置 OBS 录一局，用法和 recorder.Recording 一样（start / poll / mark / hud_change / finish / abort）。
+    记事件、转 MP4、写 .json 沿用 obs_control.ObsRecording；开始、停止、问状态走控制插件的管道（不用 obs-websocket）。"""
+
+    LABEL = "内置 OBS"
+
+    def __init__(self, ffmpeg, options, out_dir, log=print, rules=None, obs_dir=None, clock=time.time,
+                 find_pid_name=None):
+        super().__init__(ffmpeg, options, out_dir, log=log, rules=rules, settings={}, clock=clock)
+        self.rules = rules or recorder.load_rules()
+        self.obs_dir = Path(obs_dir) if obs_dir else find_dir()
+        self.proc = None
+        self.pipe = None
+        self.plan = None
+        self.capture_mode = None
+        self.rec_dir = self.out_dir / TEMP_DIR_NAME
+        self.find_pid_name = find_pid_name or _process_name
+
+    # ---------- 开始 ----------
+
+    def start(self, apex_pid=None):
+        if not self.ffmpeg:
+            raise recorder.RecordingUnavailable("找不到录像要用的组件（ffmpeg，录完转 MP4 要用）")
+        if self.obs_dir is None:
+            raise recorder.RecordingUnavailable("找不到内置的 OBS（Evo\\obs）：重新安装 Evo 试试")
+        opts = self.options
+        available = available_encoders(self.obs_dir, log=self.log)
+        codec, encoder = pick_encoder(self.rules, opts.codec, available)
+        if encoder is None:
+            raise recorder.RecordingUnavailable(
+                "这台电脑上没有能用的显卡硬件编码器（内置 OBS 找到的：" + (", ".join(available) or "一个都没有") + "）")
+        if codec != opts.codec:
+            self.log(f"录像：这台电脑编不了 {opts.codec}，改用 {codec}")
+            opts.codec = codec
+        capture = self._capture(apex_pid)
+        self.rec_dir.mkdir(parents=True, exist_ok=True)
+        self.plan = make_plan(self.rules, opts, encoder, capture, self.rec_dir)
+        self.encoder, self.capture_mode = encoder, capture["mode"]
+        write_config(self.obs_dir, self.plan)
+        self.pipe = f"evo-obs-{os.getpid()}-{secrets.token_hex(8)}"
+        logs = config_dir(self.obs_dir) / "logs"
+        before = set(logs.glob("*.txt")) if logs.exists() else set()
+        try:
+            self.proc = launch(self.obs_dir, self.pipe)
+        except OSError as e:
+            raise recorder.RecordingUnavailable(f"内置 OBS 打不开（{e.strerror or e}）") from None
+        try:
+            status = self._begin()
+        except recorder.RecordingUnavailable:
+            quit_obs(self.proc)
+            raise
+        self.t0 = status["started_at"]  # 控制插件记的开始录的时刻（Unix 时间，和 time.time 同一个钟）
+        self.version = self._version(logs, before)
+        self.started = datetime.now()
+        self.size = tuple(self.plan["output"])
+        self._next_status = time.monotonic() + STATUS_SECONDS
+        if self.capture_mode == "window":
+            self._check_window()
+        self.log(self.start_text(self.plan["fps"]))
+
+    def _ask(self, command, timeout=2.0):
+        return pipe_request(self.pipe, command, timeout)
+
+    def _begin(self):
+        """等 OBS 加载完，让它开始录，等到真的开始了（控制插件记下了开始的时刻）。返回那时的状态。"""
+        deadline = time.monotonic() + START_SECONDS
+        status, asked = {}, None
+        while time.monotonic() < deadline:
+            if self.proc.poll() is not None:
+                raise recorder.RecordingUnavailable("内置 OBS 启动以后马上退出了")
+            try:
+                status = self._ask("status", timeout=1)
+            except PipeError:
+                time.sleep(0.1)
+                continue
+            if status.get("active") and status.get("started_at"):
+                return status
+            if status.get("ready") and (asked is None or time.monotonic() - asked > 3):  # 3 秒还没开始就再说一次
+                self._ask("start")
+                asked = time.monotonic()
+            time.sleep(0.1)
+        why = "没加载完" if not status.get("ready") else "没有开始录"
+        raise recorder.RecordingUnavailable(f"内置 OBS {START_SECONDS} 秒内{why}")
+
+    def _version(self, logs, before):
+        """这次启动的 OBS 日志里写的版本（"33.0.1"）。"""
+        try:
+            new = sorted(set(logs.glob("*.txt")) - before)
+            m = re.search(r"OBS (\d+\.\d+\.\d+)", new[-1].read_text(encoding="utf-8", errors="replace")) if new else None
+            return m.group(1) if m else ""
+        except OSError:
+            return ""
+
+    def _capture(self, apex_pid):
+        """抓哪里：Apex 的窗口（窗口采集）；Windows 10（有黄框）、找不到窗口时录主显示器（显示器采集）。"""
+        monitor_id, mw, mh = primary_monitor()
+        hwnd = recorder.find_window(apex_pid) if self.options.source == "window" else None
+        spec = None
+        if hwnd:
+            title, cls, w, h = window_info(hwnd)
+            spec = window_spec(title, cls, self.find_pid_name(apex_pid) or "")  # 声音只录 Apex 时也要认这个窗口
+            if recorder.window_capture_has_border():
+                self.log("录像：Windows 10 只抓游戏窗口时屏幕上会有一圈黄框（系统画的，关不掉），改录整个主显示器")
+            elif w > 0 and h > 0:
+                return {"mode": "window", "spec": spec, "size": (w, h), "monitor_id": monitor_id}
+            else:
+                self.log("录像：游戏窗口现在没有大小（最小化了？），改录整个主显示器")
+        elif self.options.source == "window":
+            self.log("录像：找不到游戏的窗口，改录整个主显示器")
+        return {"mode": "monitor", "spec": spec, "size": (mw or 1920, mh or 1080), "monitor_id": monitor_id}
+
+    def _check_window(self):
+        """窗口采集出画面了没有（源的宽度不是 0）；等不到换成显示器采集（藏着的那个），录像不要整局黑屏。"""
+        try:
+            deadline = time.monotonic() + CAPTURE_CHECK_SECONDS
+            while time.monotonic() < deadline:
+                if self._ask(f"size {VIDEO}").get("width"):
+                    return
+                time.sleep(0.25)
+            if self._ask(f"swap {COLLECTION} {VIDEO} {FALLBACK}").get("ok"):
+                self.capture_mode = "monitor"
+                self.log("录像：只抓游戏窗口抓不到画面，改录整个主显示器")
+        except PipeError as e:
+            self.log(f"录像：看不出窗口采集有没有画面（{e}），照旧录")
+
+    def start_text(self, fps):
+        where = "只抓游戏窗口" if self.capture_mode == "window" else "整个主显示器"
+        bf = self.plan["encoder_settings"].get("bf")
+        sounds = "和".join(TRACK_NAMES.get(t, t) for t in self.plan["audio_tracks"] if t != "mix")
+        return (f"录像：开始（内置 OBS {self.version}，{where}，{self.size[0]}×{self.size[1]} {fps:g} 帧，{self.encoder}，"
+                f"{self.plan['bitrate'] / 1e6:.0f} Mbps，{f'B 帧 {bf}' if bf else '不开 B 帧'}{'，录' + sounds if sounds else ''}）")
+
+    def meta_extra(self):
+        """写进 .json 的（和 Evo 自己录的一样的几项，录像页、剪高光用）。"""
+        tracks = self.plan["audio_tracks"] if self.plan else []
+        return {"options": {"source": "window" if self.capture_mode == "window" else "desktop", "engine": "obs"},
+                "encoder": self.encoder, "b_frames": (self.plan or {}).get("encoder_settings", {}).get("bf"),
+                "bitrate": (self.plan or {}).get("bitrate"), "audio": {"tracks": tracks} if tracks else None,
+                "obs": {"embedded": True}}
+
+    # ---------- 对局中、停下 ----------
+
+    def poll(self):
+        """对局中每秒一次：每 STATUS_SECONDS 秒问一次 OBS 还在不在录。不在录了（OBS 崩了、编码出错停了）只说一次，
+        录到的那段照常收（和玩家在自己的 OBS 里停了一样）。"""
+        if self.proc is None or self.lost or time.monotonic() < self._next_status:
+            return
+        self._next_status = time.monotonic() + STATUS_SECONDS
+        try:
+            status = self._ask("status")
+        except PipeError as e:
+            status = {}
+            why = "内置 OBS 退出了" if self.proc.poll() is not None else str(e)
+            quit_obs(self.proc)  # 卡住了、崩了在等人点提示：结束它（提示框跟着没了，不挡游戏）
+        else:
+            why = "内置 OBS 自己停了"
+        if not status.get("active"):
+            self.lost = True
+            self.lost_path = Path(status["path"]) if status.get("path") else self._newest_file()
+            self.log(f"录像：OBS 不录了（{why}），这一局后面的录不到" + ("，录到的那段照常存" if self.lost_path else ""))
+
+    def _newest_file(self):
+        files = [p for p in self.rec_dir.glob("*") if p.is_file()] if self.rec_dir.exists() else []
+        return max(files, key=lambda p: p.stat().st_mtime) if files else None
+
+    def _stop(self):
+        """让 OBS 停下、等它写完文件（控制插件说停了、文件大小不再变），关掉 OBS，返回录好的文件。"""
+        if self.proc is None:
+            return None
+        path = self.lost_path if self.lost else None
+        if not self.lost:
+            try:
+                self._ask("stop")
+                deadline = time.monotonic() + STOP_SECONDS
+                while time.monotonic() < deadline:
+                    status = self._ask("status")
+                    if not status.get("active") and status.get("stopped_at"):
+                        path = Path(status["path"]) if status.get("path") else None
+                        break
+                    time.sleep(0.1)
+                else:
+                    self.log(f"录像：内置 OBS {STOP_SECONDS} 秒还没停下")
+            except PipeError as e:
+                self.log(f"录像：让内置 OBS 停下时出错（{e}）")
+        path = path or self._newest_file()
+        if path is not None:
+            last, steady = -1, 0
+            for _ in range(30):
+                try:
+                    size = path.stat().st_size
+                except OSError:
+                    break
+                steady = steady + 1 if size == last else 0
+                if steady >= 2:
+                    break
+                last = size
+                time.sleep(0.1)
+        quit_obs(self.proc)
+        self.proc = None
+        return path
+
+
+def _process_name(pid):
+    """进程号 → 程序名（r5apex_dx12.exe），从进程列表里找，不打开那个进程（原则 1）。"""
+    if not pid:
+        return None
+    import game_detect
+    return next((name for p, name in game_detect.processes() if p == pid), None)

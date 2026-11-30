@@ -496,6 +496,7 @@ class ObsRecording:
 
     STATUS_SECONDS = 5  # 对局中多久问一次 OBS 还在不在录
     START_SECONDS = 15  # 让 OBS 开始以后等它真的开始录多久
+    LABEL = "OBS"  # 日志里"存好了 …（OBS 录的…）"：内置 OBS（obs_engine.EmbeddedRecording）写"内置 OBS"
     # OBS 的设置窗口开着时，"开始录"它收下了（回答成功）、但不开始，也不说为什么（2026-11-29 用户打游戏时碰到：
     # Evo 等了 15 秒报"超时"，OBS 的日志里那时正好在改设置）
     NOT_STARTED = "OBS 没有开始录：OBS 的设置窗口开着时开始不了，关掉它就好"
@@ -549,7 +550,15 @@ class ObsRecording:
         self.size = (video.get("outputWidth"), video.get("outputHeight"))
         fps = (video.get("fpsNumerator") or 0) / (video.get("fpsDenominator") or 1)
         self._next_status = time.monotonic() + self.STATUS_SECONDS
-        self.log(f"录像：开始（用 OBS {self.version} 录，{self.size[0]}×{self.size[1]} {fps:g} 帧，画质照 OBS 里的设置）")
+        self.log(self.start_text(fps))
+
+    def start_text(self, fps):
+        """开始录时日志里那一行（内置 OBS 换成写自己的画质）。"""
+        return f"录像：开始（用 OBS {self.version} 录，{self.size[0]}×{self.size[1]} {fps:g} 帧，画质照 OBS 里的设置）"
+
+    def meta_extra(self):
+        """.json 里要换掉、补上的几项（内置 OBS 写上编码器、码率、音轨；obs 那一项合并进去）。"""
+        return {}
 
     def since_t0(self):
         return self.clock() - self.t0
@@ -624,6 +633,10 @@ class ObsRecording:
         if source is None or not source.is_file():
             self.log("录像：OBS 没有交出录好的文件" + (f"（{source}）" if source else ""))
             return None
+        if source.stat().st_size == 0:  # 刚开始录 OBS 就没了（它每隔几秒才往文件里写一次）：什么都没录到，空文件删掉
+            source.unlink(missing_ok=True)
+            self.log("录像：OBS 什么都没录到（刚开始录就停了）")
+            return None
         info = info or {}
         label = "_".join(recorder.safe_name(info[k]) for k in ("mode", "legend") if info.get(k))
         folder = self.out_dir / self.started.strftime("%Y-%m")
@@ -650,6 +663,9 @@ class ObsRecording:
             "size": list(self.size) if self.size and all(self.size) else None, "bitrate": None, "parts": 1, "audio": None,
             "obs": {"version": self.version, "file": source.name},
         }
+        extra = dict(self.meta_extra())
+        meta["obs"].update(extra.pop("obs", {}))
+        meta.update(extra)
         meta["duration"] = round(recorder.mp4_duration(out) or 0, 2)
         if self.lost and meta["duration"]:  # OBS 中途停了：文件只到那一刻，后面的事件、界面变化不要
             meta["events"] = [e for e in meta["events"] if e["t"] <= meta["duration"]]
@@ -662,7 +678,7 @@ class ObsRecording:
         except OSError as e:
             self.log(f"录像：OBS 那边的原文件删不掉（{e.strerror or e}），还在 {source}")
         early = f"，OBS 中途被停了，只有前 {meta['duration']:.0f} 秒" if self.lost else ""
-        self.log(f"录像：存好了 {out}（OBS 录的，原样转成 MP4，{size_mb:.0f} MB，{len(meta['events'])} 个事件{early}）")
+        self.log(f"录像：存好了 {out}（{self.LABEL} 录的，原样转成 MP4，{size_mb:.0f} MB，{len(meta['events'])} 个事件{early}）")
         return out
 
     def abort(self):

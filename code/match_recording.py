@@ -22,6 +22,8 @@
 - 设置里录不了（找不到 ffmpeg、没有硬件编码器、抓不到画面）：日志里说一次，每局开始时再试
 - 录制策略"OBS"（obs_control.py，2026-11-29）：用玩家自己的 OBS 录（obs_control.ObsRecording，用法和 recorder.Recording
   一样，事件照样记）。记录程序一开始（看到 Apex 启动）OBS 没开着就帮玩家打开（缩在托盘里），开局时就准备好了
+- 内置 OBS（obs_engine.py，2026-11-30，试验阶段）：环境变量 EVO_REC_ENGINE=obs 时录制策略"Evo"用 Evo 带的精简 OBS 录
+  （obs_engine.EmbeddedRecording，用法一样）；记录程序一开始在后台先探一遍这台电脑的 OBS 能用哪些编码器
 """
 
 import json
@@ -35,6 +37,7 @@ import app_settings
 import game_detect
 import highlights
 import obs_control
+import obs_engine
 import recorder
 from in_match import END_SCREENS, STATE_ALIVE, STATE_DEAD, STATE_KNOCKED
 from paths import DATA_DIR
@@ -107,13 +110,16 @@ def apex_pid():
 
 class MatchRecorder:
     """settings()：读设置（字典）；factory：建 recorder.Recording（测试换成假的）；clock：time.monotonic（测试换）；
-    obs_factory：录制策略是 OBS 时建 obs_control.ObsRecording；obs：找 OBS、看开没开、打开它（obs_control，测试换成假的）。"""
+    obs_factory：录制策略是 OBS 时建 obs_control.ObsRecording；obs：找 OBS、看开没开、打开它（obs_control，测试换成假的）；
+    engine_factory、engine：内置 OBS（obs_engine.EmbeddedRecording、obs_engine，测试换成假的）。"""
 
     def __init__(self, log, settings=app_settings.load, data_dir=DATA_DIR, factory=recorder.Recording,
-                 clock=time.monotonic, find_pid=apex_pid, obs_factory=obs_control.ObsRecording, obs=obs_control):
+                 clock=time.monotonic, find_pid=apex_pid, obs_factory=obs_control.ObsRecording, obs=obs_control,
+                 engine_factory=obs_engine.EmbeddedRecording, engine=obs_engine):
         self.log, self.settings, self.data_dir = log, settings, Path(data_dir)
         self.factory, self.clock, self.find_pid = factory, clock, find_pid
         self.obs_factory, self.obs = obs_factory, obs
+        self.engine_factory, self.engine = engine_factory, engine
         self.rec = None
         self.rules = None
         self.covered = None  # 已经录过（或正在录）的那一局：InMatchWatcher.started，或开局画面的 "start"
@@ -133,6 +139,9 @@ class MatchRecorder:
         settings = self.settings()
         if settings.get(SETTING, False) and obs_control.strategy(settings) == "obs":
             self._ensure_obs(settings)  # 记录程序是看到 Apex 启动才开的：这时打开 OBS，开局时就准备好了
+        elif settings.get(SETTING, False) and self.engine.enabled():  # 内置 OBS：先探编码器（约 1–6 秒），开局时就不用等
+            threading.Thread(target=self.engine.warm_up, kwargs={"log": self.log}, name="内置 OBS 探编码器",
+                             daemon=True).start()
 
     # ---------- 记录程序调用的 ----------
 
@@ -226,6 +235,8 @@ class MatchRecorder:
                     self.log("录像：OBS 刚打开，这一局来不及录，下一局开始用 OBS 录")
                 return
             rec = self.obs_factory(ffmpeg, options_from(settings), out_dir, log=self.log, rules=self.rules, settings=settings)
+        elif self.engine.enabled():  # 内置 OBS 录（试验阶段的开关，见 obs_engine）
+            rec = self.engine_factory(ffmpeg, options_from(settings), out_dir, log=self.log, rules=self.rules)
         else:
             rec = self.factory(ffmpeg, options_from(settings), out_dir, log=self.log, rules=self.rules)
         try:

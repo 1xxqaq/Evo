@@ -4,7 +4,7 @@ python tools/code_map.py           重新生成（加、删、改名文件，或
 python tools/code_map.py --check   只检查地图是不是最新的、每个文件都分了组（tests/test_code_map.py 用）
 
 每个文件的那一行取自它自己开头的说明，地图里不另写一份（免得两边对不上）：
-- .py：开头的三引号说明；.spec、.toml：开头的 # 注释；.js：// 注释；.sql：-- 注释
+- .py：开头的三引号说明；.spec、.toml：开头的 # 注释；.js：// 注释；.sql：-- 注释；.c：开头的 /* */ 注释
 - config/ 里的 .json："_说明"
 - panel/templates/ 里的 .html、.svg：第一个 {# … #} 注释
 只取第一句（到第一个句号），去掉写着日期的括号（"（2026-10-28 用户决定）"这种，地图里用不上），太长的截短。
@@ -77,7 +77,7 @@ SECTIONS = [
                          "pages.js / pages_esports.js / pages_teams.js / pages_lp.js / pages_pros.js / pages_logos.js / pages_stats.js 页面，test.mjs 测试（node server/team/test.mjs；"
                          "testkit、test_members、test_esports、test_lp、test_pros、test_logos、test_main、test_nostream、test_lpimport、test_tidy、test_manualpros、test_stats、test_observers、test_teams），wrangler.toml 部署配置")]),
     ("录像", None, ["code/recorder.py", "code/match_recording.py", "code/highlights.py", "code/process_audio.py",
-                  "code/obs_control.py", "code/panel_recordings.py"]),
+                  "code/obs_control.py", "code/obs_engine.py", "code/panel_recordings.py"]),
     ("测试工具（给玩家的 Evo测试工具.exe）", None, [
         "code/evo_tester.py", "code/tester_window.py", "code/tester_capture.py", "code/tester_info.py",
         "code/tester_projects.py", "code/tester_answers.py"]),
@@ -87,7 +87,7 @@ SECTIONS = [
                      "`tests/test_cloud_sync.py`、`tools/cloud_ping.py`；国内备用线路 `code/cloud_relay.py`、`tests/test_cloud_relay.py`"
                      "（evotracker.cn 连不上时经派圈助手的云环境取公开文件）"),
     ("开发用的脚本（tools/）", "打包、安装、发布", [
-        "tools/build.py", "tools/evo.spec", "tools/build_ffmpeg.py", "tools/install.py", "tools/release.py", "tools/publish.py",
+        "tools/build.py", "tools/evo.spec", "tools/build_ffmpeg.py", "tools/obs_lite.py", "tools/obs_stub.c", "tools/obs_evo_control.c", "tools/install.py", "tools/release.py", "tools/publish.py",
         "tools/cos.py", "tools/notice.py", "tools/esports.py", "tools/team.py", "tools/team_logos.py", "tools/build_tester.py", "tools/tester.spec", "tools/code_path.py", "tools/mpegts_patch.py",
         (".github/workflows/", "GitHub Actions（Mirror酱 提的 PR #4）：发 GitHub Release 时把压缩包和更新日志传给 Mirror酱"
                                "（国内渠道）；读的是 tag 指向的那个提交里的这两个文件")]),
@@ -154,6 +154,9 @@ def raw_description(path):
             return None
     if suffix in (".html", ".svg"):
         found = re.search(r"\{#-?(.*?)-?#\}", text, re.S)
+        return found.group(1) if found else None
+    if suffix == ".c":
+        found = re.match(r"\s*/\*(.*?)\*/", text, re.S)
         return found.group(1) if found else None
     mark = {".spec": "#", ".toml": "#", ".js": "//", ".sql": "--"}.get(suffix)
     if mark:
