@@ -6,7 +6,7 @@ OBS 怎么抓画面、什么画质、几条音轨都按玩家自己在 OBS 里�
 - read_config / find_settings：读 OBS 自己存的控制接口设置（开没开、端口、密码），设置页"从 OBS 读取"用；
   便携版 OBS 的设置在它自己的文件夹里（12-01 玩家 U9FNQT 碰到的），几份设置挨个试，以实际连上为准
 - find_exe / running / launch：找 OBS、看开没开、帮玩家打开（看到 Apex 启动时，match_recording）
-- ObsRecording：和 recorder.Recording 一样的用法（start / poll / mark / hud_change / since_t0 / finish），
+- ObsRecording：录一局（start / poll / mark / hud_change / since_t0 / finish / abort，内置 OBS 的 obs_engine.EmbeddedRecording 也是它），
   停下以后把 OBS 录的文件原样转成 MP4（只换封装、不重新压缩，画质不变，加 +faststart：剪高光读文件开头的索引），
   存进 Evo 的保存位置（和 Evo 自己录的一样按月份放、旁边同名 .json），转好了删掉 OBS 那边的原文件（用户 11-29 定的）
 密码只存在本机的 settings.json（recording_obs），不写进日志、不放回网页。
@@ -491,7 +491,7 @@ def describe(conf, timeout=1.5, settings=None):
 # ---------- 录一局 ----------
 
 class ObsRecording:
-    """和 recorder.Recording 一样的用法，录的是玩家的 OBS。settings：settings.json 的内容（取端口、密码）；
+    """录一局，录的是玩家的 OBS（内置 OBS 的 obs_engine.EmbeddedRecording 在这上面改）。settings：settings.json 的内容（取端口、密码）；
     connector：连 OBS 的函数（测试换成连假的 OBS）；clock：time.time（事件的时刻和 OBS 开始录的时刻都用它）。"""
 
     STATUS_SECONDS = 5  # 对局中多久问一次 OBS 还在不在录
@@ -568,7 +568,7 @@ class ObsRecording:
         return self.clock() - self.t0
 
     def mark(self, kind, **info):
-        """记一个事件，和 recorder.Recording.mark 一样。"""
+        """记一个事件（{"t": 从开始录算起的秒数, "kind": …, 其余照给的}），返回它；还没开始录返回 None。"""
         if hasattr(self, "t0"):
             self.events.append({"t": round(self.since_t0(), 3), "kind": kind, **info})
             return self.events[-1]

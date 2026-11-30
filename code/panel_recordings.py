@@ -130,7 +130,7 @@ def visible():
 def _videos(base):
     if not base.is_dir():
         return []
-    return [v for v in base.glob("*/*.mp4") if v.parent.name != recorder.WORK_DIR_NAME]
+    return recorder.video_files(base)  # _ 开头的临时文件夹（内置 OBS 正在录的）不算
 
 
 def clock(seconds):
@@ -315,7 +315,7 @@ def _inside(rid):
         return None
     base = folder().resolve()
     video = (base / f"{rid}.mp4").resolve()
-    if video.parent.parent != base or video.parent.name == recorder.WORK_DIR_NAME:
+    if video.parent.parent != base or video.parent.name.startswith(recorder.TEMP_PREFIX):
         return None
     return video
 

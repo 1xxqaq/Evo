@@ -78,7 +78,7 @@ SECTIONS = [
                          "overrides.js 手动修正 Liquipedia 的资料，manualpros.js Liquipedia 上没有页面的选手手动建资料，lpimport.js 从 Liquipedia 一键加进选手库，logos.js 战队队徽（队标库、挑选、上传、一键配队徽），statsroll.js 从匿名统计的数据库增量算「数据」页的数，"
                          "pages.js / pages_esports.js / pages_teams.js / pages_lp.js / pages_pros.js / pages_logos.js / pages_stats.js 页面，test.mjs 测试（node server/team/test.mjs；"
                          "testkit、test_members、test_esports、test_lp、test_pros、test_logos、test_main、test_nostream、test_lpimport、test_tidy、test_manualpros、test_stats、test_observers、test_teams），wrangler.toml 部署配置")]),
-    ("录像", None, ["code/recorder.py", "code/match_recording.py", "code/highlights.py", "code/process_audio.py",
+    ("录像", None, ["code/recorder.py", "code/match_recording.py", "code/highlights.py",
                   "code/obs_control.py", "code/obs_engine.py", "code/panel_recordings.py"]),
     ("测试工具（给玩家的 Evo测试工具.exe）", None, [
         "code/evo_tester.py", "code/tester_window.py", "code/tester_capture.py", "code/tester_info.py",
@@ -100,7 +100,7 @@ SECTIONS = [
     ("开发用的脚本（tools/）", "查问题、看数据", [
         "tools/ocr_probe.py", "tools/frame_capture.py", "tools/legend_capture.py", "tools/log_speed.py",
         "tools/diag_report.py", "tools/fetch_logs.py", "tools/tester_preview.py", "tools/stats_report.py", "tools/d1_usage.py", "tools/summary_check.py", "tools/demo_data.py", "tools/demo_seasons.py",
-        "tools/rec_probe.py", "tools/replay_recordings.py",
+        "tools/replay_recordings.py",
         "tools/code_map.py"]),
     ("开发用的脚本（tools/）", "训练小模型", [
         "tools/train_data.py", "tools/train_digits.py", "tools/train_web.py"]),

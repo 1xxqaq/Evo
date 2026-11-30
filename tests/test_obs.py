@@ -362,20 +362,21 @@ def portable_checks(tmp):
 
 
 def make_obs_file(ffmpeg, path):
-    """做一段像 OBS 录的 MKV（H.264 + AAC，2 秒），用显卡编码器；做不成返回 None。"""
-    encoder = recorder.pick_encoder(ffmpeg, recorder.Options(source="lavfi:testsrc2=s=640x360:r=30"), recorder.load_rules())
-    if not encoder:
-        return None
+    """做一段像 OBS 录的 MKV（H.264 + AAC，2 秒），用显卡编码器（按 N 卡、A 卡、Intel 试，精简版 ffmpeg 没有软件编码）；
+    做不成返回 None。"""
     wav = path.with_suffix(".wav")
     with wave.open(str(wav), "wb") as w:
         w.setnchannels(1)
         w.setsampwidth(2)
         w.setframerate(48000)
         w.writeframes(b"\0\0" * 48000 * 2)
-    code, _ = recorder.run_ffmpeg(ffmpeg, ["-y", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc2=s=640x360:r=30",
-                                           "-i", str(wav), "-t", "2",
-                                           *recorder.encoder_args(encoder, 30, 2_000_000, 1, 0), "-c:a", "aac",
-                                           str(path)], timeout=60)
+    code = None
+    for encoder in ("h264_nvenc", "h264_amf", "h264_qsv"):
+        code, _ = recorder.run_ffmpeg(ffmpeg, ["-y", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc2=s=640x360:r=30",
+                                               "-i", str(wav), "-t", "2", "-c:v", encoder, "-b:v", "2M", "-g", "30",
+                                               "-pix_fmt", "yuv420p", "-c:a", "aac", str(path)], timeout=60)
+        if code == 0 and path.exists():
+            break
     wav.unlink(missing_ok=True)
     return path if code == 0 and path.exists() else None
 

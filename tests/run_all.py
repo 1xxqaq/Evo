@@ -41,7 +41,7 @@ TESTS = {"总结页停留": "test_summary_page", "轻量（按需加载模型）
          "源码运行（战绩记进安装版）": "test_source_run", "淘汰画面（名次入库、和总结页/经验值页核对）": "test_eliminated",
          "0.3.0 新流程（对局中、冠军、大厅校准、各来源优先级）": "test_in_match",
          "一键更新（下载、核对、安装、恢复、面板）": "test_updater",
-         "录像的录制核心（录成 MP4、断了重开、空档保留、声音对齐、拼回没拼完的、ffmpeg 跟着退；没有 ffmpeg 就只跑一部分）": "test_recorder",
+         "录像共用的部分、剪高光、接进记录程序（设置、码率、超过上限；合成测试录像剪高光、快速剪辑；ffmpeg 跟着退；没有 ffmpeg 就只跑一部分）": "test_recorder",
          "录像页（导航什么时候有、列表、播放页的时间轴和事件、拖动、删除、战绩页的看录像按钮）": "test_recordings_page",
          "国内渠道 Mirror酱（问版本、检查更新、一键更新、增量包、设置页、发版的文件清单）": "test_mirrorchyan",
          "WebView2 检查（没有时问要不要装、不装用浏览器、不用 IE 内核、去掉 DLL 的下载标记）": "test_webview2",

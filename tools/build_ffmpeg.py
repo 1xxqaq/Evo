@@ -9,7 +9,9 @@
    NVIDIA 的头文件不用 MSYS2 的包（它跟着升级，13.0 要驱动 570 以上），下载固定的版本（NV_HEADERS）装进 build/ffmpeg/
 3. configure：LGPL（不带 x264 等 GPL 的部分），全部静态链接（只有一个 ffmpeg.exe，不带 dll），先 --disable-everything，
    再只打开录像用得到的（ENABLE：按 recorder.py、panel_recordings.py、tests/test_recorder.py 用到的列；那边加了新的
-   滤镜、编码器、格式，这里也要加，不然 test_recorder 会报错）→ make
+   滤镜、编码器、格式，这里也要加，不然 test_recorder 会报错）→ make。2026-11-30 起录像改用内置 OBS（docs/录像.md
+   "内置 OBS"），ffmpeg 只转 MP4、剪高光、截缩略图：抓画面的 gfxcapture、ddagrab、loop 和 A 卡那行补丁录像不用了，
+   以后可以去掉（显卡编码器测试里合成测试录像还要用：tests/test_recorder.py、test_obs.py）
 4. 结果放 dist/ffmpeg/：ffmpeg.exe、licenses/（ffmpeg 的 LGPL 和静态链进去的库的许可证）、BUILD.txt（版本、源码地址、
    configure 参数：LGPL 要求拿到程序的人也能拿到源码、能自己重新编）
 5. 自检：ENABLE 里列的都在 ffmpeg.exe 里

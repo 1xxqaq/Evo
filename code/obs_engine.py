@@ -154,7 +154,7 @@ def pick_encoder(rules, codec, available):
 
 
 def encoder_settings(rules, encoder, kbps):
-    """recordEncoder.json 的内容：照 Evo 自己录时给 ffmpeg 的（recorder.encoder_args：平均码率、最高 1.5 倍、每 2 秒一个
+    """recordEncoder.json 的内容：照 0.7.6 以前 Evo 自己录时给 ffmpeg 的（平均码率、最高 1.5 倍、每 2 秒一个
     关键帧、B 帧按厂家），再加上 config 的 obs_encoder_settings（码率控制方式、预设）。"""
     kind = family(encoder)
     out = dict(rules.get("obs_encoder_settings", {}).get(kind, {}))
@@ -515,7 +515,7 @@ def quit_obs(proc, wait=QUIT_SECONDS):
 # ---------- 录一局 ----------
 
 class EmbeddedRecording(obs_control.ObsRecording):
-    """用内置 OBS 录一局，用法和 recorder.Recording 一样（start / poll / mark / hud_change / finish / abort）。
+    """用内置 OBS 录一局（start / poll / mark / hud_change / finish / abort，match_recording 这样用）。
     记事件、转 MP4、写 .json 沿用 obs_control.ObsRecording；开始、停止、问状态走控制插件的管道（不用 obs-websocket）。"""
 
     LABEL = "内置 OBS"

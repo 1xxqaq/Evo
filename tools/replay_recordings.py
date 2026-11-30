@@ -111,7 +111,7 @@ import source_run
 
 ROOT = Path(__file__).resolve().parent.parent  # 项目文件夹
 CAPTURES = ROOT / "captures"  # 报告存在这里（不进 git）
-WORK_DIR_NAME = "_recording"  # 正在录的临时文件夹（见 recorder.py），里面的分段不算整局录像
+WORK_DIR_NAME = "_recording"  # 正在录的临时文件夹（_recording、_recording_obs，见 recorder.TEMP_PREFIX），里面的不算整局录像
 TAIL_SECONDS = 15 * 60  # 录像放完以后最多再喂这么久的黑图（假时间），还没存下就停
 LATE_MINUTES = 30  # 数据库里的局最多比录像的 ended 晚这么多分钟，再晚就不算这一局的
 HIDE_FAR_SECONDS = 10  # 总结页 / 经验值页正常在录像最后 3–10 秒里；离结尾比这还远就提醒"可能认错了"
@@ -258,7 +258,7 @@ def find_recordings(folder):
         return found, skipped
     videos = list(folder.glob("*.mp4")) + list(folder.glob("*/*.mp4"))  # 传录像根文件夹、某个月份文件夹都行
     for video in sorted(videos):
-        if video.parent.name == WORK_DIR_NAME:
+        if video.parent.name.startswith("_"):
             skipped.append((video, "正在录的临时文件夹 _recording 里的分段"))
             continue
         if "_未完成" in video.stem:

@@ -1,22 +1,17 @@
-"""录像的录制核心（code/recorder.py、process_audio.py、process_info.kill_with_me）。
+"""录像共用的部分（code/recorder.py）、剪高光（highlights.py）、接进记录程序（match_recording.py）、作业对象（process_info）。
 
-不开游戏、不抓屏幕：画面用 ffmpeg 自带的测试画面（testsrc2，按真实时间出帧），声音用假的录音（按给定的时刻写 WAV）。
-- 算码率、对齐声音（audio_offset、align_wav）、起文件名、读进度、抓屏滤镜、超过上限删最旧的：不用 ffmpeg
-- B 帧：按显卡厂家开几个，老显卡开了编不了时退回不开（假的 ffmpeg）；真录出来的 MP4 里有 B 帧
-- 检测编码器（2026-11-28，假的 ffmpeg）：用真的抓法抓一张、重复成 20 帧；记下各编码器的报错，认出 N 卡驱动太旧
-- 录 3 秒拼成 MP4：时长、大小、.json 里事件的时刻（MP4 里的位置）
-- 中途 ffmpeg 退出：自己重开，断掉的那段记进 .json，MP4 里空档原样保留（断 11 秒也保留：ffmpeg 默认会把 10 秒以上的空档挤掉）
-- 声音：假录音在第 2 秒"嘀"一声，MP4 里嘀声的位置对得上画面（30 毫秒以内）
-- 上次崩了没拼的分段文件：拼成"_未完成"的 MP4
-- AV1（2026-11-26，显卡编得了才跑）：分段写 .mkv、按拼接列表拼，录 3 秒、断 11 秒空档保留、声音对齐、崩了补拼、剪高光照样跑一遍
-- 作业对象：开 ffmpeg 的程序被强行结束，ffmpeg 也跟着退
-- 找窗口：按进程号找到一个测试窗口（不打开那个进程），只抓这个窗口抓得到
-- 接进记录程序（match_recording.py）：开关默认关；一局开始开录、事件（倒地、被扶起、成盒、被复活、冠军、击倒对手、击杀）、右上角变了的时刻、
-  结束再录 3 秒、同一局不重开、靶场也录、录不了只说一次
-- 剪高光（highlights.py）：默认勾哪些、前后几秒，算片段（重叠的合成一段、开头挪到关键帧），按事件起名；真录一段再剪：关键帧读得对、
-  片段开头是关键帧、画面和原片逐帧一样、时长对、声音对得上；只录高光切完删整局，没有勾了的事件、切不成时整局留着；
+录一局本身在 test_obs_engine（内置 OBS）、test_obs（玩家自己的 OBS）。0.7.6 以前 Evo 自己用 ffmpeg 录（录 3 秒、断了重开、
+声音对齐、B 帧、检测编码器、AV1 分段）的那几组，2026-11-30 换成内置 OBS 时和代码一起删了。
+- 算码率、设置（画质、声音、自定义码率）、起文件名、超过上限删最旧的（快速剪辑的不删；_ 开头的临时文件夹不算录像）：不用 ffmpeg
+- 接进记录程序（match_recording.py）：开关默认关；一局开始开录、事件（倒地、被扶起、成盒、被复活、冠军、击倒对手、击杀）、
+  右上角变了的时刻、结束再录 3 秒、同一局不重开、靶场不留、录不了只说一次
+- 剪高光（highlights.py）：默认勾哪些、前后几秒，算片段（重叠的合成一段、开头挪到关键帧），按事件起名；
+  用 ffmpeg 合成一段像内置 OBS 录的测试录像（显卡编码、B 帧、每 2 秒一个关键帧、第 5 秒嘀一声）再剪：关键帧读得对、
+  片段开头是关键帧、画面和原片逐帧一样、时长对、声音对得上；快速剪辑；只录高光切完删整局，没有勾了的事件、切不成时整局留着；
   记录程序里只录高光等击杀读完才剪，整局录像不剪
-要 ffmpeg（找法见 recorder.find_ffmpeg）和显卡硬件编码器；没有就只跑不用 ffmpeg 的那些。
+- 找窗口：按进程号找到一个测试窗口（不打开那个进程）
+- 作业对象：开 ffmpeg 的程序被强行结束，ffmpeg 也跟着退
+要 ffmpeg（找法见 recorder.find_ffmpeg）和显卡硬件编码器（合成测试录像用）；没有就只跑不用的那些。
 
 运行：python tests/test_recorder.py
 """
@@ -41,8 +36,10 @@ from fake_game import report  # 要在项目代码之前导入（设置临时数
 import process_info
 import recorder
 
-TEST_SOURCE = "lavfi:testsrc2=s=640x360:r=60,realtime"  # realtime：按真实时间出帧，和抓屏一样
-TOOLS = Path(__file__).resolve().parent.parent / "tools"
+# 合成测试录像用的显卡编码器（按 N 卡、A 卡、Intel 试，用第一个编得了的），和内置 OBS 录的一样开 B 帧、每 2 秒一个关键帧
+TEST_ENCODERS = {"h264": ["h264_nvenc", "h264_amf", "h264_qsv"], "av1": ["av1_nvenc", "av1_amf", "av1_qsv"]}
+# 每个厂家多加的：B 帧（和 config 的 b_frames 一样）；N 卡强制的关键帧要做成 IDR（不然 MP4 里不算关键帧，剪高光找不到）
+B_FRAMES = {"nvenc": ["-bf", "3", "-b_ref_mode", "middle", "-forced-idr", "1"], "amf": ["-bf", "2"], "qsv": []}
 
 
 def tone_wav(path, seconds, beep_at, rate=48000):
@@ -59,191 +56,6 @@ def tone_wav(path, seconds, beep_at, rate=48000):
         w.writeframes(bytes(frames))
 
 
-class FakeAudio:
-    """假的按进程录音：stop() 时写一段 WAV，声音从 start_qpc 开始，第 beep_at 秒（从 start_qpc 算）嘀一声。"""
-
-    def __init__(self, beep_at):
-        self.beep_at = beep_at
-
-    def __call__(self, pid, wav_path):
-        self.wav_path = Path(wav_path)
-        self.ready = threading.Event()
-        self.ready.set()
-        self.error = None
-        self.gaps = 0
-        self.packets = []
-        return self
-
-    def start(self):
-        self.start_qpc = time.perf_counter()
-
-    def stop(self):
-        seconds = time.perf_counter() - self.start_qpc
-        tone_wav(self.wav_path, seconds, self.beep_at)
-        self.packets = [(i * 480, self.start_qpc + i * 0.01) for i in range(int(seconds * 100))]  # 每包 10 毫秒
-
-
-class FakeSources:
-    """假的几路声音：每次调用（Apex 的进程号、"system" 或 "mic"）给一路新的 FakeAudio，嘀声的时刻按 beeps[来源]。"""
-
-    def __init__(self, beeps):
-        self.beeps, self.made = beeps, {}
-
-    def __call__(self, source, wav_path):
-        audio = FakeAudio(self.beeps.get(source, 9))(source, wav_path)
-        self.made[source] = audio
-        return audio
-
-
-def beep_times(ffmpeg, path, stream):
-    """MP4 里第 stream 条音轨上所有响声的开始时刻（秒，响声之间至少隔 0.3 秒）。"""
-    r = subprocess.run([ffmpeg, "-v", "error", "-i", str(path), "-map", f"0:a:{stream}", "-ac", "1", "-ar", "48000",
-                        "-f", "s16le", "-"], capture_output=True)
-    data = r.stdout
-    out, last = [], -1.0
-    for i in range(0, len(data) - 1, 2):
-        if abs(struct.unpack_from("<h", data, i)[0]) > 2000:
-            t = i / 2 / 48000
-            if t - last > 0.3:
-                out.append(round(t, 2))
-            last = t
-    return out
-
-
-def peak_near(ffmpeg, path, stream, t, window=0.15):
-    """MP4 第 stream 条音轨在 t 秒附近（前后 window 秒）最响的采样。"""
-    r = subprocess.run([ffmpeg, "-v", "error", "-i", str(path), "-map", f"0:a:{stream}", "-ac", "1", "-ar", "48000",
-                        "-f", "s16le", "-"], capture_output=True)
-    data = r.stdout
-    lo, hi = max(0, int((t - window) * 48000)), int((t + window) * 48000)
-    values = struct.unpack_from(f"<{max(0, min(hi, len(data) // 2) - lo)}h", data, lo * 2) if hi > lo else ()
-    return max((abs(v) for v in values), default=0)
-
-
-def audio_titles(ffmpeg, path):
-    """MP4 里每条音轨的名字（ffmpeg 显示成 name 或 title）。"""
-    _, err = recorder.run_ffmpeg(ffmpeg, ["-i", str(path)])
-    out = []
-    for block in re.split(r"\n\s+Stream #", err or "")[1:]:
-        if "Audio:" in block.split("\n")[0]:
-            m = re.search(r"^\s+(?:name|title)\s+:\s+(.+)$", block, re.M)
-            out.append(m.group(1).strip() if m else None)
-    return out
-
-
-def b_frame_checks(rules):
-    """B 帧（不用 ffmpeg）：按显卡厂家开几个；老显卡开了 B 帧编不了时检测编码器那一步退回不开。"""
-    out = {}
-    nv = recorder.encoder_args("h264_nvenc", 60, 5_000_000, 2, 3)
-    off = recorder.encoder_args("h264_nvenc", 60, 5_000_000, 2)
-    out["B 帧：N 卡 3 个（B 帧也当参照）、AMD 2 个、Intel 不开；不开时 -bf 0、不带 b_ref_mode"] = (
-        [recorder.b_frames_wanted(rules, e) for e in ("h264_nvenc", "h264_amf", "h264_qsv")] == [3, 2, 0]
-        and nv[nv.index("-bf") + 1] == "3" and nv[nv.index("-b_ref_mode") + 1] == "middle"
-        and off[off.index("-bf") + 1] == "0" and "-b_ref_mode" not in off)
-    out["关键帧只按时间放（每 2 秒）：按帧数的 -g 放宽到两倍（60 帧时 240），两套碰上会成对"] = (
-        nv[nv.index("-g") + 1] == "240" and nv[nv.index("-force_key_frames") + 1] == "expr:gte(t,n_forced*2)")
-
-    def fake_run(accepts_b):  # 假的 ffmpeg：accepts_b=False 像老显卡，开了 B 帧就报错
-        tried = []
-
-        def run(ffmpeg, args, timeout=30, cwd=None):
-            bf = args[args.index("-bf") + 1]
-            tried.append(bf)
-            return (0 if accepts_b or bf == "0" else 1), ""
-        return run, tried
-    real = recorder.run_ffmpeg
-    try:
-        opts = recorder.Options(source="lavfi:testsrc2")
-        recorder.run_ffmpeg, tried_old = fake_run(False)
-        old_enc = recorder.pick_encoder("假ffmpeg_老显卡", opts, rules)
-        recorder.run_ffmpeg, tried_new = fake_run(True)
-        new_enc = recorder.pick_encoder("假ffmpeg_新显卡", opts, rules)
-    finally:
-        recorder.run_ffmpeg = real
-    out[f"老显卡开了 B 帧编不了：再不开 B 帧试一次，照样能录、录的时候不开（试了 {tried_old}）；新显卡开 B 帧（试了 {tried_new}）"] = (
-        old_enc == new_enc == "h264_nvenc" and tried_old == ["3", "0"] and tried_new == ["3"]
-        and recorder.b_frames("假ffmpeg_老显卡", old_enc, rules) == 0
-        and recorder.b_frames("假ffmpeg_新显卡", new_enc, rules) == 3)
-    return out
-
-
-# nvenc 说驱动太旧时 ffmpeg 的原话（ffmpeg 9.0.2 的 libavcodec/nvenc.c），后面跟着一串"打不开编码器"之类
-NVENC_OLD_DRIVER = """[h264_nvenc @ 000001d2] Driver does not support the required nvenc API version. Required: 12.1 Found: 12.0
-[h264_nvenc @ 000001d2] The minimum required Nvidia driver for nvenc is 531.61 or newer
-[vost#0:0/h264_nvenc @ 000001d3] [enc:h264_nvenc @ 000001d4] Error while opening encoder - maybe incorrect parameters
-[fc#0 @ 000001d5] Error sending frames to consumers: Function not implemented
-[fc#0 @ 000001d5] Task finished with error code: -40 (Function not implemented)
-[vost#0:0/h264_nvenc @ 000001d3] Could not open encoder before EOF"""
-
-
-def encoder_error_checks(rules):
-    """检测编码器（不用 ffmpeg，2026-11-28）：真的抓法抓一张、重复成 20 帧；记下各编码器的报错；认出 N 卡驱动太旧。"""
-    out = {}
-    graphs = []
-
-    def run(ffmpeg, args, timeout=30, cwd=None):  # N 卡驱动太旧，AMD 用不了 N 卡上的画面，没有 Intel
-        graphs.append(args[args.index("-filter_complex") + 1])
-        encoder = args[args.index("-c:v") + 1]
-        if encoder == "h264_nvenc":
-            return 1, NVENC_OLD_DRIVER
-        return 1, "[D3D11VA @ 0000026f] AMF failed to initialise on the given D3D11 device: 4." if encoder == "h264_amf" else ""
-    real = recorder.run_ffmpeg
-    recorder.run_ffmpeg = run
-    try:
-        screen = recorder.Options(source="screen")
-        enc = recorder.pick_encoder("假ffmpeg_老驱动", screen, rules)
-        errors = recorder.encoder_errors("假ffmpeg_老驱动", screen)
-        lavfi = recorder.Options(source="lavfi:color=black")
-        recorder.pick_encoder("假ffmpeg_老驱动", lavfi, rules)
-    finally:
-        recorder.run_ffmpeg = real
-        recorder.forget_encoders("假ffmpeg_老驱动")
-    shot = recorder.source_filter(screen, rules)
-    out[f"检测用的抓屏：和只抓窗口一样是 Windows Graphics Capture（{shot}）；真的抓法抓一张重复成 20 帧，内存里的测试画面不用重复"] = (
-        shot.startswith("gfxcapture=monitor_idx=0:") and "capture_cursor=0" in shot
-        and all(g.startswith("gfxcapture=") and ",loop=loop=19:size=1" in g for g in graphs[:3])
-        and graphs[-1].startswith("color=black") and "loop" not in graphs[-1])
-    text = recorder.no_encoder_text(errors)
-    out[f"都不能用：记下各编码器报的开头几行（去掉内存地址），认出 N 卡驱动太旧、要 531.61（{text[:90]}…）"] = (
-        enc is None and set(errors) == {"h264_nvenc", "h264_amf", "h264_qsv"}
-        and "minimum required Nvidia driver for nvenc is 531.61" in errors["h264_nvenc"] and "@ 0000" not in errors["h264_nvenc"]
-        and errors["h264_qsv"] == "退出码 1"
-        and recorder.nvenc_driver_needed(errors) == "531.61"
-        and text.startswith("这台电脑上没有能用的显卡硬件编码器（NVIDIA 显卡驱动太旧，要 531.61 以上）；ffmpeg 的报错：h264_nvenc：")
-        and recorder.nvenc_driver_needed({"h264_amf": "AMF failed"}) is None
-        and recorder.nvenc_driver_needed({"h264_amf": "minimum required Nvidia driver for nvenc is 1.0"}) is None)
-    return out
-
-
-def win10_checks(rules):
-    """Windows 10（2026-11-29 群友反馈）：Windows Graphics Capture 在游戏窗口外面画的黄框关不掉，开录时改用桌面复制。
-    不开 ffmpeg：抓画面、挑编码器、开 ffmpeg 都换成假的。"""
-    tried, logs = [], []
-    names = ("window_capture_has_border", "capture_size", "pick_encoder", "b_frames", "find_window")
-    real = {name: getattr(recorder, name) for name in names}
-    out_dir = Path(tempfile.mkdtemp(prefix="evo-win10-"))
-    recorder.window_capture_has_border = lambda build=None: True
-    recorder.capture_size = lambda ffmpeg, options, rules, hwnd=None: (tried.append(options.source), ((2560, 1440), None))[1]
-    recorder.pick_encoder = lambda *_, **__: "h264_nvenc"
-    recorder.b_frames = lambda *_, **__: 0
-    recorder.find_window = lambda pid: 123
-    try:
-        rec = recorder.Recording("假ffmpeg", recorder.options_from({"recording_audio": False}, rules), out_dir, log=logs.append,
-                                 rules=rules)
-        rec._launch = lambda: None
-        rec.start(1234)
-    finally:
-        for name, value in real.items():
-            setattr(recorder, name, value)
-        shutil.rmtree(out_dir, ignore_errors=True)
-    builds = [recorder.window_capture_has_border(b) for b in (19045, 20348, 22000, 26100)]
-    return {f"Windows 10：开录时不只抓游戏窗口、改用桌面复制，日志写明是因为黄框；按屏幕分辨率录（{rec.size}）；"
-            f"Windows 10（19045）关不掉黄框，20348 起（Windows 11）关得掉（{builds}）":
-            rec.options.source == "desktop" and tried == ["desktop"] and rec.size == (2560, 1440)
-            and any("黄框" in line and "改用桌面复制" in line for line in logs)
-            and any(line.startswith("录像：开始（桌面复制") for line in logs) and builds == [True, False, False, False]}
-
-
 def pure_checks(tmp):
     out = {}
     rules = recorder.load_rules()
@@ -252,9 +64,6 @@ def pure_checks(tmp):
         and round(recorder.bitrate(rules, 1920, 1080, 60, "h264", "best") / 1e6) == 12
         and round(recorder.bitrate(rules, 1920, 1080, 60, "h264", "standard") / 1e5) == 56
         and recorder.bitrate(rules, 1920, 1080, 60, "av1", "best") == int(1920 * 1080 * 60 * 0.1 * 0.6))
-    out.update(b_frame_checks(rules))
-    out.update(encoder_error_checks(rules))
-    out.update(win10_checks(rules))
     default = recorder.options_from({}, rules)
     old = recorder.options_from({"recording_quality": "low", "recording_size": "4k", "recording_fps": "144",
                                  "recording_codec": "h265"}, rules)
@@ -277,38 +86,7 @@ def pure_checks(tmp):
         and recorder.bitrate(rules, 2560, 1440, 60, "h264", "custom", 100000) == 100_000_000
         and recorder.bitrate(rules, 1280, 720, 30, "av1", "custom", 2000) == 2_000_000
         and recorder.bitrate(rules, 1920, 1080, 60, "h264", "custom") == 12_000_000)
-    window = recorder.source_filter(recorder.Options(source="window", size="1080p"), rules, (1920, 1080), hwnd=123)
-    no_window = recorder.source_filter(recorder.Options(source="window"), rules)
-    desktop = recorder.source_filter(recorder.Options(source="desktop"), rules)
-    out["抓屏滤镜：只抓游戏窗口时用窗口句柄（不按程序名找：ffmpeg 会打开每个窗口的进程）、抓的时候缩放；"
-        "找不到窗口不抓；桌面复制不缩放"] = (
-        window.startswith("gfxcapture=hwnd=123:") and "window_exe" not in window and "width=1920:height=1080" in window
-        and "resize_mode=scale_aspect" in window and no_window is None
-        and desktop.startswith("ddagrab=") and "width" not in desktop)
-    packets = [(0, 100.0), (48000, 101.0), (96000, 102.002)]  # 第三包比按采样数算的晚 2 毫秒（声卡时钟慢）
-    out["对齐声音：用最近的一包算（声卡时钟和电脑时钟差开也对），画面比声音晚开始是正数、早开始是负数"] = (
-        abs(recorder.audio_offset(packets, 48000, 100.5) - 0.5) < 1e-9
-        and abs(recorder.audio_offset(packets, 48000, 102.5) - (2 + 0.498)) < 1e-6
-        and abs(recorder.audio_offset(packets, 48000, 99.75) + 0.25) < 1e-9)
-    src = tmp / "a.wav"
-    tone_wav(src, 2.0, 1.0)
-    recorder.align_wav(src, tmp / "cut.wav", 0.5)
-    recorder.align_wav(src, tmp / "pad.wav", -0.25)
-
-    def onset(path):
-        with wave.open(str(path)) as w:
-            data = w.readframes(w.getnframes())
-            n = w.getnframes()
-        first = next(i for i in range(0, len(data), 4) if data[i:i + 2] != b"\0\0") // 4
-        return n, first
-
-    (n_cut, beep_cut), (n_pad, beep_pad) = onset(tmp / "cut.wav"), onset(tmp / "pad.wav")
-    out["挪 WAV：去掉开头 0.5 秒 / 前面补 0.25 秒静音，嘀声跟着挪"] = (
-        n_cut == 72000 and abs(beep_cut - 24000) <= 1 and n_pad == 108000 and abs(beep_pad - 60000) <= 1)
     out["文件名：去掉 Windows 文件名里不能有的字符"] = recorder.safe_name('排位/恶灵: "R-301"') == "排位_恶灵_R-301"
-    prog = tmp / "progress.txt"
-    prog.write_text("frame=10\nfps=60\nprogress=continue\nframe=70\nfps=60\nprogress=continue\nframe=1", encoding="utf-8")
-    out["读进度：只认最后一段完整的（正在写的那段不算）"] = recorder.read_progress(prog).get("frame") == "70"
     lib = tmp / "lib"
     for i, size in enumerate([300, 200, 100]):  # 最旧的最大
         month = lib / "2026-11"
@@ -340,26 +118,17 @@ def pure_checks(tmp):
     out[f"超过上限：玩家自己剪的（快速剪辑）不删，算进已用的空间，删下一个最旧的（删了 {[p.name for p in removed]}）"] = (
         [p.name for p in removed] == ["a.mp4", "a_击杀1.mp4"] and (month / "a_剪辑1.mp4").exists() and (month / "b.mp4").exists()
         and recorder.kept(month / "a_剪辑1.mp4") and not recorder.kept(month / "b.mp4"))
+    # 内置 OBS 正在录的（_recording_obs）、以前没拼完的分段（_recording）不是录像：不列、不算进上限、不删
+    lib = tmp / "lib-temp"
+    for folder, name, size in (("2026-11", "old", 100), ("_recording_obs", "2026-11-30 21-00-00", 500), ("_recording", "x", 500)):
+        video = lib / folder / f"{name}.mp4"
+        video.parent.mkdir(parents=True, exist_ok=True)
+        video.write_bytes(b"\0" * size)
+    listed = sorted(p.parent.name for p in recorder.video_files(lib))
+    removed = recorder.enforce_limit(lib, 150, log=lambda *_: None)
+    out[f"_ 开头的临时文件夹（内置 OBS 正在录的）不是录像：不列（{listed}）、不算进上限、不删"] = (
+        listed == ["2026-11"] and removed == [] and (lib / "_recording_obs" / "2026-11-30 21-00-00.mp4").exists())
     return out
-
-
-def probe_duration(ffmpeg, path):
-    """MP4 里每一路（v / a）的 (开始, 时长)，用 ffmpeg 读（不另外要 ffprobe）。"""
-    _, err = recorder.run_ffmpeg(ffmpeg, ["-i", str(path), "-f", "null", "-"])
-    m = re.search(r"Duration: (\d+):(\d+):([\d.]+)", err or "")
-    return int(m[1]) * 3600 + int(m[2]) * 60 + float(m[3]) if m else None
-
-
-def frame_times(ffmpeg, path):
-    _, err = recorder.run_ffmpeg(ffmpeg, ["-i", str(path), "-map", "0:v", "-vf", "showinfo", "-f", "null", "-"], timeout=120)
-    return [float(x) for x in re.findall(r"pts_time:([\d.]+)", err or "")]
-
-
-def frame_types(ffmpeg, path):
-    """MP4 里每种帧（I / P / B）各有几个。"""
-    _, err = recorder.run_ffmpeg(ffmpeg, ["-i", str(path), "-map", "0:v", "-vf", "showinfo", "-f", "null", "-"], timeout=120)
-    kinds = re.findall(r"\btype:([IPB])\b", err or "")
-    return {k: kinds.count(k) for k in "IPB"}
 
 
 def beep_time(ffmpeg, path):
@@ -373,165 +142,31 @@ def beep_time(ffmpeg, path):
     return None
 
 
-def video_codec(ffmpeg, path):
-    """MP4 里画面的编码格式（h264 / av1），读不出返回 None。"""
-    _, err = recorder.run_ffmpeg(ffmpeg, ["-i", str(path)])
-    m = re.search(r"Video: (\w+)", err or "")
-    return m[1] if m else None
-
-
-def record_checks(ffmpeg, tmp, codec="h264"):
-    """真录（测试画面）。codec="av1"（2026-11-26）：分段写 .mkv、按拼接列表拼，前 4 项照样跑一遍，项目名前面加"AV1："。"""
-    out = {}
-    rules = recorder.load_rules()
-    quiet = []
-    p, lib = ("", "") if codec == "h264" else (f"{codec.upper()}：", f"-{codec}")
-    # 画质固定"很高"，不跟着默认变：测试画面只有 640×360，默认的"标准"码率约 0.6 Mbps，下面开录 1.5 秒就结束 ffmpeg 的
-    # 那两项里 ffmpeg 还没把画面写进文件，第一段是空的（2026-11-20 默认改成标准时遇到）
-    best = {"source": TEST_SOURCE, "quality": "best", "codec": codec}
-
-    # 1. 录 3 秒，中间记两个事件
-    rec = recorder.Recording(ffmpeg, recorder.Options(**best, audio=False), tmp / f"lib{lib}", log=quiet.append,
-                             rules=rules)
-    rec.start()
-    time.sleep(1.0)
-    rec.mark("knocked")
-    time.sleep(1.0)
-    rec.mark("kill", kills=1)
-    for _ in range(10):
-        rec.poll()
-        time.sleep(0.1)
-    video = rec.finish({"mode": "排位", "legend": "恶灵"})
-    meta = json.loads(video.with_suffix(".json").read_text(encoding="utf-8")) if video else {}
-    duration = probe_duration(ffmpeg, video) if video else None
-    out[p + "录 3 秒拼成 MP4：在 录像文件夹\\年-月\\ 里，文件名带模式和传奇，分段文件删了"] = (
-        video is not None and video.parent.parent == (tmp / f"lib{lib}").resolve() and video.name.endswith("_排位_恶灵.mp4")
-        and not any((tmp / f"lib{lib}" / recorder.WORK_DIR_NAME).glob("*/part_*")))
-    out[f"{p}MP4 约 3 秒（{duration}）、640×360"] = duration is not None and 2.5 < duration < 3.6 and \
-        meta.get("size") == [640, 360]
-    events = meta.get("events", [])
-    out[f"{p}.json 里的事件：时刻是 MP4 里的位置（倒地约 1 秒、击杀约 2 秒处；{[e['t'] for e in events]}），带着附加的说明"] = (
-        [e["kind"] for e in events] == ["knocked", "kill"] and events[1].get("kills") == 1
-        and 0.6 < events[0]["t"] < 1.1 and 1.6 < events[1]["t"] < 2.1 and meta.get("outages") == [])
-    want_b = recorder.b_frames(ffmpeg, meta.get("encoder", ""), rules)
-    kinds = frame_types(ffmpeg, video) if video else {}
-    if codec == "h264":
-        out[f"B 帧：{meta.get('encoder')} 开 {meta.get('b_frames')} 个（写进 .json），MP4 里有 B 帧（{kinds}）"] = (
-            meta.get("b_frames") == want_b and (kinds.get("B", 0) > 0 if want_b else kinds.get("B") == 0)
-            and kinds.get("I", 0) > 0)
-    else:  # AV1 没有 B 帧这个说法（编码器的 B 帧在 AV1 里是不显示的参照帧，解出来都是 I / P）
-        made = video_codec(ffmpeg, video) if video else None
-        out[f"{p}MP4 里是 {made}，编码器 {meta.get('encoder')}（写进 .json，B 帧 {meta.get('b_frames')}），解得出来（{kinds}）"] = (
-            made == codec and meta.get("options", {}).get("codec") == codec
-            and meta.get("encoder") in rules["encoders"][codec] and meta.get("b_frames") == want_b and kinds.get("I", 0) > 0)
-
-    # 2. 中途 ffmpeg 退出：重开，空档保留（断 11 秒：超过 ffmpeg 默认挤掉空档的 10 秒）
-    long_rules = {**rules, "restart_wait_seconds": [11]}
-    rec = recorder.Recording(ffmpeg, recorder.Options(**best, audio=False), tmp / f"lib2{lib}", log=quiet.append,
-                             rules=long_rules)
-    rec.start()
-    time.sleep(1.5)
-    rec.proc.kill()
-    end = time.monotonic() + 16
-    while time.monotonic() < end and not rec.outages:
-        rec.poll()
-        time.sleep(0.2)
-    rec.mark("after_gap")
-    time.sleep(1.0)
-    video2 = rec.finish()
-    meta2 = json.loads(video2.with_suffix(".json").read_text(encoding="utf-8")) if video2 else {}
-    gap = (meta2.get("outages") or [[0, 0]])[0]
-    times = frame_times(ffmpeg, video2) if video2 else []
-    jump = max((b - a for a, b in zip(times, times[1:])), default=0)
-    out[f"{p}ffmpeg 中途退出：自己重开，两个分段，断掉的那段记进 .json（{gap}）"] = (
-        meta2.get("parts") == 2 and 10.5 < gap[1] - gap[0] < 13)
-    out[f"{p}MP4 里空档原样保留（画面里最大的间隔 {jump:.1f} 秒），空档后的事件位置对得上"] = (
-        10.5 < jump < 13 and abs(meta2["events"][0]["t"] - gap[1]) < 1.0)
-
-    # 3. 声音：假录音在第 2 秒嘀一声
-    fake = FakeAudio(beep_at=2.0)
-    rec = recorder.Recording(ffmpeg, recorder.Options(**best), tmp / f"lib3{lib}", log=quiet.append, rules=rules,
-                             audio_factory=fake)
-    rec.start(apex_pid=1234)
-    time.sleep(3.5)
-    rec.poll()
-    video3 = rec.finish()
-    meta3 = json.loads(video3.with_suffix(".json").read_text(encoding="utf-8")) if video3 else {}
-    beep = beep_time(ffmpeg, video3) if video3 else None
-    # 嘀声在 MP4 里的位置 = 嘀声的时刻 - MP4 第一帧的时刻（都换成 QPC：第一帧 = t0 + first_frame）
-    want = (fake.start_qpc + 2.0) - (rec.t0_qpc + meta3["first_frame"]) if "first_frame" in meta3 else None
-    out[f"{p}声音：合进 MP4，嘀声在 MP4 里的位置对得上画面（在 {beep} 秒，应在 {want and round(want, 3)} 秒）"] = (
-        meta3.get("audio") is not None and beep is not None and want is not None and abs(beep - want) < 0.03)
-
-    # 4. 上次崩了没拼的分段文件（AV1 的 .mkv 被硬杀：没写完的那一块不要，前面的照样读得回来）
-    rec = recorder.Recording(ffmpeg, recorder.Options(**best, audio=False), tmp / f"lib4{lib}", log=quiet.append,
-                             rules=rules)
-    rec.start()
-    time.sleep(2.5 if codec == "av1" else 1.5)  # MKV 每 1 秒才写出一块：多录一会儿，硬杀时文件里已经有画面
-    rec._kill()  # 像 Evo 崩了一样：不收尾
-    done = recorder.recover_leftovers(ffmpeg, tmp / f"lib4{lib}", log=quiet.append)
-    left = probe_duration(ffmpeg, done[0]) if done else None
-    out[f"{p}上次崩了没拼的分段文件：拼成名字带'_未完成'的 MP4（{left} 秒），分段文件删掉"] = (
-        len(done) == 1 and done[0].name.endswith("_未完成.mp4") and done[0].stat().st_size > 0 and bool(left)
-        and not any((tmp / f"lib4{lib}" / recorder.WORK_DIR_NAME).iterdir()))
-    if codec != "h264":  # 下面两项（混音、编不了 AV1 改用 H.264）和编码格式无关
-        return out
-
-    # 6. 电脑上所有的声音 + 麦克风：第 1 条混好的（两声都有），原声各自另存一条，每条有名字，时刻都对得上画面；
-    #    麦克风音量 50%：混音里麦克风那一声是原声的一半，麦克风原声那条不变
-    sources = FakeSources({"system": 1.0, "mic": 2.0})
-    rec = recorder.Recording(ffmpeg, recorder.Options(**best, audio_source="system", mic=True, mic_volume=50), tmp / "lib6",
-                             log=quiet.append, rules=rules, audio_factory=sources)
-    rec.start(apex_pid=1234)
-    time.sleep(3.0)
-    rec.poll()
-    video6 = rec.finish()
-    meta6 = json.loads(video6.with_suffix(".json").read_text(encoding="utf-8")) if video6 else {}
-    first = meta6.get("first_frame", 0)
-    want = {k: round((a.start_qpc + beep) - (rec.t0_qpc + first), 2) for k, a, beep in
-            (("system", sources.made.get("system"), 1.0), ("mic", sources.made.get("mic"), 2.0)) if a}
-    mixed, system, mic = (beep_times(ffmpeg, video6, i) if video6 else [] for i in range(3))
-    titles = audio_titles(ffmpeg, video6) if video6 else []
-    out[f"电脑上所有的声音 + 麦克风：录了系统内录和麦克风（{sorted(sources.made)}），没录 Apex 的进程"] = (
-        sorted(sources.made) == ["mic", "system"])
-    out[f"三条音轨：混音 {mixed}、电脑上所有的声音 {system}、麦克风 {mic}（应在 {want}），名字 {titles}"] = (
-        len(mixed) == 2 and len(system) == 1 and len(mic) == 1 and want.get("system") is not None
-        and abs(system[0] - want["system"]) < 0.05 and abs(mic[0] - want["mic"]) < 0.05
-        and abs(mixed[0] - want["system"]) < 0.05 and abs(mixed[1] - want["mic"]) < 0.05
-        and titles == ["混音", "电脑上所有的声音", "麦克风"] and meta6.get("audio", {}).get("tracks") == ["mix", "system", "mic"])
-    mixed_mic = peak_near(ffmpeg, video6, 0, want.get("mic", 0)) if video6 else 0
-    raw_mic = peak_near(ffmpeg, video6, 2, want.get("mic", 0)) if video6 else 0
-    mixed_sys = peak_near(ffmpeg, video6, 0, want.get("system", 0)) if video6 else 0
-    raw_sys = peak_near(ffmpeg, video6, 1, want.get("system", 0)) if video6 else 0
-    out[f"麦克风音量 50%：混音里麦克风那一声 {mixed_mic}、原声 {raw_mic}（一半）；另一路不变（{mixed_sys} / {raw_sys}）"] = (
-        raw_mic > 0 and 0.4 < mixed_mic / raw_mic < 0.6 and raw_sys > 0 and 0.9 < mixed_sys / raw_sys < 1.1)
-
-    # 5. 设置里选了 AV1、这块显卡编不了（这里用一个不存在的编码器假装）：改用 H.264 照样录，不是整局不录
-    no_av1 = {**rules, "encoders": {**rules["encoders"], "av1": ["av1_evo_test_missing"]}}
-    said = []
-    # 检测结果按 (ffmpeg, 画面, 编码格式) 记着：前后都清掉，这台电脑真编得了 AV1 时不串（下面 AV1 真录那几项还要真检测）
-    recorder._encoder_cache.pop((ffmpeg, TEST_SOURCE, "av1"), None)
-    rec = recorder.Recording(ffmpeg, recorder.Options(**{**best, "codec": "av1"}, audio=False), tmp / "lib5",
-                             log=said.append, rules=no_av1)
-    rec.start()
-    time.sleep(1.0)
-    video5 = rec.finish()
-    recorder._encoder_cache.pop((ffmpeg, TEST_SOURCE, "av1"), None)
-    out[f"选了 AV1 但编不了：改用 H.264 录（{rec.encoder}），日志里写着"] = (
-        video5 is not None and rec.encoder in rules["encoders"]["h264"] and rec.options.codec == "h264"
-        and any("改用 h264" in line for line in said))
-
-    # 6. 不要这一段了（靶场，match_recording 收尾时，2026-11-30）：停下 ffmpeg、删掉分段文件，不留 MP4
-    rec = recorder.Recording(ffmpeg, recorder.Options(**best, audio=False), tmp / "lib7", log=lambda s: None, rules=rules)
-    rec.start()
-    time.sleep(1.0)
-    work = getattr(rec, "work", None)
-    had_parts = work is not None and any(work.iterdir())
-    rec.abort()
-    left = [p for p in (tmp / "lib7").rglob("*") if p.is_file()]
-    out[f"不要这一段（靶场）：ffmpeg 停下，录了的分段文件删掉，不留 MP4（剩下 {len(left)} 个文件）"] = (
-        had_parts and rec.proc.poll() is not None and not work.exists() and left == [])
-    return out
+def make_test_video(ffmpeg, folder, codec="h264", seconds=9.0, beep_at=5.0):
+    """合成一段像内置 OBS 录的测试录像，放在 folder\\2026-11\\：testsrc2 640×360 60 帧，显卡编码、B 帧、每 2 秒一个关键帧，
+    第 beep_at 秒嘀一声（AAC），+faststart（和内置 OBS 录完转 MP4 时一样）；旁边的 .json 照内置 OBS 写（倒地 1.6 秒、击杀 5.6 秒）。
+    这台电脑编不了这种格式返回 None。"""
+    month = Path(folder).resolve() / "2026-11"  # 真录的录像路径都是完整的（内置 OBS 先把保存位置 resolve）
+    month.mkdir(parents=True, exist_ok=True)
+    wav = Path(folder) / "beep.wav"
+    tone_wav(wav, seconds, beep_at)
+    video = month / "2026-11-30_120000_排位_恶灵.mp4"
+    for encoder in TEST_ENCODERS[codec]:
+        family = encoder.rsplit("_", 1)[1]
+        code, _ = recorder.run_ffmpeg(ffmpeg, [
+            "-y", "-loglevel", "error", "-f", "lavfi", "-i", f"testsrc2=s=640x360:r=60:d={seconds}", "-i", str(wav),
+            "-c:v", encoder, "-b:v", "6M", "-g", "120", "-force_key_frames", "expr:gte(t,n_forced*2)", *B_FRAMES[family],
+            "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "160k", "-shortest", "-movflags", "+faststart", str(video)], timeout=120)
+        if code == 0 and video.exists():
+            break
+    else:
+        return None
+    meta = {"version": 1, "video": video.name, "started": "2026-11-30T12:00:00", "match": {"mode": "排位", "legend": "恶灵"},
+            "first_frame": 0.0, "events": [{"t": 1.6, "kind": "knock"}, {"t": 5.6, "kind": "kill", "kills": 1}],
+            "outages": [], "hud_changes": [], "options": {"source": "window", "engine": "obs"}, "encoder": encoder,
+            "duration": round(recorder.mp4_duration(video) or 0, 2), "audio": {"tracks": ["game"]}, "obs": {"embedded": True}}
+    video.with_suffix(".json").write_text(json.dumps(meta, ensure_ascii=False, indent=1), encoding="utf-8")
+    return video
 
 
 # 记录程序一开始会在后台探内置 OBS 的编码器、开录后收拾上次没录完的（obs_engine）：测试里换成什么都不做的
@@ -905,27 +540,14 @@ def edit_checks(ffmpeg, video, keys, events, whole, beep_whole, p=""):
     return out
 
 
-def highlight_record_checks(ffmpeg, tmp, codec="h264"):
-    """真录一段（测试画面、N 卡 B 帧、第 5 秒嘀一声），再剪高光：开头落在关键帧、画面和原片逐帧一样、声音对得上。
+def highlight_record_checks(ffmpeg, tmp, video, codec="h264"):
+    """拿合成的测试录像（make_test_video：显卡编码、B 帧、第 5 秒嘀一声）剪高光：开头落在关键帧、画面和原片逐帧一样、声音对得上。
     codec="av1"（2026-11-26）：剪的那几项照样跑一遍，项目名前面加"AV1："（只录高光删整局那几项和编码格式无关，不重复）。"""
     import highlights
     import shutil
-    out, quiet = {}, []
+    out = {}
     rules = recorder.load_rules()
-    p, hl = ("", "hl") if codec == "h264" else (f"{codec.upper()}：", f"hl-{codec}")
-    fake = FakeAudio(beep_at=5.0)
-    rec = recorder.Recording(ffmpeg, recorder.Options(source=TEST_SOURCE, quality="best", codec=codec), tmp / hl,
-                             log=quiet.append, rules=rules, audio_factory=fake)
-    rec.start(apex_pid=1234)
-    time.sleep(1.6)
-    rec.mark("knock")
-    time.sleep(4.0)
-    rec.mark("kill", kills=1)
-    time.sleep(2.6)
-    rec.poll()
-    video = rec.finish({"mode": "排位", "legend": "恶灵"})
-    if video is None:
-        return {p + "剪高光：先录一段测试录像": False}
+    p = "" if codec == "h264" else f"{codec.upper()}："
     meta = json.loads(video.with_suffix(".json").read_text(encoding="utf-8"))
     events = {e["kind"]: e["t"] for e in meta["events"]}
 
@@ -1134,20 +756,18 @@ def knock_checks():
     return out
 
 
-def window_checks(ffmpeg):
-    """开一个测试窗口：按进程号找到它（不打开那个进程），只抓这个窗口抓得到。"""
+def window_checks():
+    """开一个测试窗口：按进程号找到它（不打开那个进程）。内置 OBS 认这个窗口的事在 test_obs_engine。"""
     base = getattr(sys, "_base_executable", sys.executable)  # 虚拟环境的 python.exe 会再开一个真正的 Python：窗口在那个进程里
     child = subprocess.Popen([base, "-c", WINDOW_CHILD], stdout=subprocess.PIPE, text=True)
     try:
         child.stdout.readline()
         time.sleep(0.5)
         hwnd = recorder.find_window(child.pid)
-        size, why = recorder.capture_size(ffmpeg, recorder.Options(source="window"), recorder.load_rules(), hwnd)
         nobody = recorder.find_window(4)  # System 进程：没有窗口
     finally:
         child.kill()
-    return {f"找窗口：按进程号找到测试窗口（{hwnd}），只抓这个窗口抓得到（{size or why}）；没有窗口的进程返回空":
-            bool(hwnd) and size is not None and size[0] >= 390 and nobody is None}
+    return {f"找窗口：按进程号找到测试窗口（{hwnd}）；没有窗口的进程返回空": bool(hwnd) and nobody is None}
 
 
 JOB_CHILD = r"""
@@ -1174,7 +794,7 @@ def job_checks(ffmpeg):
 
 
 def main():
-    print("录像的录制核心")
+    print("录像共用的部分、剪高光、接进记录程序")
     with tempfile.TemporaryDirectory() as folder:
         tmp = Path(folder)
         checks = pure_checks(tmp)
@@ -1187,17 +807,17 @@ def main():
             print("  （电脑上没有 ffmpeg：跳过真的录的那些）")
             return report(checks)
         checks.update(job_checks(ffmpeg))
-        if not recorder.pick_encoder(ffmpeg, recorder.Options(source=TEST_SOURCE), recorder.load_rules()):
-            print("  （这台电脑上没有能用的显卡硬件编码器：跳过真的录的那些）")
+        checks.update(window_checks())
+        video = make_test_video(ffmpeg, tmp / "hl")
+        if video is None:
+            print("  （这台电脑上没有能用的显卡硬件编码器：合成不了测试录像，跳过剪高光的那些）")
             return report(checks)
-        checks.update(window_checks(ffmpeg))
-        checks.update(record_checks(ffmpeg, tmp))
-        checks.update(highlight_record_checks(ffmpeg, tmp))
-        if recorder.pick_encoder(ffmpeg, recorder.Options(source=TEST_SOURCE, codec="av1"), recorder.load_rules()):
-            checks.update(record_checks(ffmpeg, tmp, "av1"))
-            checks.update(highlight_record_checks(ffmpeg, tmp, "av1"))
+        checks.update(highlight_record_checks(ffmpeg, tmp, video))
+        video = make_test_video(ffmpeg, tmp / "hl-av1", "av1")
+        if video is not None:
+            checks.update(highlight_record_checks(ffmpeg, tmp, video, "av1"))
         else:
-            print("  （这台电脑的显卡编不了 AV1：跳过 AV1 真录的那些）")
+            print("  （这台电脑的显卡编不了 AV1：跳过 AV1 剪高光的那些）")
     return report(checks)
 
 
