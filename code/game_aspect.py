@@ -13,11 +13,17 @@
 
 一直拿游戏画面核对（2026-11-30 用户定的）：显示器、截图、只抓窗口时窗口的大小都不代表游戏的分辨率，视频设置文件里的
 也不一定是真的（文件设成只读、改了没生效、显卡驱动缩放、窗口化加启动项……；用户 11-30 那局文件写 2560×1600，
-要是文件写错了，整局都认不出），只有画面本身可靠。所以上面定的比例只当初值：认出画面（大厅、开局画面、总结页……）时
-顺带用 AspectGuess 投一票（每种画面先投 VERIFY_VOTES 次，之后每隔 RECHECK_SECONDS 秒最多一次；不在对局中、
-BLIND_SECONDS 秒什么都没认出时也投：比例错了时开局画面、总结页、左下角的传奇都认不出，只有大厅、经验值页、
-返回大厅按钮常常还认得出），连续 GUESS_VOTES 票都是同一种别的比例才换成它（之间投出现在这种就从头数，投不出的不算），
-日志写清楚为什么换。对局中没认出画面时不投（每 0.3 秒一张，只比外观）。设置页手动选的照旧用手动的，对不上只在日志里提醒。
+要是文件写错了，整局都认不出），只有画面本身可靠。所以上面定的比例只当初值（AspectWatcher.verify）：
+- 平时只看一眼：每次进入一个画面（进大厅、开局画面、返回大厅按钮……）用 AspectGuess 投一票，一局几票；不在对局中、
+  BLIND_SECONDS 秒什么都没认出时也投（一直认不出就每隔 BLIND_SECONDS 秒一票）。不能靠"认不出大厅"发现不对：比例错了时
+  开局画面、总结页、左下角的传奇认不出，可大厅、经验值页、返回大厅按钮常常照样认得出；原生 16:9 的大厅投不出票
+  （和 16:10 太像），返回大厅按钮投得出
+- 这一票对不上才启动核对（2026-12-01 用户要的：平时别一直核对）：每 GUESS_SECONDS 秒投一票（这时对局中也投，
+  左下角的传奇最快），连续 GUESS_VOTES 票都是同一种别的比例才换成它，日志写清楚为什么换；中间投出现在这种就停，
+  投不出的不算；CHECK_LIMIT 票还定不下来也停
+- 记住（2026-12-01 用户要的）：看游戏画面认出、换成的比例记在数据库旁边的 MEMORY_NAME 里（按"自动检测的说明 + 截图大小"），
+  下次开 Evo 直接用，不用再认、再换；视频设置文件的内容或截图大小变了就按新的
+- 设置页手动选的照旧用手动的，对不上只在日志里提醒一次
 记录程序还把用的比例记在截图文件夹的 aspect.json 里（record，见 screenshots.ASPECT_RECORD），测试按它读截图。
 
 21:9（2026-11-30 网友的 3440×1440 截图）：截图本身就是游戏画面的比例（3440×1440、2560×1080、3840×1600 都算 21:9，
@@ -59,9 +65,10 @@ CHECK_SECONDS = 5  # 记录程序每隔几秒看一眼设置和视频设置文�
 GUESS_SECONDS = 1.0  # 看游戏画面认比例、核对时每隔几秒认一次（每次 40–160 毫秒）
 GUESS_VOTES = 3  # 同一种比例认出这么多次才算数
 GUESS_HINT = "记录时看游戏画面认"  # 设置页、测试工具里说明读不到文件里的分辨率时怎么办
-VERIFY_VOTES = 3  # 定下比例以后，每种画面（和"很久没认出画面"）先拿游戏画面核对几次（每次隔 GUESS_SECONDS 秒）
-RECHECK_SECONDS = 60  # 核对够了以后，每隔几秒最多再核对一次（不改文件就改了分辨率的，也能发现）
-BLIND_SECONDS = 30  # 不在对局中、这么多秒没认出任何画面：也拿游戏画面核对
+BLIND_SECONDS = 30  # 不在对局中、这么多秒没认出任何画面：也看一眼（一直认不出就每隔这么多秒一眼）
+CHECK_LIMIT = 10  # 看一眼对不上、启动核对以后，最多再投几票（还定不下来就先照旧）
+MEMORY_NAME = "aspect_memory.json"  # 数据库旁边：看游戏画面认出、换成的比例（下次开 Evo 直接用）
+MEMORY_KEEP = 8  # 最多记几种（视频设置 × 截图大小）
 WIDE = ("21:9", 2.3, 2.45)  # 宽高比在这两个数之间的都叫 21:9（3440×1440 是 2.39、2560×1080 是 2.37、3840×1600 是 2.4）
 BARS_SECONDS = 1.0  # 记录程序每隔几秒看一眼黑边
 # 识别规则文件（config/aspect.json）：不 import paths.py（见本文件开头），自己找 config 文件夹
@@ -302,13 +309,16 @@ class AspectWatcher:
     认出来以后，同样大小的截图上不再从头认（视频设置文件又改了、还是没有分辨率时照用）。
     认完画面以后再调用一次 verify(截图, 认出的画面, 是不是在对局中)：拿游戏画面核对现在用的比例（见本文件开头）。
     bars：BarWatch，每隔 BARS_SECONDS 秒看一眼有没有黑边，变了就设给 layout、写一行日志；None = 不看（测试时）。
-    record：截图文件夹里记下用的比例的文件（见 screenshots.ASPECT_RECORD）；None = 不记。now：记的时刻（datetime）。"""
+    record：截图文件夹里记下用的比例的文件（见 screenshots.ASPECT_RECORD）；None = 不记。now：记的时刻（datetime）。
+    memory：记住看游戏画面认出、换成的比例的文件（数据库旁边的 MEMORY_NAME）；None = 不记（只在这次记录里记着）。"""
 
     def __init__(self, log, clock=time.monotonic, path=None, fixed=None, guess=None, bars="default",
-                 record=None, now=datetime.now):
+                 record=None, now=datetime.now, memory=None):
         self.log, self.clock, self.path, self.fixed, self.guess = log, clock, path, fixed, guess
         self.bars = BarWatch() if bars == "default" else bars
         self.record, self.now, self.changes = record, now, []
+        self.memory = memory
+        self.remembered = load_memory(memory)  # key 写成的文字 → {"aspect", "seen", "at"}
         self.next_bars = None
         self.next_check = None
         self.state = None  # (设置, 文件修改时间, 截图尺寸)：都没变就不用重新读
@@ -320,13 +330,15 @@ class AspectWatcher:
         self.next_guess = None
         # 核对（verify）
         self.manual = False  # 设置页手动选的：对不上只提醒，不换
-        self.key = None  # (自动检测的说明, 截图尺寸)：同样的说明、同样大小的截图，照用之前核对时换成的比例
-        self.overrides = {}  # key → (宽高比, 从哪认出的)：文件里的和游戏画面对不上时换成的
+        self.key = None  # (自动检测的说明, 截图尺寸)：记住的比例按它找
         self.basis = ""  # 现在的比例是怎么定的（换的时候写进日志）
-        self.tried = Counter()  # 定下比例以后，每种画面核对了几次（None = 很久没认出画面时）
-        self.streak = None  # 最近连续几票都是同一种别的比例：(宽高比, [从哪认出的, ...])
-        self.last_vote = None
+        self.file_aspect = None  # 视频设置文件（或截图）给的比例：换回它时不用记
+        self.last_kind = None  # 最近一次认出的画面：认出别的画面才算"进入"，看一眼
         self.last_screen = None  # 最近一次认出画面（或在对局中）的时刻
+        self.last_look = None  # 最近一次看一眼（投票）的时刻
+        self.last_blind = None  # 这一段没认出画面时，最近一次看一眼的时刻
+        self.streak = None  # 正在核对：最近连续几票都是同一种别的比例 (宽高比, [从哪认出的, ...])；没在核对是 None
+        self.checks = 0  # 这次核对投了几票
         self.warned = False  # 手动选的和游戏画面对不上，已经提醒过
 
     def check(self, frame):
@@ -340,7 +352,7 @@ class AspectWatcher:
             self.next_bars = now + BARS_SECONDS
             if self.bars.update(frame):
                 layout.set_bars(self.bars.bars)
-                self._restart()  # 黑边里面的比例变了：重新核对
+                self._restart()  # 黑边里面的比例变了：下一个画面重新看一眼
                 text = (f"游戏画面：{bars_text(self.bars.bars, frame.shape)}，只认里面那一块" if self.bars.bars
                         else f"游戏画面：没有黑边了（截图 {w}×{h}）")
                 self.log(text)
@@ -371,11 +383,32 @@ class AspectWatcher:
         except OSError:
             pass
 
+    def _memory_key(self):
+        why, (w, h) = self.key
+        return f"{why}|{w}×{h}"
+
+    def _remember(self, aspect, seen):
+        """记住看游戏画面认出、换成的比例（换回视频设置文件里的那个时删掉这一条）。写不了不管。"""
+        key = self._memory_key()
+        self.remembered.pop(key, None)
+        if self.file_aspect is None or abs(aspect - self.file_aspect) >= layout.SAME_ASPECT:
+            self.remembered[key] = {"aspect": aspect, "seen": seen, "at": f"{self.now():%Y-%m-%d %H:%M:%S}"}
+        while len(self.remembered) > MEMORY_KEEP:
+            self.remembered.pop(next(iter(self.remembered)))
+        if self.memory is None:
+            return
+        try:
+            Path(self.memory).write_text(json.dumps(
+                {"_说明": "Evo 看游戏画面认出、换成的游戏画面比例（见 game_aspect.py）：按\"自动检测的说明|截图大小\"记，"
+                          "下次开 Evo 直接用。删掉这个文件就从头认", "remembered": self.remembered},
+                ensure_ascii=False, indent=1), encoding="utf-8")
+        except OSError:
+            pass
+
     def _restart(self):
-        """比例重新定了（或黑边变了）：核对从头来。"""
-        self.tried.clear()
-        self.streak = None
-        self.last_vote = None
+        """比例重新定了（或黑边变了）：不在核对，下一个认出的画面看一眼。"""
+        self.streak, self.checks = None, 0
+        self.last_kind = self.last_look = None
         self.warned = False
 
     def _look(self, frame):
@@ -395,12 +428,13 @@ class AspectWatcher:
             aspect, why = CHOICES[self.fixed], f"测试时指定的 {self.fixed}"
         else:
             aspect, why = current(self.path)
-        self.key, self.basis = (why, (w, h)), why
-        override = None if self.fixed or self.manual else self.overrides.get(self.key)
-        if override is not None:
-            aspect, seen = override
+        self.key, self.basis, self.file_aspect = (why, (w, h)), why, aspect
+        known = None if self.fixed or self.manual else self.remembered.get(self._memory_key())
+        if known is not None:
+            how = "和游戏画面对不上，照" if aspect is not None else "，照"
+            aspect = known["aspect"]
             self.basis = f"之前看游戏画面认出的 {name(aspect)}"
-            why = f"{why}和游戏画面对不上，照之前看游戏画面认出的：{seen}"
+            why = f"{why}{how}之前看游戏画面认出的：{known['seen']}（{known['at'][:10]}）"
         elif aspect is None and self.guess is not None:
             if self.guessed is not None and self.guessed[0] == (w, h):
                 aspect, why = self.guessed[1], f"{why}，看游戏画面认出：{self.guessed[2]}"
@@ -427,62 +461,93 @@ class AspectWatcher:
         self._say(f"游戏画面比例：{name(aspect)}（{self.guessing}，看游戏画面认出：{where}；截图 {w}×{h}）")
         self.basis = f"之前看游戏画面认出的 {name(aspect)}"
         self.guessing = None
+        if not self.manual:
+            self._remember(aspect, where)
 
     def verify(self, frame, screen, in_match=False):
-        """认完画面以后调用（screen：认出的画面，None = 没认出；in_match：正在对局中）：拿游戏画面核对现在用的比例，
-        连续 GUESS_VOTES 票都是同一种别的比例就换成它（规矩见本文件开头）。"""
+        """认完画面以后调用（screen：认出的画面，None = 没认出；in_match：正在对局中）：拿游戏画面核对现在用的比例
+        （规矩见本文件开头）。平时只在进入一个画面、或很久没认出画面时看一眼；对不上才每秒投一票，连续几票才换。"""
         if self.guess is None or self.fixed or self.guessing is not None or self.state is None:
             return
         now = self.clock()
         if screen is not None or in_match or self.last_screen is None:
-            self.last_screen = now
-        if screen is None and (in_match or now - self.last_screen < BLIND_SECONDS):
-            return  # 对局中只比外观；没认出画面才一会儿（切换画面、加载）也不核对
-        since = None if self.last_vote is None else now - self.last_vote
-        hurry = self.streak is not None or self.tried[screen] < VERIFY_VOTES
-        if since is not None and since < (GUESS_SECONDS if hurry else RECHECK_SECONDS):
+            self.last_screen, self.last_blind = now, None
+        if self.last_look is not None and now - self.last_look < GUESS_SECONDS:
+            return  # 两票至少隔 GUESS_SECONDS 秒（刚进入的画面下一张再看）
+        if self.streak is not None:  # 正在核对：每秒一票，对局中也投（左下角的传奇最快）
+            look = True
+        elif screen is not None:
+            look = screen != self.last_kind  # 进入一个画面
+        else:
+            look = (not in_match and now - self.last_screen >= BLIND_SECONDS
+                    and (self.last_blind is None or now - self.last_blind >= BLIND_SECONDS))
+            if look:
+                self.last_blind = now
+        if screen is not None:
+            self.last_kind = screen
+        if not look:
             return
-        self.last_vote = now
-        self.tried[screen] += 1
+        self.last_look = now
         found, where = self.guess.vote(frame)
-        if found is None:
-            return
-        h, w = frame.shape[:2]
+        if self.streak is not None:
+            self.checks += 1
+        if found is not None:
+            self._count(found, where)
+        if self.streak is not None and self.checks >= CHECK_LIMIT:
+            w, h = self.shot
+            self.log(f"游戏画面比例：核对了 {self.checks} 次没定下来，先照旧用 {name(layout.game_aspect() or w / h)}")
+            self.streak, self.checks = None, 0
+
+    def _count(self, found, where):
+        w, h = self.shot
         using = layout.game_aspect() or w / h
         if abs(found - using) < layout.SAME_ASPECT:
-            self.streak = None  # 对得上：从头数
+            self.streak, self.checks = None, 0  # 对得上：不用核对了
             return
+        if self.manual and self.warned:
+            return  # 手动选的，已经提醒过：不再核对
         if self.streak is not None and abs(self.streak[0] - found) < layout.SAME_ASPECT:
             self.streak[1].append(where)
         else:
-            self.streak = (found, [where])
+            self.streak = (found, [where])  # 对不上：启动核对（或者换了一种，从头数）
         if len(self.streak[1]) >= GUESS_VOTES:
             self._switch(*self.streak, using)
 
     def _switch(self, found, wheres, using):
-        """连续几票都是另一种比例：换成它（设置页手动选的只提醒）。"""
+        """连续几票都是另一种比例：换成它，并记住（设置页手动选的只提醒）。"""
         w, h = self.shot
         seen = "、".join(dict.fromkeys(wheres))
-        self.streak = None
+        self.streak, self.checks = None, 0
         if self.manual:
             if not self.warned:
                 self.warned = True
                 self.log(f"⚠ 游戏画面比例：设置页手动选的是 {name(using)}，可游戏画面看着是 {name(found)}"
                          f"（{seen}连续 {len(wheres)} 次认出）。认不出画面的话，把设置页的「游戏画面比例」改成自动检测或 {name(found)}")
             return
-        self.overrides[self.key] = (found, seen)
         if self.guessed is not None and self.guessed[0] == (w, h):
             self.guessed = ((w, h), found, seen)
         layout.set_game_aspect(found)
         self._say(f"游戏画面比例：从 {name(using)} 换成 {name(found)}（{self.basis}和游戏画面对不上："
                   f"{seen}连续 {len(wheres)} 次认出 {name(found)}；截图 {w}×{h}）")
         self.basis = f"之前看游戏画面认出的 {name(found)}"
-        self._restart()
+        self._remember(found, seen)
 
     def reset(self):
         """停止记录时：换算回"和截图一样"、没有黑边，不影响同一个进程里以后的事（如测试）。"""
         layout.set_game_aspect(None)
         layout.set_bars(None)
+
+
+def load_memory(path):
+    """读记住的比例（见 AspectWatcher._remember）；没有、坏了返回 {}。"""
+    if path is None:
+        return {}
+    try:
+        found = json.loads(Path(path).read_text(encoding="utf-8")).get("remembered", {})
+    except (OSError, ValueError, AttributeError):
+        return {}
+    return {k: v for k, v in found.items() if isinstance(v, dict) and isinstance(v.get("aspect"), (int, float))
+            and v["aspect"] > 0}
 
 
 def main():

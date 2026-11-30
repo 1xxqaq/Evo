@@ -67,7 +67,7 @@ import sounds
 import storage
 import wgc_capture
 from eliminated import read_eliminated
-from game_aspect import AspectGuess, AspectWatcher
+from game_aspect import MEMORY_NAME as ASPECT_MEMORY, AspectGuess, AspectWatcher
 from hud import Hud
 from in_match import InMatchWatcher
 from lobby import LobbyReader, LobbyWatcher
@@ -894,11 +894,13 @@ def collect(db_path=storage.DB_PATH, interval=1.0, fast=0.3, summary_timeout=10.
             found.append(seasons.page.detector)
         return found
 
-    # 游戏画面比例：视频设置文件里没有能用的全屏分辨率时看游戏画面认（左下角的传奇、各种画面），有也一直拿游戏画面核对；
-    # 用的比例记在截图文件夹里（测试按它读截图）。见 game_aspect.py
+    # 游戏画面比例：视频设置文件里没有能用的全屏分辨率时看游戏画面认（左下角的传奇、各种画面），有也拿游戏画面核对
+    # （进入画面时看一眼，对不上才核对）；看画面认出、换成的记在数据库旁边，下次直接用；用的比例记在截图文件夹里
+    # （测试按它读截图）。见 game_aspect.py
     aspect = AspectWatcher(log, clock=lambda: time.monotonic(), fixed=game_aspect,
                            guess=AspectGuess(hud.legends, aspect_sources),
-                           record=run_dir / screenshots.ASPECT_RECORD, now=lambda: datetime.now())
+                           record=run_dir / screenshots.ASPECT_RECORD, now=lambda: datetime.now(),
+                           memory=Path(db_path).parent / ASPECT_MEMORY)
 
     def use_language(lang):
         """认定了游戏语言（或认出画面的语言变了，见 screens.GameScreens）：各部分换成这种语言的识别规则。"""
@@ -971,7 +973,7 @@ def collect(db_path=storage.DB_PATH, interval=1.0, fast=0.3, summary_timeout=10.
                 other.update(None if on_summary else screen, frame, now)  # 总结页还没存下时，经验值页先不读
                 lobby.update(screen, frame, now)
                 seasons.update(screen, frame, now, in_match.active)  # 录入模式里：游戏里的数据页
-                aspect.verify(frame, screen, in_match.active)  # 拿游戏画面核对比例（视频设置文件不一定对；读完这一张才核对，不耽误读数）
+                aspect.verify(frame, screen, in_match.active)  # 进入画面时拿游戏画面看一眼比例，对不上才核对（读完这一张才看，不耽误读数）
                 if screen is not None:
                     last_seen, warned = tick, False
                 elif not warned and tick - last_seen > NO_SCREEN_WARNING_MINUTES * 60 and not in_match.active:

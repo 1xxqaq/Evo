@@ -38,6 +38,7 @@ import cv2  # noqa: E402
 import dxcam  # noqa: E402
 import numpy as np  # noqa: E402
 
+import game_aspect  # noqa: E402
 import live_collect  # noqa: E402
 import seasons  # noqa: E402
 import sounds  # noqa: E402
@@ -143,8 +144,10 @@ class FakeClock:
         self.now += seconds
 
 
-def run_collect(frames, picture, **options):
+def run_collect(frames, picture, remember_aspect=False, **options):
     """把 frames 依次当作屏幕画面喂给 live_collect.collect()。picture(帧) 返回这一帧的图片。
+    remember_aspect：接着用上一段记住的游戏画面比例（记录程序把看画面认出、换成的比例记在数据库旁边，
+    见 game_aspect.MEMORY_NAME）；默认每段从头认，互不影响。
     options 原样交给 collect()（如 summary_timeout=1）。
     返回 (数据库里的全部对局, 每次等待的记录 [(帧, 秒数)], 日志的每一行)。
     这次用的临时数据库记在 fake_game.last_db（要查别的表时用，如队友表）。"""
@@ -154,6 +157,8 @@ def run_collect(frames, picture, **options):
     clock = FakeClock(camera)
     log = []
     db = last_db = _TEMP / f"run{next(_runs)}.db"
+    if not remember_aspect:
+        (db.parent / game_aspect.MEMORY_NAME).unlink(missing_ok=True)
     with mock.patch.object(dxcam, "create", lambda **kw: camera), \
             mock.patch.object(live_collect, "time", clock):
         live_collect.collect(db_path=db, stop=stop, log=log.append, **options)
