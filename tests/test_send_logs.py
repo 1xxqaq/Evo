@@ -1,8 +1,8 @@
 """设置页「发送日志」（send_logs.py、面板的 /settings/send-logs、/settings/save-logs）。不用截图，不联网：统计服务器由本机的小服务器冒充。
 
 - 打包：带上 evo.log 和轮换下来的几个（新的在前），路径里的 Windows 用户名换成 ***；info.txt / info.json 有版本、系统、
-  显卡、显示器、Apex 视频设置、几项设置（Mirror酱 的 CDK、匿名编号、设备编号、关注的主播不带）；写了问题描述才有 feedback.txt；
-  太大时从最旧的日志开始丢
+  显卡、显示器、Apex 视频设置、几项设置（Mirror酱 的 CDK、匿名编号、设备编号、关注的主播不带；OBS 的连接密码这类键名像密码的项，
+  嵌套的也算，只留设没设）；写了问题描述才有 feedback.txt；太大时从最旧的日志开始丢
 - 发出去：POST /v1/logs，类型是 application/zip、带版本号，内容就是压缩包；回短码。发得太频繁（429）、太大（413）、
   服务器出错、连不上、回答格式不对都说成给玩家看的一句话
 - 存到桌面：名字带时间，不覆盖以前存的
@@ -40,6 +40,22 @@ os.environ["no_proxy"] = "127.0.0.1,localhost"  # 电脑上设了代理时，本
 SECRET_SETTINGS = {"mirrorchyan_cdk": "CDK-秘密-123", "telemetry_id": "f" * 32, "cloud_device": "设备编号秘密",
                    "esports_follows": ["关注的主播"]}
 KEPT_SETTINGS = {"game_aspect": "16:10", "update_channel": "cn", "recording_codec": "av1", "recording_fps": 60}
+# 录像设置里的密码（2026-11-30：0.7.6 发出去的日志带了 OBS 的连接密码）：OBS 那一项、嵌套在里面的、顶层键名就像密码的
+PASSWORDS = ("OBS密码秘密-7f3k", "嵌套密钥秘密-1", "嵌套口令秘密-2", "顶层密码秘密-3")
+PASSWORD_SETTINGS = {
+    "recording_obs": {"port": 4455, "password": PASSWORDS[0]},
+    "recording_test_nested": {"servers": [{"host": "127.0.0.1", "apiKey": PASSWORDS[1]},
+                                          {"host": "::1", "conn": {"Token": PASSWORDS[2], "port": 1}}],
+                              "hotkey": "F9", "keyframe": 2, "password": ""},
+    "recording_obs_password": PASSWORDS[3],
+}
+PASSWORD_EXPECTED = {
+    "recording_obs": {"port": 4455, "password_set": True},
+    "recording_test_nested": {"servers": [{"host": "127.0.0.1", "apiKey_set": True},
+                                          {"host": "::1", "conn": {"Token_set": True, "port": 1}}],
+                              "hotkey": "F9", "keyframe": 2, "password_set": False},
+    "recording_obs_password_set": True,
+}
 
 
 class Handler(http.server.BaseHTTPRequestHandler):
@@ -128,18 +144,33 @@ def pack_checks(info):
 
 def info_checks():
     settings = json.loads(send_logs.SETTINGS_PATH.read_text(encoding="utf-8")) if send_logs.SETTINGS_PATH.is_file() else {}
-    for key, value in {**SECRET_SETTINGS, **KEPT_SETTINGS}.items():
+    for key, value in {**SECRET_SETTINGS, **KEPT_SETTINGS, **PASSWORD_SETTINGS}.items():
         app_settings.set_value(key, value)
     info = send_logs.collect_info()
     dumped = json.dumps(info, ensure_ascii=False)
+    kept = info["Evo"]["设置"]
     out = {
         "info.json：Evo 版本、Windows、显示器、显卡、Apex、占用都有": (
             info["Evo"]["版本"] == storage.APP_VERSION and {"Windows", "显示器", "显卡", "Apex", "对局中 Evo 的占用"} <= set(info)),
-        "设置只带识别、录像、更新那几项": all(info["Evo"]["设置"].get(k) == v for k, v in KEPT_SETTINGS.items()),
+        "设置只带识别、录像、更新那几项": all(kept.get(k) == v for k, v in KEPT_SETTINGS.items()),
         "Mirror酱 的 CDK、匿名编号、设备编号、关注的主播都不带": not any(
             key in dumped or (isinstance(v, str) and v in dumped) for key, v in SECRET_SETTINGS.items()),
+        "录像设置里的密码（OBS 的、嵌套的、顶层的）去掉，只留设没设；端口、hotkey 这些照留": (
+            all(kept.get(k) == v for k, v in PASSWORD_EXPECTED.items()) and "recording_obs_password" not in kept),
     }
-    for key in {**SECRET_SETTINGS, **KEPT_SETTINGS}:
+    data, _ = send_logs.build_zip(log_dir=tempfile.mkdtemp(prefix="evo-logs-empty-"), info=info)
+    zf = zipfile.ZipFile(io.BytesIO(data))
+    texts = {name: zf.read(name).decode("utf-8-sig") for name in ("info.txt", "info.json")}
+    out["打包以后 info.txt、info.json 里都找不到密码，端口和 password_set 还在"] = (
+        not any(pw in text for pw in PASSWORDS for text in texts.values())
+        and 'recording_obs = {"port": 4455, "password_set": true}' in texts["info.txt"]
+        and json.loads(texts["info.json"])["Evo"]["设置"]["recording_obs"] == {"port": 4455, "password_set": True})
+    secret = ("password", "obs_password", "OBS_PASSWORD", "apiKey", "api_key", "mirrorchyan_cdk", "server_secret",
+              "access_token", "pwd", "auth", "SESSDATA")
+    plain = ("port", "host", "hotkey", "keyframe", "author", "bypass", "keep_all_screenshots", "recording_codec")
+    out["键名像不像密码：password、apiKey、cdk、token 这些算，port、hotkey、keyframe、author 不算"] = (
+        all(send_logs.is_secret_name(n) for n in secret) and not any(send_logs.is_secret_name(n) for n in plain))
+    for key in {**SECRET_SETTINGS, **KEPT_SETTINGS, **PASSWORD_SETTINGS}:
         app_settings.set_value(key, settings.get(key))
     return out, info
 

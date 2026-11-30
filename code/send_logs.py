@@ -6,7 +6,8 @@
   - evo_logs/：logs\\evo.log 和轮换下来的 evo.log.1 等，照原样（用户定的：玩家和队友的游戏名、ID 照原样发，弹窗里写明），
     只把路径里的 Windows 用户名换成 ***（C:\\Users\\张三\\… → C:\\Users\\***\\…）
   - info.txt / info.json：Evo 版本、Windows 版本、显示器、显卡、Apex 视频设置里的分辨率、兼容性设置、
-    Evo 设置里和识别、录像、更新有关的几项（SETTING_KEYS，Mirror酱 的 CDK、匿名编号、设备编号这些不带）、最近几局对局中的占用
+    Evo 设置里和识别、录像、更新有关的几项（SETTING_KEYS，Mirror酱 的 CDK、匿名编号、设备编号这些不带；
+    键名像密码、密钥的项，包括嵌套在里面的，只写设没设，见 strip_secrets）、最近几局对局中的占用
   - feedback.txt：玩家在弹窗里写的问题描述（可以不写）
 - 发到哪：统计服务器的 POST /v1/logs（server/stats/logs.js），存进不公开的 R2 存储桶，30 天自动删除。
   服务器回一个 6 位短码，玩家把它发到 QQ 群；开发者用 python tools/fetch_logs.py 短码 下载
@@ -51,6 +52,11 @@ SETTINGS_PATH = DATA_DIR / "settings.json"
 SETTING_KEYS = ("game_language", "game_aspect", "keep_all_screenshots", "update_auto", "update_channel",
                 "update_result", "sound_pack", "window_theme", "show_maps", "telemetry_consent")
 SETTING_PREFIXES = ("recording_",)
+# 带上的设置里，键名像密码、口令、密钥的项（嵌套的字典、列表里的也算）一律去掉，换成"设没设"（xxx_set: true/false）。
+# 2026-11-30：录制策略选 OBS 时存的 recording_obs = {"port", "password"} 跟着 recording_ 一起发了出去；
+# 按键名查，以后新加的设置、recording_obs 改了结构也不会漏
+SECRET_WORDS = ("password", "passwd", "secret", "token", "cdk", "cookie", "credential", "sessdata")  # 键名里有就算
+SECRET_PARTS = {"key", "pwd", "pass", "auth"}  # 短的要是键名里单独的一段才算：api_key、apiKey 算，hotkey、author 不算
 # 路径里的 Windows 用户名：C:\Users\张三\… 或 C:/Users/张三/…（盘符、大小写不限）
 USER_DIR = re.compile(r"(?i)(\b[a-z]:[\\/]+(?:users|documents and settings)[\\/]+)([^\\/\r\n\"'<>|:*?]+)")
 
@@ -73,15 +79,40 @@ def log_files(log_dir=None):
     return sorted(found, key=lambda p: int(p.suffix[1:]) if p.suffix[1:].isdigit() else 0)
 
 
+def is_secret_name(name):
+    """键名像不像密码、口令、密钥：password、obs_password、apiKey、mirrorchyan_cdk 算，port、hotkey、keyframe 不算。"""
+    name = str(name)
+    if any(word in name.lower() for word in SECRET_WORDS):
+        return True
+    parts = re.split(r"[^a-z0-9]+", re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", name).lower())  # apiKey → api_key
+    return bool(SECRET_PARTS.intersection(parts))
+
+
+def strip_secrets(value):
+    """去掉键名像密码的项，只留设没设：{"port": 4455, "password": "…"} → {"port": 4455, "password_set": True}。
+    嵌套的字典、列表也查。"""
+    if isinstance(value, dict):
+        out = {}
+        for k, v in value.items():
+            if is_secret_name(k):
+                out[f"{k}_set"] = bool(v)
+            else:
+                out[k] = strip_secrets(v)
+        return out
+    if isinstance(value, list):
+        return [strip_secrets(v) for v in value]
+    return value
+
+
 def settings_subset(path=None):
-    """Evo 设置里带上的几项（SETTING_KEYS + 录像设置）；读不到返回 {}。"""
+    """Evo 设置里带上的几项（SETTING_KEYS + 录像设置，去掉密码这类的项）；读不到返回 {}。"""
     try:
         data = json.loads(Path(path or SETTINGS_PATH).read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return {}
     if not isinstance(data, dict):
         return {}
-    return {k: v for k, v in data.items() if k in SETTING_KEYS or k.startswith(SETTING_PREFIXES)}
+    return strip_secrets({k: v for k, v in data.items() if k in SETTING_KEYS or k.startswith(SETTING_PREFIXES)})
 
 
 def _safe(func, *args):
