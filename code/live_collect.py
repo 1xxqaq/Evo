@@ -1,7 +1,8 @@
 """实战采集（模型的主循环）：打游戏时在后台运行，按画面识别、记录每一局。流程图见 docs/模型流程.drawio，
 规则见 docs/对局全流程图.md。
 
-只截屏，不碰游戏（唯一的例外：读 Apex 自己的视频设置文件，知道游戏画面是 16:9、16:10、4:3 还是 5:4，见 game_aspect.py）。
+只截屏，不碰游戏（唯一的例外：读 Apex 自己的视频设置文件，知道游戏画面是 16:9、16:10、4:3 还是 5:4；文件里的只当初值，
+一直拿游戏画面核对，见 game_aspect.py）。
 截屏见 wgc_capture.py（2026-11-30 起：Windows 11 上只抓 Apex 的窗口；Windows 10、找不到窗口、只抓窗口出错时
 截整个主显示器，见 capture.py：dxcam，双显卡的笔记本上先把 Evo 设成「节能」，还不行改用 mss）。拿不到新画面时沿用上一张，
 连续 2 分钟没有新画面在日志里写一行（截屏卡住了？见 StaleWatch）；dxcam 自己的警告也写进日志；
@@ -893,9 +894,11 @@ def collect(db_path=storage.DB_PATH, interval=1.0, fast=0.3, summary_timeout=10.
             found.append(seasons.page.detector)
         return found
 
-    # 游戏画面比例：视频设置文件里没有能用的全屏分辨率时看游戏画面认（左下角的传奇、各种画面，见 game_aspect.py）
+    # 游戏画面比例：视频设置文件里没有能用的全屏分辨率时看游戏画面认（左下角的传奇、各种画面），有也一直拿游戏画面核对；
+    # 用的比例记在截图文件夹里（测试按它读截图）。见 game_aspect.py
     aspect = AspectWatcher(log, clock=lambda: time.monotonic(), fixed=game_aspect,
-                           guess=AspectGuess(hud.legends, aspect_sources))
+                           guess=AspectGuess(hud.legends, aspect_sources),
+                           record=run_dir / screenshots.ASPECT_RECORD, now=lambda: datetime.now())
 
     def use_language(lang):
         """认定了游戏语言（或认出画面的语言变了，见 screens.GameScreens）：各部分换成这种语言的识别规则。"""
@@ -968,6 +971,7 @@ def collect(db_path=storage.DB_PATH, interval=1.0, fast=0.3, summary_timeout=10.
                 other.update(None if on_summary else screen, frame, now)  # 总结页还没存下时，经验值页先不读
                 lobby.update(screen, frame, now)
                 seasons.update(screen, frame, now, in_match.active)  # 录入模式里：游戏里的数据页
+                aspect.verify(frame, screen, in_match.active)  # 拿游戏画面核对比例（视频设置文件不一定对；读完这一张才核对，不耽误读数）
                 if screen is not None:
                     last_seen, warned = tick, False
                 elif not warned and tick - last_seen > NO_SCREEN_WARNING_MINUTES * 60 and not in_match.active:

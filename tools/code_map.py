@@ -107,7 +107,7 @@ SECTIONS = [
     ("开发用的脚本（tools/）", "训练小模型", [
         "tools/train_data.py", "tools/train_digits.py", "tools/train_web.py"]),
     ("测试（tests/）", None, [
-        "tests/run_all.py", "tests/fake_game.py", "tests/test_*.py",
+        "tests/run_all.py", "tests/fake_game.py", "tests/live_aspects.py", "tests/test_*.py",
         ("tests/*.csv", "正确答案（整晚重放、数据页、武器）；队友名字的答案只在本机")]),
     ("其他", None, [
         ("assets/", "素材原图：icon/ 图标、legends/ 传奇头像（各自的许可在 LICENSE.txt）、ranks/ 段位、sounds/ 提示音、"

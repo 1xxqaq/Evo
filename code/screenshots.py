@@ -16,6 +16,8 @@
 - 设置页"删除已识别完的截图"按钮（clean_up）：以前存下的也按同样的规则删（总结页截图转成 JPG），正在记录的文件夹不动
 - 一次记录的截图按画面类型分文件夹存（path_for，2026-11-02 合并 PR #3）：captures/live/<开始时间>/summary/、xp/、hud/……；
   以前平铺存的可以用 organize 移进去，战绩里的截图位置跟着改（设置页原来有"整理截图"按钮，2026-11-07 用户删了，函数留着）
+- 每次记录的文件夹里还有一个 aspect.json（ASPECT_RECORD，2026-11-30 起）：记录程序用的游戏画面比例，测试按它读截图；
+  截图都删光时它也一起删（prune）
 """
 
 import multiprocessing
@@ -45,6 +47,7 @@ SHOT_TYPES = (  # 文件名开头 → 放进哪个文件夹（按顺序找第一
     (re.compile(r"hud_", re.IGNORECASE), "hud"),
 )
 OTHER_TYPE = "other"
+ASPECT_RECORD = "aspect.json"  # 每次记录的截图文件夹里记下用的游戏画面比例（记录程序写，测试按它读截图；见 game_aspect.AspectWatcher）
 JPG_QUALITY = 85  # 名字、数字和原图看不出差别（2026-10-24 对比过）
 JPG_RATIO = 0.18  # 设置页估算能腾出多少用：JPG 大约是 PNG 的这么多
 Cleaned = namedtuple("Cleaned", "deleted converted freed")  # 删了几张、几张总结页截图转成了 JPG、腾出多少字节
@@ -96,13 +99,20 @@ def organize(conn, skip=None):
 
 
 def prune(folder):
-    """删掉 folder 里空的画面类型文件夹；整个都空了，folder 也删掉。里面还有文件的删不掉，不管。"""
+    """删掉 folder 里空的画面类型文件夹；整个都空了（只剩记下的游戏画面比例 ASPECT_RECORD 也算），folder 也删掉。
+    里面还有文件的删不掉，不管。"""
     folder = Path(folder)
     if not folder.is_dir():
         return
     for child in sorted((p for p in folder.rglob("*") if p.is_dir()), key=lambda p: len(p.parts), reverse=True):
         try:
             child.rmdir()
+        except OSError:
+            pass
+    left = list(folder.iterdir())
+    if [p.name for p in left] == [ASPECT_RECORD]:
+        try:
+            left[0].unlink()  # 截图都删了，记下的比例也没用了
         except OSError:
             pass
     try:
