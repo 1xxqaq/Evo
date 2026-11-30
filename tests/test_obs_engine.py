@@ -3,8 +3,8 @@
 不用真的 OBS 的：
 - 找精简版 OBS 的文件夹；从 OBS 日志里读能用的编码器、N 卡驱动太旧时要哪一版；按顺序挑编码器（AV1 编不了改 H.264、一个都没有）
 - 设置文件的锁：一个进程用着时另一个等（等不到也照样往下做）
-- 打包（tools/build.py 的 add_obs）：精简版 OBS 放进 Evo\obs，不带 config；许可证说明写上 OBS 的版本；
-  控制接口那个位置是 OBS 原来的 obs-websocket（会监听网络）时不打包
+- 打包（tools/build.py 的 add_obs）：精简版 OBS 放进 Evo\\obs，不带 config；许可证说明写上 OBS 的版本；
+  控制接口那个位置是 OBS 原来的 obs-websocket（会监听网络）时不打包；小插件的源码改过了、dist/obs 没重做（指纹对不上、没有指纹）时停下
 - Evo 崩了以后：OBS 录到一半的文件转成 MP4（"_未完成"），空文件删掉，这一局正在写的不动
 - 编码器的设置照 Evo 自己给 ffmpeg 的（码率、最高 1.5 倍、每 2 秒一个关键帧、B 帧按厂家）
 - 设置页的画质、声音翻译成 OBS 的：1080p / 原画面、窗口采集为主显示器采集藏着、只录 Apex / 电脑上所有的声音 / 麦克风（音轨怎么分）
@@ -222,38 +222,63 @@ def match_checks(tmp):
 
 
 def packaging_checks(tmp):
-    """打包：tools/build.py 的 add_obs（用一个假的小 OBS 文件夹，不复制真的 99 MB）。"""
+    """打包：tools/build.py 的 add_obs（用一个假的小 OBS 文件夹，不复制真的 99 MB）；小插件的源码改过了、dist/obs 没重做时停下
+    （obs_lite.stale 对 dist/obs 里记的指纹，源码用临时复制的几份，不碰真的）。"""
     import sys
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tools"))
     import build
+    import obs_lite
     out = {}
+    sources = tmp / "fake_sources"
+    sources.mkdir()
+    copies = []
+    for f in obs_lite.FINGERPRINT_FILES:
+        shutil.copy(f, sources / Path(f).name)
+        copies.append(sources / Path(f).name)
     fake = tmp / "fake_obs_build"
     for rel, data in (("bin/64bit/obs64.exe", b"exe"), ("core/obs-websocket/obs-websocket.dll", b"x" * 16384),
                       ("config/obs-studio/global.ini", b"[General]"), ("BUILD.txt", "OBS Studio 33.0.1.0，从……".encode())):
         (fake / rel).parent.mkdir(parents=True, exist_ok=True)
         (fake / rel).write_bytes(data)
-    real = build.OBS_BUILD, build.DIST
+    real = build.OBS_BUILD, build.DIST, obs_lite.FINGERPRINT_FILES
+
+    def pack():
+        """打一次，返回停下的原因（打成了是 None）。"""
+        shutil.rmtree(build.DIST / "obs", ignore_errors=True)
+        try:
+            build.add_obs()
+            return None
+        except SystemExit as e:
+            return str(e)
     try:
         build.OBS_BUILD, build.DIST = fake, tmp / "pack" / "Evo"
+        obs_lite.FINGERPRINT_FILES = copies
+        (fake / obs_lite.FINGERPRINT_NAME).write_text(json.dumps({"files": obs_lite.fingerprint()}), encoding="utf-8")
         (build.DIST / "licenses").mkdir(parents=True)
         (build.DIST / "licenses" / "README.txt").write_text("", encoding="utf-8")
-        build.add_obs()
+        first = pack()
         packed = build.DIST / "obs"
         note = (build.DIST / "licenses" / "README.txt").read_text(encoding="utf-8")
         copied = ((packed / "bin/64bit/obs64.exe").exists() and not (packed / "config").exists()
                   and (packed / "BUILD.txt").exists())
+        with open(copies[1], "a", encoding="utf-8") as f:  # 改了控制插件的源码，忘了重做 dist/obs
+            f.write("\n/* 改了一行 */\n")
+        edited = pack()
+        (fake / obs_lite.FINGERPRINT_NAME).unlink()  # 旧的精简版：没有指纹
+        old = pack()
+        (fake / obs_lite.FINGERPRINT_NAME).write_text(json.dumps({"files": obs_lite.fingerprint()}), encoding="utf-8")
+        redone = pack()  # 重做以后（指纹又对上了）照常打
         (fake / "core/obs-websocket/obs-websocket.dll").write_bytes(b"x" * 1_200_000)  # OBS 原来的控制接口
-        shutil.rmtree(packed)
-        try:
-            build.add_obs()
-            refused = "打包了"
-        except SystemExit as e:
-            refused = str(e)
+        original = pack()
     finally:
-        build.OBS_BUILD, build.DIST = real
-    out[f"打包：内置 OBS 放进 Evo\obs，不带 config；许可证说明写上 OBS 33.0.1、GPL、源码地址；控制接口是 OBS 原来的就不打包（{refused[:30]}…）"] = (
-        copied and "OBS Studio 33.0.1" in note and "GPL" in note and "github.com/obsproject/obs-studio" in note
-        and "不是 Evo 的控制插件" in refused)
+        build.OBS_BUILD, build.DIST, obs_lite.FINGERPRINT_FILES = real
+    out[f"打包：内置 OBS 放进 Evo\\obs，不带 config；许可证说明写上 OBS 33.0.1、GPL、源码地址（{first or '打成了'}）"] = (
+        first is None and copied and "OBS Studio 33.0.1" in note and "GPL" in note and "github.com/obsproject/obs-studio" in note)
+    out[f"打包：小插件的源码改过了、dist/obs 没重做就停下（{edited}）；没有指纹的旧精简版也停下（{old}）；"
+        f"重做以后照常打；控制接口是 OBS 原来的就不打包（{original[:30] if original else original}…）"] = (
+        edited is not None and "obs_evo_control.c" in edited and "python tools/obs_lite.py" in edited
+        and old is not None and "没有记源码的指纹" in old and redone is None
+        and original is not None and "不是 Evo 的控制插件" in original)
     return out
 
 

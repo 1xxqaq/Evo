@@ -11,7 +11,8 @@
 6. 放进录像用的精简版 OBS（2026-11-30 用户定的：录制策略"Evo"用内置 OBS 录，见 docs/录像.md"内置 OBS"；
    先 python tools/obs_lite.py 做好，在 dist/obs）：Evo\\obs\\ 里是精简版 OBS（约 99 MB，压缩以后约 40 MB）。
    不带 obs\\config（开发电脑上测试留下的设置、日志）：玩家电脑上 Evo 每局重写设置、OBS 写日志，这些文件进了压缩包和
-   一键更新的清单，补丁包拼新版本时核对不过（国内渠道直接更新不了）
+   一键更新的清单，补丁包拼新版本时核对不过（国内渠道直接更新不了）。小插件的源码（或 obs_lite.py）改过了、dist/obs 没重做时停下
+   （obs_lite.stale 对 dist/obs 里记的 SHA-256；2026-11-30 用户定的：发版不用每次跑 obs_lite.py，停下时才跑）
 7. 打印打包结果的大小
 
 需要先安装 PyInstaller（只在开发时用，不会装进程序里）：python -m pip install pyinstaller
@@ -138,6 +139,10 @@ def add_obs():
         raise SystemExit(f"{APP_VERSION} 要带录像用的内置 OBS，但 {OBS_BUILD} 里没有：先 python tools/obs_lite.py")
     if not control.exists() or control.stat().st_size > OBS_CONTROL_MAX:
         raise SystemExit(f"{control} 不是 Evo 的控制插件（OBS 原来的 obs-websocket 会监听网络）：重新运行 python tools/obs_lite.py")
+    import obs_lite  # 和本文件都在 tools/ 里
+    why = obs_lite.stale(OBS_BUILD)
+    if why:
+        raise SystemExit(f"内置 OBS 的小插件的源码改过了、dist/obs 还是旧的（{why}）：先运行 python tools/obs_lite.py")
     shutil.copytree(OBS_BUILD, DIST / "obs", ignore=lambda folder, names: {"config"} if Path(folder) == OBS_BUILD else set())
     build_txt = (OBS_BUILD / "BUILD.txt").read_text(encoding="utf-8")
     found = re.search(r"OBS Studio (\d+\.\d+\.\d+)", build_txt)

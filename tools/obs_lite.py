@@ -11,12 +11,17 @@ Evo 的"Evo"录制策略改用一份内置的 OBS 录（obs_engine.py）：站�
    （tools/obs_evo_control.c：本机命名管道，开始、停止、问状态），obs_engine 用它控制 OBS
 3. 自检：obs.dll 里那份名单上的每个插件都有文件；录像要的插件（KEEP）都是真的；OBS 换了版本名单变了就停下
 4. 放 portable_mode.txt（便携模式：设置存在 OBS 自己的文件夹里，不碰玩家自己装的 OBS）、disable_updater（不自己更新）、
-   BUILD.txt（OBS 的版本、源码地址、去掉了哪些、空壳的源码在哪：OBS 是 GPL-2.0 或更新版本，要让拿到程序的人拿得到源码）
+   BUILD.txt（OBS 的版本、源码地址、去掉了哪些、空壳的源码在哪：OBS 是 GPL-2.0 或更新版本，要让拿到程序的人拿得到源码）、
+   evo_sources.json（两个小插件的源码和本脚本的 SHA-256：build.py 打包时对一下，改了源码忘了重做就停下，见 stale）
+发版不用每次跑这个脚本（2026-11-30 用户定的）：build.py 停下时才跑。换 OBS 的版本是单独的决定，先问用户
+（Steam 版 OBS 会自己更新，每版重做可能悄悄换成没测过的 OBS，玩家一键更新还要多下约 40 MB）。
 build.py 打包时把 dist/obs 复制进 Evo\\obs（obs_engine.find_dir 找得到它；源码运行时直接用 dist/obs）。
 """
 
 import argparse
 import ctypes
+import hashlib
+import json
 import os
 import re
 import shutil
@@ -35,6 +40,8 @@ MSYS2 = Path(os.environ.get("MSYS2_ROOT", r"E:\msys64"))
 STUB_SOURCE = Path(__file__).with_name("obs_stub.c")
 CONTROL_SOURCE = Path(__file__).with_name("obs_evo_control.c")
 CONTROL_SLOT = "obs-websocket"  # Evo 的控制插件放在 OBS 自带的控制接口原来的位置（名单上的核心插件，OBS 一定加载）
+FINGERPRINT_NAME = "evo_sources.json"  # 做精简版时这几个文件的 SHA-256（放在 dist/obs 里，build.py 打包时对）
+FINGERPRINT_FILES = [STUB_SOURCE, CONTROL_SOURCE, Path(__file__)]
 
 # 录像用不到的插件：换成空壳（名单上的）或者直接不要（不在名单上的）
 DROP_PLUGINS = {"obs-browser", "aja", "aja-output-ui", "decklink", "decklink-captions", "decklink-output-ui",
@@ -98,6 +105,23 @@ def build_dll(source):
     return dll
 
 
+def fingerprint(files=None):
+    """{文件名: SHA-256}：两个小插件的源码和本脚本（files 只给测试换）。"""
+    return {Path(f).name: hashlib.sha256(Path(f).read_bytes()).hexdigest() for f in (files or FINGERPRINT_FILES)}
+
+
+def stale(obs_dir, files=None):
+    """dist/obs 是不是要重做：返回原因（"没有记源码的指纹"、"改过了：obs_evo_control.c"），不用重做返回 None。
+    build.py 打包时调用：改了小插件的源码（或本脚本）却忘了重做，发出去的还是旧插件。"""
+    try:
+        saved = json.loads((Path(obs_dir) / FINGERPRINT_NAME).read_text(encoding="utf-8")).get("files")
+    except (OSError, ValueError, AttributeError):
+        return "没有记源码的指纹（旧的精简版）"
+    now = fingerprint(files)
+    changed = sorted(name for name in now if not isinstance(saved, dict) or saved.get(name) != now[name])
+    return f"改过了：{'、'.join(changed)}" if changed else None
+
+
 def folder_size(path):
     return sum(p.stat().st_size for p in Path(path).rglob("*") if p.is_file())
 
@@ -135,6 +159,8 @@ def make(src, out=OUT):
     (out / "core" / CONTROL_SLOT).mkdir(parents=True, exist_ok=True)
     shutil.copy2(control, out / "core" / CONTROL_SLOT / f"{CONTROL_SLOT}.dll")
     (out / "portable_mode.txt").write_text("", encoding="utf-8")
+    (out / FINGERPRINT_NAME).write_text(json.dumps({"made": date.today().isoformat(), "files": fingerprint()},
+                                                   ensure_ascii=False, indent=1), encoding="utf-8")
     (out / "disable_updater").write_text("", encoding="utf-8")
 
     missing = [n for n in names if not (out / "core" / n / f"{n}.dll").is_file()]
