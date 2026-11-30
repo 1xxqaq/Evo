@@ -57,6 +57,7 @@ class InMatchWatcher:
         self.checks = 0  # 看了几次左下角（统计用）
         self.name_reads = 0  # 一局结束时读了几次自己的名字（统计用）
         self.top_reads = 0  # 一局结束时读了几块右上角（统计用）
+        self.saw_game = False  # 这一张上认出了自己的界面或观战（记录程序看"很久没看到游戏"用，见 live_collect.NoGameWatch）
         self.active = False  # 正在对局中：截图加快
         self._reset(saw_start=False)
 
@@ -89,6 +90,7 @@ class InMatchWatcher:
         return self.started is not None and not self.done
 
     def update(self, screen, frame, now):
+        self.saw_game = False
         if screen == "match_start":
             # 新的一局：上一局已经交完；或者手上的数据不是这一局的（靶场里的、自己已经成盒、看到自己的界面已经很久）。
             # 刚看到自己的界面、横幅又闪回来（同一局的跳伞阶段）不算
@@ -114,6 +116,7 @@ class InMatchWatcher:
         own = self.hud.own_legend(frame)
         if own is None:
             if self.pending and self.hud.spectating(frame):
+                self.saw_game = True
                 if self.dead_at is None:
                     self.dead_at = now
                     self._set_state(STATE_DEAD, now)
@@ -123,6 +126,7 @@ class InMatchWatcher:
                 if watched is not None:
                     self.spectated[watched] = self.spectated.get(watched, 0) + 1
             return
+        self.saw_game = True
         if self.done:  # 结算之后又看到了自己的界面：过了一会儿才算新的一局（没认出开局画面）
             if (now - self.done_at).total_seconds() <= AFTER_END_SECONDS:
                 return

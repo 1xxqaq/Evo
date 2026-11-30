@@ -42,6 +42,11 @@ import live_collect  # noqa: E402
 import seasons  # noqa: E402
 import sounds  # noqa: E402
 import storage  # noqa: E402
+import wgc_capture  # noqa: E402
+
+# 记录程序默认只抓 Apex 的窗口（wgc_capture.py）：测试里一律当作找不到游戏窗口，只看假摄像头（dxcam.create 换成的），
+# 开着游戏跑测试也不会抓到真的画面；测只抓窗口的测试自己给窗口
+wgc_capture.game_window_handle = lambda: None
 
 # 赛季（面板默认看本赛季，见 seasons.py）：测试的假数据是固定的日期（多半是 2026-10），跑测试的那天可能已经是下一个赛季，
 # 页面就都是空的。所以测试里只有一个从 2000 年开始的赛季：所有局都是"本赛季"，没有"上赛季"，测别的东西不受赛季影响。

@@ -2,8 +2,10 @@
 规则见 docs/对局全流程图.md。
 
 只截屏，不碰游戏（唯一的例外：读 Apex 自己的视频设置文件，知道游戏画面是 16:9、16:10、4:3 还是 5:4，见 game_aspect.py）。
-截屏见 capture.py（dxcam；双显卡的笔记本上先把 Evo 设成「节能」，还不行改用 mss）。拿不到新画面时沿用上一张，
-连续 2 分钟没有新画面在日志里写一行（截屏卡住了？见 StaleWatch）；dxcam 自己的警告也写进日志。
+截屏见 wgc_capture.py（2026-11-30 起：Windows 11 上只抓 Apex 的窗口；Windows 10、找不到窗口、只抓窗口出错时
+截整个主显示器，见 capture.py：dxcam，双显卡的笔记本上先把 Evo 设成「节能」，还不行改用 mss）。拿不到新画面时沿用上一张，
+连续 2 分钟没有新画面在日志里写一行（截屏卡住了？见 StaleWatch）；dxcam 自己的警告也写进日志；
+对局中很久没看到游戏、Apex 却在前台时写一行并重建截屏对象（截到的不是游戏画面？见 NoGameWatch）。
 每截一张，先判断是哪个画面（见 screens.py：先比外观，几毫秒；像了才用识别引擎读关键字确认，
 停在同一个画面上、关键字那一块没变就不再读），
 再交给对应的部分。识别引擎（OCR）用到时才加载，闲置 2 分钟后释放；对局中交火时一律不用引擎（原则 3）：
@@ -62,6 +64,7 @@ import screenshots
 import season_import
 import sounds
 import storage
+import wgc_capture
 from eliminated import read_eliminated
 from game_aspect import AspectGuess, AspectWatcher
 from hud import Hud
@@ -83,6 +86,8 @@ LATE_FIELDS = ("placement", "squad_kills")  # 总结页上晚 1–2 秒才滑进
 MODEL_IDLE_SECONDS = 120  # 识别模型闲置这么久就释放
 NO_SCREEN_WARNING_MINUTES = 45  # 这么久一个画面都没认出来，在日志里提醒（可能是游戏更新了界面，参照图过时了）
 STALE_WARNING_MINUTES = 2  # 这么久一张新画面都没截到，在日志里写一行（截屏卡住了，或者切出去了、屏幕没动；见 StaleWatch）
+NO_GAME_MINUTES = 3  # 对局中这么久没看到游戏、Apex 却在前台：截到的多半不是游戏画面（见 NoGameWatch）
+NO_GAME_ASK_SECONDS = 30  # 那时最多每隔这么久问一次 Apex 在不在前台（问一次要列一遍进程）
 USAGE_EVERY_SECONDS = 300  # 每隔这么久在日志里写一行 CPU、内存占用
 
 
@@ -452,6 +457,47 @@ class StaleWatch:
         self.log(f"[{now:%H:%M:%S}] ⚠ 已经 {STALE_WARNING_MINUTES} 分钟没截到新画面，{old}：{why}")
 
 
+class NoGameWatch:
+    """对局中很久没看到游戏（没认出自己的界面、观战，也没认出任何画面），Apex 却在前台：截到的多半不是游戏画面
+    （2026-11-30 日志 2FEPU3：dxcam 一次访问丢失以后，新画面照样有、却再也不是能认的游戏画面，Evo 卡在"对局中"82 分钟，
+    "截屏卡住"和"45 分钟没认出画面"两种提醒都没出）。update 返回要怎么办，由记录程序去做：
+    "reset" = 写一行日志、重建一次截屏对象（GameCamera.reset）；"restart" = 看到游戏以后 dxcam 报过访问丢失：
+    截整个屏幕时要新开记录程序（同一个进程里 dxcam 只认得启动时找到的那几块显卡，自己恢复、重建都还是那块）。
+    没看到游戏的这一段只做一次，又看到游戏以后从头算。in_front：game_window.game_in_front（测试换成假的）。"""
+
+    def __init__(self, log, in_front=None):
+        self.log = log
+        self.in_front = in_front or game_window.game_in_front
+        self.seen = None  # 最近一次看到游戏（time.monotonic()）
+        self.losses_at_seen = 0  # 那时 dxcam 访问丢失了几次
+        self.acted = False
+        self.next_ask = None
+
+    def update(self, saw, active, tick, now, losses=0, label=""):
+        """每截一张调用一次。saw：这张认出了画面或自己的界面；active：在不在对局中；tick：time.monotonic()；now：datetime；
+        losses：dxcam 到现在访问丢失了几次（capture.DxcamWarnings.losses）；label：现在的截法（写进日志）。"""
+        if saw or self.seen is None:
+            self.seen, self.losses_at_seen, self.acted, self.next_ask = tick, losses, False, None
+            return None
+        if not active or self.acted or tick - self.seen < NO_GAME_MINUTES * 60:
+            return None
+        if self.next_ask is not None and tick < self.next_ask:
+            return None
+        self.next_ask = tick + NO_GAME_ASK_SECONDS
+        try:
+            front = self.in_front()
+        except OSError:
+            front = None
+        if front is not True:  # 切出去了：本来就看不到游戏
+            return None
+        self.acted = True
+        lost = losses > self.losses_at_seen
+        self.log(f"[{now:%H:%M:%S}] ⚠ 对局中已经 {(tick - self.seen) / 60:.0f} 分钟没看到游戏（没认出自己的界面、观战，"
+                 f"也没认出任何画面），Apex 却在前台：截到的可能不是游戏画面（截屏：{label}"
+                 f"{'；这中间截屏访问丢失过' if lost else ''}）")
+        return "restart" if lost else "reset"
+
+
 class ScreenWatcher:
     """经验值页、开局画面、大厅、淘汰画面、冠军横幅（见 config/screens.json）。
     经验值页的数字有动画：数字停下来（xp.json 的 still：那几格的像素和上一张差不多，不用识别引擎）就先读 RP 那四格，
@@ -722,14 +768,20 @@ class Usage:
     def __init__(self, log):
         self.log = log
         self.start = self.mark = (perf_counter(), process_time())
+        self.frames = self.stale = 0  # 上次写的时候截了几张、其中几次没有新画面
 
-    def tick(self, frames, in_match):
+    def tick(self, frames, in_match, stale=0, label=""):
+        """stale：到现在一共几次没有新画面；label：现在的截法。写的是最近这一段的：几张新画面、截法（2026-11-30：
+        日志 2FEPU3 里看不出截到的是不是新画面、是不是游戏）。"""
         wall, cpu = perf_counter(), process_time()
         if wall - self.mark[0] >= USAGE_EVERY_SECONDS:
             share = (cpu - self.mark[1]) / (wall - self.mark[0]) * 100
+            shots, fresh = frames - self.frames, (frames - stale) - (self.frames - self.stale)
             self.log(f"[{datetime.now():%H:%M:%S}] 占用：最近 {(wall - self.mark[0]) / 60:.0f} 分钟 CPU 平均 {share:.0f}% 个核，"
-                     f"内存 {memory_mb()[0]:.0f} MB（{'对局中，每 0.3 秒一张' if in_match else '每 1 秒一张'}；共截屏 {frames} 次）")
+                     f"内存 {memory_mb()[0]:.0f} MB（{'对局中，每 0.3 秒一张' if in_match else '每 1 秒一张'}；共截屏 {frames} 次；"
+                     f"这段截了 {shots} 张，新画面 {fresh} 张" + (f"；截屏：{label}" if label else "") + "）")
             self.mark = (wall, cpu)
+            self.frames, self.stale = frames, stale
 
     def total(self):
         wall, cpu = perf_counter() - self.start[0], process_time() - self.start[1]
@@ -753,14 +805,16 @@ def collect(db_path=storage.DB_PATH, interval=1.0, fast=0.3, summary_timeout=10.
     返回这次一共记下了几局。"""
     set_low_priority()
     dx_warnings = capture.DxcamWarnings.attach(log)  # dxcam 自己的警告写进日志（以前没人接，截屏卡住时日志里看不出来）
-    # 先建截屏对象：建不起来（或要新开进程才生效，capture.NeedRestart）就不建这次的截图文件夹
+    # 先建截屏对象（能只抓 Apex 的窗口就只抓窗口，见 wgc_capture.py）：建不起来（或要新开进程才生效，
+    # capture.NeedRestart）就不建这次的截图文件夹
     try:
-        camera, how = capture.open_camera(log)
+        camera = wgc_capture.GameCamera(log)
     except BaseException:
         dx_warnings.detach()
         raise
     feed = capture.FreshFrames(camera)  # 拿不到新画面时沿用上一张，但记下来（StaleWatch 写日志）
     stale = StaleWatch(log)
+    no_game = NoGameWatch(log)
     usage = Usage(log)
     meter = evo_usage.MatchMeter(usage_root, log, evo_usage.usage_path(db_path))  # 用真的时钟：CPU 占用要按真的时间算
     run_dir = CAPTURES_DIR / "live" / datetime.now().strftime("%Y%m%d_%H%M%S")
@@ -855,7 +909,7 @@ def collect(db_path=storage.DB_PATH, interval=1.0, fast=0.3, summary_timeout=10.
         lobby.reader.cfg = load_config("lobby.json", lang)
         seasons.use_language(lang)
 
-    log(f"屏幕: {camera.width}x{camera.height}（截屏：{how['截法']}）")
+    log(f"{'游戏窗口' if camera.method == 'wgc' else '屏幕'}: {camera.width}x{camera.height}（截屏：{camera.label}）")
     if len(detector.detectors) > 1:
         log(f"认得出的游戏语言：{'、'.join(game_lang.label(x) for x in detector.detectors)}（认出第一个画面时定下来）")
     log(f"数据库: {Path(db_path).resolve()}")
@@ -921,8 +975,14 @@ def collect(db_path=storage.DB_PATH, interval=1.0, fast=0.3, summary_timeout=10.
                         "经验值页）。如果这段时间打完过对局，可能是游戏更新了界面：用 python code/screens.py 截图.png 检查，"
                         "必要时重新生成参照图")
                     warned = True
+                action = no_game.update(screen is not None or in_match.saw_game, in_match.active, tick, now,
+                                        dx_warnings.losses, camera.label)
+                if action == "restart" and camera.method != "wgc":
+                    raise capture.NeedRestart("截屏：访问丢失以后很久没看到游戏，新开记录程序重新找显卡")
+                if action:
+                    camera.reset("对局中很久没看到游戏")
             engine.release_if_idle()
-            usage.tick(frames, in_match.active)
+            usage.tick(frames, in_match.active, feed.stale, camera.label)
             meter.tick(in_match.active, total())
 
             if status is not None:
@@ -957,7 +1017,7 @@ def collect(db_path=storage.DB_PATH, interval=1.0, fast=0.3, summary_timeout=10.
         per_call = f"（平均每次 {engine.busy / engine.calls:.2f} 秒）" if engine.calls else ""
         no_new = f"（{feed.stale} 次没有新画面，沿用上一张）" if feed.stale else ""
         dx_note = f"，dxcam 警告 {dx_warnings.count} 次" if dx_warnings.count else ""
-        log(f"本次记录：截屏 {frames} 次{no_new}{dx_note}，其中外观像的 {detector.looked_alike + detector.unchanged} 次"
+        log(f"本次记录：截屏 {frames} 次{no_new}{dx_note}，{camera.summary()}，其中外观像的 {detector.looked_alike + detector.unchanged} 次"
             f"（{detector.unchanged} 次画面没变，没再读关键字）；识别 {engine.calls} 次{per_call}，"
             f"加载识别模型 {engine.loads} 次；认传奇 {in_match.checks} 次，读右上角 {in_match.top_reads} 块；"
             f"读玩家名 {summary.name_reads + in_match.name_reads} 次（对局中 {in_match.name_reads} 次），"

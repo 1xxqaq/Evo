@@ -1,4 +1,5 @@
-"""截屏对象：截主显示器，每张是 BGR 的 numpy 数组。记录程序（live_collect.collect）和测试工具（tester_capture）共用。
+"""截屏对象：截主显示器，每张是 BGR 的 numpy 数组。测试工具（tester_capture）一直用它；记录程序 2026-11-30 起在
+Windows 11 上只抓 Apex 的窗口，Windows 10、找不到窗口、只抓窗口出错时才用它（见 wgc_capture.GameCamera）。
 
 先用 dxcam（DXGI 桌面复制：快、省 CPU）。建不起来时（2026-11-03，几位玩家反馈"Evo 一打开 Apex 就识别不到了"：
 其实 Evo 认出了游戏，是记录程序一启动就在建截屏对象时出错退出，60 秒后重试又出错，见 docs/识别经验.md）：
@@ -187,23 +188,27 @@ class FreshFrames:
 class DxcamWarnings(logging.Handler):
     """把 dxcam 自己的警告写进 Evo 的日志（"Output change/access loss detected" 等：切出游戏、显示器变了、截屏出问题时会打）。
     dxcam 用 Python 的 logging 打警告，以前没人接，Evo 的日志里看不到。同一种警告 1 分钟内只写一次，下次写时带上中间又出现了几次。
+    普通信息里只写 dxcam 自己恢复截屏的那几句（"Output recovery: 2560x1440@0 -> …"、试了几次；2026-11-30：日志 2FEPU3 里
+    访问丢失以后看不出 dxcam 恢复成了什么样）。losses：访问丢失了几次（live_collect 判断要不要新开记录程序用）。
     用法：handler = DxcamWarnings.attach(log)，用完 handler.detach()。clock：测试换成假时钟。"""
 
     REPEAT_SECONDS = 60
+    RECOVERY = ("Output recovery", "Recovery keeps retrying")  # 这几种普通信息也写
 
     def __init__(self, log, clock=time.monotonic):
-        super().__init__(logging.WARNING)
+        super().__init__(logging.INFO)
         self.write, self.clock = log, clock
         self.seen = {}  # 一种警告（没填数字的那句）→ [上次写进日志的时刻, 之后又出现了几次]
-        self.count = 0  # 一共收到几次
+        self.count = 0  # 一共收到几次警告
+        self.losses = 0  # 其中访问丢失（ACCESS_LOST，切出全屏、弹管理员确认框、显示器或显卡变了时）几次
 
     @classmethod
     def attach(cls, log, clock=time.monotonic):
         handler = cls(log, clock)
         logger = logging.getLogger("dxcam")  # dxcam 各个文件的 logger（dxcam.dxcam、dxcam.core.…）都会传到这里
         logger.addHandler(handler)
-        if logger.getEffectiveLevel() > logging.WARNING:
-            logger.setLevel(logging.WARNING)
+        if logger.getEffectiveLevel() > logging.INFO:
+            logger.setLevel(logging.INFO)
         return handler
 
     def detach(self):
@@ -214,7 +219,13 @@ class DxcamWarnings(logging.Handler):
             text = record.getMessage()
         except Exception:  # noqa: BLE001 格式不对也照原样写
             text = str(record.msg)
-        self.count += 1
+        warning = record.levelno >= logging.WARNING
+        if not warning and not str(record.msg).startswith(self.RECOVERY):
+            return
+        if warning:
+            self.count += 1
+            if "access loss" in text.lower():
+                self.losses += 1
         now = self.clock()
         key = str(record.msg)
         last = self.seen.get(key)
@@ -223,7 +234,7 @@ class DxcamWarnings(logging.Handler):
             return
         more = f"（上次写到现在又出现 {last[1]} 次）" if last and last[1] else ""
         self.seen[key] = [now, 0]
-        self.write(f"[{time.strftime('%H:%M:%S')}] dxcam 警告：{text}{more}")
+        self.write(f"[{time.strftime('%H:%M:%S')}] dxcam {'警告' if warning else '恢复'}：{text}{more}")
 
 
 if __name__ == "__main__":
