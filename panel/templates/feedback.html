@@ -1,0 +1,600 @@
+{% extends "base.html" %}
+{% block title %}反馈 · Evo{% endblock %}
+
+{# 「反馈」页（反馈版，panel_feedback.py，2026-11-30 用户定的；规则见 docs/面板.md"反馈页"）。
+   页面先画出来（不联网），列表由下面的脚本问 /feedback/list 再画：每条一张卡片，左边"顶"的按钮和人数，右边类型、状态、标题、内容、
+   开发者的回复。玩家写的字一律当纯文字放（textContent），不当网页代码。排法、筛选写进网址（?sort=new&kind=bug&q=…） #}
+
+{% block content %}
+<section class="card fb-head">
+  <div class="fb-head-text">
+    <h1 class="fb-h1">反馈</h1>
+    <p class="muted">遇到的问题、想要的功能都可以写在这里，所有 Evo 玩家都看得到。觉得哪条要紧就顶一下，开发者按顶的人数排先后处理。</p>
+  </div>
+  <button type="button" class="btn btn-primary fb-new" id="fb-new" aria-haspopup="dialog">
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14"></path><path d="M5 12h14"></path></svg>
+    发反馈
+  </button>
+</section>
+
+<div class="fb-toolbar" role="search">
+  <div class="seg fb-sort" role="group" aria-label="排序">
+    <button type="button" data-sort="hot" aria-pressed="true">最热</button>
+    <button type="button" data-sort="new" aria-pressed="false">最新</button>
+  </div>
+  <div class="fb-kinds" role="group" aria-label="类型">
+    <button type="button" class="fb-chip" data-kind="" aria-pressed="true">全部</button>
+    {% for key, name in kinds.items() %}
+    <button type="button" class="fb-chip" data-kind="{{ key }}" aria-pressed="false">{{ name }}</button>
+    {% endfor %}
+  </div>
+  <select id="fb-filter" class="fb-filter" aria-label="状态">
+    <option value="">全部状态</option>
+    <option value="open">没解决的</option>
+    <option value="closed">解决了的</option>
+    <option value="mine">我发的</option>
+    <option value="voted">我顶过的</option>
+  </select>
+  <label class="fb-search">
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="6.5"></circle><path d="m16 16 4.5 4.5"></path></svg>
+    <input type="text" id="fb-q" placeholder="搜标题、内容或编号" aria-label="搜索反馈" maxlength="40">
+  </label>
+</div>
+
+{# 顶、举报、删没成功，发出去了：在这里说一句，几秒后自己收起来 #}
+<div class="banner-info fb-msg" id="fb-msg" role="status" hidden><span class="grow" id="fb-msg-text"></span></div>
+
+<p class="fb-count muted" id="fb-count" aria-live="polite"></p>
+<ol class="fb-list" id="fb-list" aria-busy="true" aria-label="反馈列表">
+  {% for _ in range(3) %}
+  <li class="card fb-item fb-skeleton" aria-hidden="true"><span class="fb-sk-vote"></span><span class="fb-sk-lines"><span></span><span></span><span></span></span></li>
+  {% endfor %}
+</ol>
+<p class="sr-only" id="fb-loading" role="status">正在读取反馈…</p>
+
+{# 连不上、列表为空、筛选后没有：脚本换上文字 #}
+<section class="card fb-state" id="fb-state" hidden>
+  <svg class="fb-state-icon" width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 15.5a2 2 0 0 1 -2 2H8.5L4 21V6a2 2 0 0 1 2 -2h12a2 2 0 0 1 2 2Z"></path><path d="M8.5 9h7"></path><path d="M8.5 12.5h4.5"></path></svg>
+  <p class="fb-state-title" id="fb-state-title"></p>
+  <p class="muted" id="fb-state-text"></p>
+  <button type="button" class="btn" id="fb-state-btn"></button>
+</section>
+
+{# 一条反馈（脚本复制它再填字） #}
+<template id="fb-item-tpl">
+  <li class="card fb-item">
+    <button type="button" class="fb-vote" aria-pressed="false">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 15 6-6 6 6"></path></svg>
+      <span class="num fb-vote-n"></span>
+    </button>
+    <div class="fb-main">
+      <div class="fb-tags"><span class="fb-kind"></span><span class="fb-status"></span><span class="fb-mine" hidden>我发的</span></div>
+      <h2 class="fb-title"></h2>
+      <p class="fb-body" hidden></p>
+      <button type="button" class="btn-text fb-more" hidden aria-expanded="false">展开全文</button>
+      <p class="fb-dup" hidden>和 <a class="text-link fb-dup-link" href="#"></a> 重复，去顶那一条就行</p>
+      <div class="fb-reply" hidden>
+        <p class="fb-reply-head">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3 4 6v6c0 4.5 3.4 7.8 8 9 4.6-1.2 8-4.5 8-9V6Z"></path><path d="m8.5 12 2.5 2.5 4.5-5"></path></svg>
+          <span class="fb-reply-who"></span><span class="fb-reply-at muted"></span>
+        </p>
+        <p class="fb-reply-text"></p>
+      </div>
+      <div class="fb-meta">
+        <span class="num fb-n"></span><span class="fb-meta-text muted"></span>
+        <span class="push-right"></span>
+        <button type="button" class="btn-text fb-report">举报</button>
+        <span class="muted fb-reported" hidden>已举报</span>
+        <button type="button" class="btn-text fb-delete" hidden>删除</button>
+      </div>
+    </div>
+  </li>
+</template>
+
+{# 发反馈：一步一步换内容（data-fb-step）：写 → 正在发送 → 日志没发出去（可以不带日志发）。发出去了就关掉、列表里跳到这一条 #}
+<dialog class="dialog fb-dialog" id="fb-dialog" aria-labelledby="h-fb-dialog">
+  <div class="support-body">
+    <h2 id="h-fb-dialog" tabindex="-1">发反馈</h2>
+    <form data-fb-step="form" id="fb-form" novalidate>
+      <fieldset class="fb-types">
+        <legend>类型</legend>
+        <label class="fb-type"><input type="radio" name="kind" value="bug" checked>
+          <span class="fb-type-name">问题</span><span class="fb-type-desc">出错、记不到、闪退、识别不对</span></label>
+        <label class="fb-type"><input type="radio" name="kind" value="idea">
+          <span class="fb-type-name">想要的功能</span><span class="fb-type-desc">希望 Evo 能做的事</span></label>
+        <label class="fb-type"><input type="radio" name="kind" value="other">
+          <span class="fb-type-name">其他</span><span class="fb-type-desc">建议、吐槽、别的</span></label>
+      </fieldset>
+      <div class="fb-field">
+        <div class="fb-label-row"><label for="fb-title">标题</label><span class="num muted fb-counter" id="fb-title-n">0/{{ title_max }}</span></div>
+        <input type="text" id="fb-title" name="title" maxlength="{{ title_max }}" autocomplete="off" aria-describedby="fb-title-err fb-similar"
+               placeholder="一句话说清楚，比如：录像没有声音">
+        <p class="fb-err" id="fb-title-err" role="alert"></p>
+        <div class="fb-similar" id="fb-similar" hidden>
+          <p class="fb-similar-head">是不是这几条？去顶一下比再发一条管用：</p>
+          <ul class="fb-similar-list" id="fb-similar-list"></ul>
+        </div>
+      </div>
+      <div class="fb-field">
+        <div class="fb-label-row"><label for="fb-body">内容 <span class="muted">（越详细越好）</span></label><span class="num muted fb-counter" id="fb-body-n">0/{{ body_max }}</span></div>
+        <textarea id="fb-body" name="body" rows="5" maxlength="{{ body_max }}" aria-describedby="fb-body-err"></textarea>
+        <p class="fb-err" id="fb-body-err" role="alert"></p>
+      </div>
+      {# 选填的 QQ 号（2026-11-30 用户要的）：不公开，只有开发者在后台看得到 #}
+      <div class="fb-field">
+        <div class="fb-label-row"><label for="fb-contact">QQ 号 <span class="muted">（选填，只有开发者能看到，要问细节时加你）</span></label></div>
+        <input type="text" id="fb-contact" name="contact" maxlength="12" inputmode="numeric" autocomplete="off" class="fb-contact"
+               aria-describedby="fb-contact-err" placeholder="比如 12345678">
+        <p class="fb-err" id="fb-contact-err" role="alert"></p>
+      </div>
+      <label class="fb-attach" id="fb-attach">
+        <input type="checkbox" id="fb-log" name="log">
+        <span><span class="fb-attach-name">附上日志</span>（只有开发者能看到，方便查问题）
+          <span class="fb-attach-desc">Evo 的运行记录（里面有你和队友的游戏名）、版本、系统、显卡、分辨率和相关设置；不含截图、录像和战绩。30 天后自动删除。</span></span>
+      </label>
+      <p class="fb-public">发出去以后所有 Evo 玩家都能看到，不要在内容区填写 QQ 号、手机号这类个人信息。</p>
+      <p class="fb-err fb-form-err" id="fb-form-err" role="alert"></p>
+      <div class="dialog-actions">
+        <button type="button" class="btn-text" data-fb-close>取消</button>
+        <button type="submit" class="btn btn-primary" id="fb-submit">发布</button>
+      </div>
+    </form>
+    <div data-fb-step="busy" hidden>
+      <p class="support-text logs-busy" role="status"><span class="logs-spinner" aria-hidden="true"></span><span id="fb-busy-text">正在发送…</span></p>
+    </div>
+    <div data-fb-step="logfail" hidden>
+      <p class="support-text fb-err-text" role="alert" id="fb-logfail-text"></p>
+      <p class="support-text">可以先不带日志发出去，开发者需要时会在回复里说。</p>
+      <div class="dialog-actions">
+        <button type="button" class="btn-text" data-fb-back>返回修改</button>
+        <button type="button" class="btn" data-fb-retry>再试一次</button>
+        <button type="button" class="btn btn-primary" data-fb-nolog>不带日志发布</button>
+      </div>
+    </div>
+  </div>
+</dialog>
+
+{# 举报、删除前问一句 #}
+<dialog class="dialog support-dialog" id="fb-confirm" aria-labelledby="h-fb-confirm" aria-describedby="fb-confirm-text">
+  <div class="support-body">
+    <h2 id="h-fb-confirm" tabindex="-1"></h2>
+    <p class="support-text" id="fb-confirm-text"></p>
+    <div class="dialog-actions">
+      <button type="button" class="btn-text" data-fb-confirm-no>取消</button>
+      <button type="button" class="btn btn-danger" data-fb-confirm-yes></button>
+    </div>
+  </div>
+</dialog>
+
+<script>
+(function () {
+  var TOKEN = "{{ token }}";
+  var URLS = { list: "{{ url_for('feedback.posts') }}", post: "{{ url_for('feedback.create') }}",
+               act: "{{ url_for('feedback.page') }}/", logs: "{{ url_for('send_logs_setting') }}" };
+  var KINDS = {{ kinds|tojson }}, STATUSES = {{ statuses|tojson }};
+  var QQ = "{{ feedback_group }}", TITLE_MIN = {{ title_min }};
+  var OPEN = { open: 1, doing: 1 };
+  var PLACEHOLDER = { bug: "什么时候出现的、怎么操作的、看到了什么。比如：昨晚 10 点那局排位打完，录像页里那局没有声音",
+                      idea: "想要什么功能、用来做什么", other: "想说的话" };
+
+  var list = document.getElementById("fb-list"), countEl = document.getElementById("fb-count");
+  var state = document.getElementById("fb-state"), tpl = document.getElementById("fb-item-tpl");
+  var qInput = document.getElementById("fb-q"), filterSel = document.getElementById("fb-filter");
+  var data = null;  // {posts, voted, mine, reported}
+  var voted = {}, mine = {}, reported = {};
+  var view = { sort: "hot", kind: "", status: "", q: "" };
+
+  // ---------- 网址里的排法、筛选 ----------
+  (function () {
+    var p = new URLSearchParams(location.search);
+    if (p.get("sort") === "new") view.sort = "new";
+    if (KINDS[p.get("kind")]) view.kind = p.get("kind");
+    if (["open", "closed", "mine", "voted"].indexOf(p.get("status")) >= 0) view.status = p.get("status");
+    view.q = (p.get("q") || "").slice(0, 40);
+  })();
+  function saveView() {
+    var p = new URLSearchParams();
+    if (view.sort !== "hot") p.set("sort", view.sort);
+    if (view.kind) p.set("kind", view.kind);
+    if (view.status) p.set("status", view.status);
+    if (view.q) p.set("q", view.q);
+    var s = p.toString();
+    history.replaceState(null, "", location.pathname + (s ? "?" + s : "") + location.hash);
+  }
+  function syncControls() {
+    document.querySelectorAll("[data-sort]").forEach(function (b) { b.setAttribute("aria-pressed", String(b.dataset.sort === view.sort)); });
+    document.querySelectorAll("[data-kind]").forEach(function (b) { b.setAttribute("aria-pressed", String(b.dataset.kind === view.kind)); });
+    filterSel.value = view.status;
+    if (qInput.value !== view.q) qInput.value = view.q;
+  }
+
+  // ---------- 小工具 ----------
+  function post(url, fields) {
+    var body = new FormData();
+    body.append("token", TOKEN);
+    Object.keys(fields).forEach(function (k) { body.append(k, fields[k]); });
+    return fetch(url, { method: "POST", body: body }).then(function (r) { return r.json(); });
+  }
+  var msgTimer = null;
+  function say(text) {
+    var box = document.getElementById("fb-msg");
+    document.getElementById("fb-msg-text").textContent = text;
+    box.hidden = false;
+    clearTimeout(msgTimer);
+    msgTimer = setTimeout(function () { box.hidden = true; }, 5000);
+  }
+  function ago(iso) {
+    var t = Date.parse(iso);
+    if (!t) return "";
+    var m = Math.floor((Date.now() - t) / 60000);
+    if (m < 2) return "刚刚";
+    if (m < 60) return m + " 分钟前";
+    if (m < 48 * 60) return Math.floor(m / 60) + " 小时前";
+    if (m < 30 * 1440) return Math.floor(m / 1440) + " 天前";
+    var d = new Date(t);
+    return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
+  }
+  function setOf(arr) { var o = {}; (arr || []).forEach(function (n) { o[n] = true; }); return o; }
+
+  // ---------- 画列表 ----------
+  function matches(p) {
+    if (view.kind && p.kind !== view.kind) return false;
+    if (view.status === "open" && !OPEN[p.status]) return false;
+    if (view.status === "closed" && OPEN[p.status]) return false;
+    if (view.status === "mine" && !mine[p.n]) return false;
+    if (view.status === "voted" && !voted[p.n]) return false;
+    var q = view.q.trim().toLowerCase();
+    if (q) {
+      if (/^#?\d+$/.test(q)) return String(p.n) === q.replace("#", "");
+      return (p.title + "\n" + p.body).toLowerCase().indexOf(q) >= 0;
+    }
+    return true;
+  }
+  function ordered(posts) {
+    var out = posts.slice();
+    if (view.sort === "new") return out.sort(function (a, b) { return b.n - a.n; });
+    return out.sort(function (a, b) {  // 最热：没解决的在前，再按顶的人数，一样多的新的在前
+      var oa = OPEN[a.status] ? 0 : 1, ob = OPEN[b.status] ? 0 : 1;
+      return oa - ob || b.votes - a.votes || b.n - a.n;
+    });
+  }
+  function fillItem(li, p) {
+    li.id = "fb-" + p.n;
+    li.dataset.n = p.n;
+    li.classList.toggle("fb-closed", !OPEN[p.status]);
+    var vote = li.querySelector(".fb-vote");
+    vote.setAttribute("aria-pressed", String(!!voted[p.n]));
+    vote.setAttribute("aria-label", (voted[p.n] ? "取消顶" : "顶") + "第 " + p.n + " 条（现在 " + p.votes + " 人顶了）");
+    vote.title = voted[p.n] ? "已经顶了，再点一次取消" : "顶一下";
+    li.querySelector(".fb-vote-n").textContent = p.votes;
+    var kind = li.querySelector(".fb-kind");
+    kind.textContent = KINDS[p.kind];
+    kind.className = "fb-kind fb-kind-" + p.kind;
+    var st = li.querySelector(".fb-status");
+    st.textContent = STATUSES[p.status];
+    st.className = "fb-status fb-st-" + p.status;
+    li.querySelector(".fb-mine").hidden = !mine[p.n];
+    li.querySelector(".fb-title").textContent = p.title;
+    var body = li.querySelector(".fb-body");
+    body.textContent = p.body;
+    body.hidden = !p.body;
+    var dup = li.querySelector(".fb-dup");
+    dup.hidden = !(p.status === "duplicate" && p.dup);
+    if (!dup.hidden) {
+      var link = li.querySelector(".fb-dup-link");
+      link.textContent = "#" + p.dup;
+      link.href = "#fb-" + p.dup;
+      link.dataset.jump = p.dup;
+    }
+    var reply = li.querySelector(".fb-reply");
+    reply.hidden = !p.reply;
+    if (p.reply) {
+      li.querySelector(".fb-reply-who").textContent = "开发者" + (p.reply_by ? " · " + p.reply_by : "") + " 回复";
+      li.querySelector(".fb-reply-at").textContent = p.replied_at ? " · " + ago(p.replied_at) : "";
+      li.querySelector(".fb-reply-text").textContent = p.reply;
+    }
+    li.querySelector(".fb-n").textContent = "#" + p.n;
+    li.querySelector(".fb-meta-text").textContent = (p.version ? "· Evo " + p.version + " " : "") + "· " + ago(p.at);
+    li.querySelector(".fb-report").hidden = !!mine[p.n] || !!reported[p.n];
+    li.querySelector(".fb-reported").hidden = !!mine[p.n] || !reported[p.n];
+    li.querySelector(".fb-delete").hidden = !mine[p.n];
+  }
+  function showState(title, text, button, action) {
+    state.hidden = false;
+    document.getElementById("fb-state-title").textContent = title;
+    document.getElementById("fb-state-text").textContent = text;
+    var btn = document.getElementById("fb-state-btn");
+    btn.hidden = !button;
+    btn.textContent = button || "";
+    btn.onclick = action || null;
+  }
+  function render() {
+    list.setAttribute("aria-busy", "false");
+    document.getElementById("fb-loading").textContent = "";
+    var shown = ordered(data.posts.filter(matches));
+    list.textContent = "";
+    shown.forEach(function (p) {
+      var li = tpl.content.firstElementChild.cloneNode(true);
+      fillItem(li, p);
+      list.appendChild(li);
+    });
+    // 内容超过 5 行的先收起来，给"展开全文"
+    shown.length && requestAnimationFrame(function () {
+      list.querySelectorAll(".fb-body:not([hidden])").forEach(function (b) {
+        b.classList.add("fb-clamp");
+        var more = b.parentNode.querySelector(".fb-more");
+        more.hidden = b.scrollHeight <= b.clientHeight + 2;
+        if (more.hidden) b.classList.remove("fb-clamp");
+      });
+    });
+    var filtered = view.kind || view.status || view.q.trim();
+    countEl.textContent = data.posts.length ? (filtered ? "找到 " + shown.length + " 条（共 " + data.posts.length + " 条）" : "共 " + data.posts.length + " 条") : "";
+    state.hidden = true;
+    if (!data.posts.length) showState("还没有人发过反馈", "遇到问题、想要什么功能，发第一条吧。", "发反馈", openDialog);
+    else if (!shown.length) showState("没有找到符合的反馈", "换个词，或者看看全部。", "看全部", function () {
+      view.kind = ""; view.status = ""; view.q = ""; syncControls(); saveView(); render();
+    });
+  }
+  function load(force, then) {
+    return fetch(URLS.list + (force ? "?force=1" : "")).then(function (r) { return r.json(); }).then(function (res) {
+      if (!res.ok) throw res;
+      data = res;
+      voted = setOf(res.voted); mine = setOf(res.mine); reported = setOf(res.reported);
+      render();
+      if (then) then();
+    }).catch(function (err) {
+      list.setAttribute("aria-busy", "false");
+      list.textContent = "";
+      countEl.textContent = "";
+      document.getElementById("fb-loading").textContent = "";
+      var reason = err && err.error ? err.error : "Evo 的后台没有回答";
+      showState(err && err.offline ? "连不上反馈版的服务器" : "反馈没有读到",
+                reason + "。" + (err && err.offline ? "有的网络连不上它，" : "") + "可以过一会儿再试，或者加 QQ 群 " + QQ + " 反馈。", "再试一次", function () {
+        state.hidden = true;
+        load(true);
+      });
+    });
+  }
+  function jump(n) {
+    var li = document.getElementById("fb-" + n);
+    if (!li && data && data.posts.some(function (p) { return p.n === n; })) {  // 被筛掉了：先看全部
+      view.kind = ""; view.status = ""; view.q = ""; syncControls(); saveView(); render();
+      li = document.getElementById("fb-" + n);
+    }
+    if (!li) return say("第 " + n + " 条不在列表里了（可能被删了）");
+    li.scrollIntoView({ block: "center", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+    li.classList.remove("fb-flash");
+    void li.offsetWidth;
+    li.classList.add("fb-flash");
+    li.querySelector(".fb-vote").focus({ preventScroll: true });
+  }
+
+  // ---------- 列表上的按钮 ----------
+  list.addEventListener("click", function (e) {
+    var li = e.target.closest(".fb-item");
+    if (!li || !data) return;
+    var n = Number(li.dataset.n), p = data.posts.filter(function (x) { return x.n === n; })[0];
+    if (!p) return;
+    var link = e.target.closest(".fb-dup-link");
+    if (link) { e.preventDefault(); return jump(Number(link.dataset.jump)); }
+    if (e.target.closest(".fb-more")) {
+      var b = li.querySelector(".fb-body"), more = li.querySelector(".fb-more");
+      var open = b.classList.toggle("fb-clamp") === false;
+      more.textContent = open ? "收起" : "展开全文";
+      more.setAttribute("aria-expanded", String(open));
+      return;
+    }
+    if (e.target.closest(".fb-vote")) {
+      var on = !voted[n], before = p.votes;
+      voted[n] = on; p.votes = Math.max(0, before + (on ? 1 : -1));  // 先变，没成功再改回来
+      fillItem(li, p);
+      post(URLS.act + "vote", { post: n, on: on ? "1" : "0" }).then(function (res) {
+        if (!res.ok) throw res;
+        p.votes = res.votes;
+        fillItem(li, p);
+      }).catch(function (err) {
+        voted[n] = !on; p.votes = before;
+        fillItem(li, p);
+        say((on ? "没顶上：" : "没取消成：") + (err && err.error ? err.error : "Evo 的后台没有回答"));
+      });
+      return;
+    }
+    if (e.target.closest(".fb-report")) {
+      return ask("举报第 " + n + " 条？", "广告、骂人、和 Evo 无关的内容可以举报。3 个人举报以后会先藏起来，等开发者看。", "举报", function () {
+        return post(URLS.act + "report", { post: n }).then(function (res) {
+          if (!res.ok) throw res;
+          reported[n] = true;
+          fillItem(li, p);
+          say("举报了第 " + n + " 条，谢谢");
+        });
+      });
+    }
+    if (e.target.closest(".fb-delete")) {
+      return ask("删掉你发的第 " + n + " 条？", "删了找不回来，大家的顶也一起没了。", "删除", function () {
+        return post(URLS.act + "delete", { post: n }).then(function (res) {
+          if (!res.ok) throw res;
+          data.posts = data.posts.filter(function (x) { return x.n !== n; });
+          delete mine[n];
+          render();
+          say("删掉了第 " + n + " 条");
+        });
+      });
+    }
+  });
+
+  // ---------- 举报、删除前问一句 ----------
+  var confirmBox = document.getElementById("fb-confirm"), confirmAction = null, confirmFrom = null;
+  function ask(title, text, yes, action) {
+    confirmFrom = document.activeElement;
+    confirmAction = action;
+    document.getElementById("h-fb-confirm").textContent = title;
+    document.getElementById("fb-confirm-text").textContent = text;
+    confirmBox.querySelector("[data-fb-confirm-yes]").textContent = yes;
+    confirmBox.showModal();
+    confirmBox.querySelector("[data-fb-confirm-no]").focus();
+  }
+  confirmBox.querySelector("[data-fb-confirm-no]").addEventListener("click", function () { confirmBox.close(); });
+  confirmBox.querySelector("[data-fb-confirm-yes]").addEventListener("click", function () {
+    var action = confirmAction;
+    confirmBox.close();
+    action().catch(function (err) { say("没成功：" + (err && err.error ? err.error : "Evo 的后台没有回答")); });
+  });
+  confirmBox.addEventListener("click", function (e) { if (e.target === confirmBox) confirmBox.close(); });
+  confirmBox.addEventListener("close", function () { if (confirmFrom && document.contains(confirmFrom)) confirmFrom.focus(); });
+
+  // ---------- 排序、筛选、搜索 ----------
+  document.querySelectorAll("[data-sort]").forEach(function (b) {
+    b.addEventListener("click", function () { view.sort = b.dataset.sort; syncControls(); saveView(); data && render(); });
+  });
+  document.querySelectorAll("[data-kind]").forEach(function (b) {
+    b.addEventListener("click", function () { view.kind = b.dataset.kind; syncControls(); saveView(); data && render(); });
+  });
+  filterSel.addEventListener("change", function () { view.status = filterSel.value; saveView(); data && render(); });
+  var qTimer = null;
+  qInput.addEventListener("input", function () {
+    clearTimeout(qTimer);
+    qTimer = setTimeout(function () { view.q = qInput.value; saveView(); data && render(); }, 200);
+  });
+
+  // ---------- 发反馈 ----------
+  var dialog = document.getElementById("fb-dialog"), form = document.getElementById("fb-form");
+  var titleIn = document.getElementById("fb-title"), bodyIn = document.getElementById("fb-body");
+  var contactIn = document.getElementById("fb-contact"), QQ = /^[1-9][0-9]{4,11}$/;
+  var logBox = document.getElementById("fb-log"), attach = document.getElementById("fb-attach");
+  var busy = false, logCode = null;
+  function kind() { return form.querySelector("input[name=kind]:checked").value; }
+  function step(name, focus) {
+    dialog.querySelectorAll("[data-fb-step]").forEach(function (el) { el.hidden = el.dataset.fbStep !== name; });
+    var target = focus && dialog.querySelector(focus);
+    (target || document.getElementById("h-fb-dialog")).focus();
+  }
+  function syncKind() {
+    var k = kind();
+    attach.hidden = k !== "bug";
+    bodyIn.placeholder = PLACEHOLDER[k];
+  }
+  function counters() {
+    document.getElementById("fb-title-n").textContent = titleIn.value.length + "/" + titleIn.maxLength;
+    document.getElementById("fb-body-n").textContent = bodyIn.value.length + "/" + bodyIn.maxLength;
+  }
+  function fieldError(id, text) {
+    var el = document.getElementById(id);
+    el.textContent = text || "";
+    var input = { "fb-title-err": titleIn, "fb-body-err": bodyIn, "fb-contact-err": contactIn }[id] || null;
+    if (input) input.setAttribute("aria-invalid", text ? "true" : "false");
+  }
+  // 标题相近的已有反馈：按两个字两个字地比（中文不用分词），最像的 3 条
+  function pairs(s) {
+    var t = s.toLowerCase().replace(/[\s\p{P}\p{S}]+/gu, ""), out = {};
+    for (var i = 0; i < t.length - 1; i++) out[t.slice(i, i + 2)] = true;
+    return out;
+  }
+  function similar() {
+    var box = document.getElementById("fb-similar"), ul = document.getElementById("fb-similar-list");
+    var mineP = pairs(titleIn.value), keys = Object.keys(mineP);
+    if (!data || keys.length < 2) { box.hidden = true; return; }
+    var found = data.posts.map(function (p) {
+      var theirs = pairs(p.title), n = 0, total = Object.keys(theirs).length;
+      keys.forEach(function (k) { if (theirs[k]) n++; });
+      return { p: p, score: total ? 2 * n / (keys.length + total) : 0 };
+    }).filter(function (x) { return x.score >= 0.3; }).sort(function (a, b) { return b.score - a.score; }).slice(0, 3);
+    ul.textContent = "";
+    found.forEach(function (x) {
+      var li = document.createElement("li"), a = document.createElement("a");
+      a.href = "#fb-" + x.p.n;
+      a.className = "text-link";
+      a.textContent = "#" + x.p.n + " " + x.p.title;
+      a.addEventListener("click", function (e) { e.preventDefault(); dialog.close(); jump(x.p.n); });
+      var meta = document.createElement("span");
+      meta.className = "muted";
+      meta.textContent = "  " + STATUSES[x.p.status] + " · " + x.p.votes + " 人顶了";
+      li.appendChild(a); li.appendChild(meta);
+      ul.appendChild(li);
+    });
+    box.hidden = !found.length;
+  }
+  function openDialog() {
+    fieldError("fb-title-err"); fieldError("fb-body-err"); fieldError("fb-contact-err"); fieldError("fb-form-err");
+    syncKind(); counters(); similar();
+    step("form");
+    dialog.showModal();
+    titleIn.focus();
+  }
+  document.getElementById("fb-new").addEventListener("click", openDialog);
+  form.querySelectorAll("input[name=kind]").forEach(function (r) { r.addEventListener("change", syncKind); });
+  titleIn.addEventListener("input", function () { counters(); similar(); if (titleIn.value.trim().length >= TITLE_MIN) fieldError("fb-title-err"); });
+  bodyIn.addEventListener("input", counters);
+  function contactError() {
+    var v = contactIn.value.replace(/\s+/g, "");
+    return v && !QQ.test(v) ? "QQ 号要写 5–12 位数字" : "";
+  }
+  contactIn.addEventListener("blur", function () { fieldError("fb-contact-err", contactError()); });
+  contactIn.addEventListener("input", function () { if (!contactError()) fieldError("fb-contact-err"); });
+  titleIn.addEventListener("blur", function () {
+    var n = titleIn.value.trim().length;
+    if (n && n < TITLE_MIN) fieldError("fb-title-err", "标题至少 " + TITLE_MIN + " 个字");
+  });
+
+  function finish(res) {
+    busy = false;
+    if (!res.ok) {
+      step("form", "#fb-submit");
+      fieldError("fb-form-err", "没发出去：" + res.error);
+      return;
+    }
+    titleIn.value = ""; bodyIn.value = ""; contactIn.value = ""; logBox.checked = false; logCode = null;
+    dialog.close();
+    load(true, function () {
+      jump(res.post);
+      say("发出去了（第 " + res.post + " 条）" + (res.log ? "，日志也带上了" : ""));
+    });
+  }
+  function send(withLog) {
+    var fields = { kind: kind(), title: titleIn.value, body: bodyIn.value, contact: contactIn.value.replace(/\s+/g, "") };
+    if (withLog && logCode) fields.log = logCode;
+    document.getElementById("fb-busy-text").textContent = "正在发送…";
+    step("busy");
+    return post(URLS.post, fields).then(finish, function () { finish({ ok: false, error: "Evo 的后台没有回答" }); });
+  }
+  function sendWithLog() {
+    busy = true;
+    if (logCode) return send(true);
+    document.getElementById("fb-busy-text").textContent = "正在打包日志、发送…";
+    step("busy");
+    post(URLS.logs, { note: "[反馈] " + titleIn.value + "\n" + bodyIn.value }).then(function (res) {
+      if (!res.ok) throw res;
+      logCode = res.code;
+      return send(true);
+    }).catch(function (err) {
+      busy = false;
+      document.getElementById("fb-logfail-text").textContent = "日志没发出去：" + (err && err.error ? err.error : "Evo 的后台没有回答");
+      step("logfail", "[data-fb-nolog]");
+    });
+  }
+  form.addEventListener("submit", function (e) {
+    e.preventDefault();
+    fieldError("fb-form-err");
+    var t = titleIn.value.trim();
+    if (t.length < TITLE_MIN) { fieldError("fb-title-err", "标题至少 " + TITLE_MIN + " 个字"); titleIn.focus(); return; }
+    var qqError = contactError();
+    if (qqError) { fieldError("fb-contact-err", qqError); contactIn.focus(); return; }
+    if (kind() === "bug" && logBox.checked) return sendWithLog();
+    busy = true;
+    send(false);
+  });
+  dialog.querySelector("[data-fb-retry]").addEventListener("click", sendWithLog);
+  dialog.querySelector("[data-fb-nolog]").addEventListener("click", function () { busy = true; send(false); });
+  dialog.querySelector("[data-fb-back]").addEventListener("click", function () { step("form", "#fb-submit"); });
+  dialog.querySelectorAll("[data-fb-close]").forEach(function (b) { b.addEventListener("click", function () { dialog.close(); }); });
+  dialog.addEventListener("cancel", function (e) { if (busy) e.preventDefault(); });  // 正在发送时按 Esc 不关
+  dialog.addEventListener("click", function (e) { if (e.target === dialog && !busy) dialog.close(); });
+  dialog.addEventListener("close", function () { if (!document.activeElement || document.activeElement === document.body) document.getElementById("fb-new").focus(); });
+
+  syncControls();
+  load(false, function () {
+    var m = location.hash.match(/^#fb-(\d+)$/);
+    if (m) jump(Number(m[1]));
+  });
+})();
+</script>
+{% endblock %}

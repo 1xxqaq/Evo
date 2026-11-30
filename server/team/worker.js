@@ -1,5 +1,6 @@
 // Evo 后台（2026-11-17 用户决定，原来叫"赛事数据的协作网页"，11-19 改名）：Cloudflare Worker，地址 https://team.evotracker.cn。
 // 11-19 起也是 Evo 的数据中心：「数据」页显示日活、对局等趋势（statsroll.js 每 3 小时从匿名统计的数据库增量算好，pages_stats.js）。
+// 11-30 起「反馈」页：回复、管理玩家在 Evo 反馈版发的反馈（feedback.js、pages_feedback.js）。
 // 几个人一起管选手库、赛程和从 Liquipedia 抓来的选手资料，管好了发布成 Evo 赛事页读的 esports.json。
 // 计划和用户定的做法见 claude/todo.md「赛事数据管理网页」；部署、怎么用见 docs/底座.md"协作网页"。
 //
@@ -38,6 +39,8 @@ import { logoHref, logoPage, logosPage } from "./pages_logos.js";
 import { LOGO_FILE, autoMatches, library, libraryKey, pickLogo, pickMany, removeLogo, search, suggest, teamLogos, uploadLogo } from "./logos.js";
 import { manualProPage, newProPage, proHref, proPage, prosPage, teamProfilePage } from "./pages_pros.js";
 import { statsPage } from "./pages_stats.js";
+import { VIEWS, deleteFeedback, feedbackCounts, feedbackList, hideFeedback, logFile as feedbackLog, saveFeedback } from "./feedback.js";
+import { feedbackPage } from "./pages_feedback.js";
 import { daily, isoDay, rollup } from "./statsroll.js";
 import { createPro, deletePro, manualPros, onLiquipedia, savePro, visible } from "./manualpros.js";
 import { merged, overrides, removeOverride, resolveConflict, setOverride } from "./overrides.js";
@@ -219,6 +222,53 @@ export async function handle(request, env, now = Date.now()) {
   }
   const notFound = () => respond(messagePage("没有这个页面", "地址可能写错了。", me), { status: 404 });
   const readOnly = () => respond(messagePage("不能改", "只读的身份只能看，要改请找管理员。", me), { status: 403 });
+
+  // ---------- 反馈（11-30；玩家在 Evo 反馈版发的，数据在统计服务器的数据库里，见 feedback.js） ----------
+  if (path === "/feedback" || path.startsWith("/feedback/")) {
+    const filters = (params) => ({ view: Object.hasOwn(VIEWS, params.get("view")) ? params.get("view") : "open",
+                                   kind: params.get("kind") ?? "", q: (params.get("q") ?? "").slice(0, 40) });
+    const show = async (params, options = {}, status = 200) => {
+      const f = filters(params);
+      const [rows, counts] = await Promise.all([feedbackList(env, f), feedbackCounts(env)]);
+      return respond(feedbackPage(me, { rows, counts, now, ...f, ok: params.get("ok") ?? "", ...options }), { status });
+    };
+    if (path === "/feedback" && method === "GET") {
+      try {
+        return await show(url.searchParams);
+      } catch (error) {
+        if (!(error instanceof Refuse)) throw error;
+        return respond(messagePage("打不开", error.message, me), { status: 400 });
+      }
+    }
+    const action = path.match(/^\/feedback\/(\d{1,9})\/(save|hide|show|delete|log)$/);
+    if (!action) return notFound();
+    const n = Number(action[1]);
+    if (!can(me, "edit")) return action[2] === "log" ? respond(messagePage("不能下载", "日志只有管理员和编辑能下载。", me), { status: 403 }) : readOnly();
+    if (action[2] === "log") {
+      if (method !== "GET") return notFound();
+      const file = await feedbackLog(env, n);
+      if (!file) return respond(messagePage("没有日志", "这条反馈没附日志，或者日志已经过了 30 天被删掉了。", me), { status: 404 });
+      return new Response(file.object.body, { headers: { ...SECURITY, "Content-Type": "application/zip",
+        "Content-Disposition": `attachment; filename="feedback${n}_${file.code}.zip"` } });
+    }
+    if (method !== "POST") return notFound();
+    const form = await readFields(request);
+    const params = new URLSearchParams(form.back ?? "");
+    const f = filters(params);
+    const to = (ok) => `/feedback?${new URLSearchParams({ view: f.view, ...(f.kind ? { kind: f.kind } : {}), ...(f.q ? { q: f.q } : {}), ok })}`;
+    try {
+      if (action[2] === "save") return redirect(`${to(await saveFeedback(env, me, n, form, now) ? "saved" : "nochange")}#f${n}`);
+      if (action[2] === "hide" || action[2] === "show") {
+        await hideFeedback(env, n, action[2] === "hide", now);
+        return redirect(`${to(action[2] === "hide" ? "hidden" : "shown")}#f${n}`);
+      }
+      await deleteFeedback(env, n);
+      return redirect(to("deleted"));
+    } catch (error) {
+      if (!(error instanceof Refuse)) throw error;
+      return show(params, { error: error.message, ok: "" }, 400);
+    }
+  }
 
   // ---------- 从 Liquipedia 补直播间（11-25；规矩在 lpimport.js） ----------
   if (path === "/players/fill-streams") {

@@ -20,6 +20,8 @@
 //   各取各的，换图那一刻一起去取，撞上对方每秒 5 次的限额）。取不到时照旧给上一次存的
 // - POST /v1/logs：玩家在 Evo 设置页点「发送日志」发来的日志压缩包（2026-11-29 用户决定），存进不公开的 R2 存储桶，
 //   和匿名统计无关、不进 D1。见 logs.js
+// - GET /v1/feedback、POST /v1/feedback（/vote、/report、/delete）：反馈版（2026-11-30 用户决定），玩家发、顶、举报，公开显示；
+//   和匿名统计无关（没开匿名统计的人也能用），表在 feedback.sql。见 feedback.js
 // 只收认识的项，格式不对的那一局不存（整份格式不对就回 400）。不存 IP 地址、不写日志、不放 Cookie；
 // 不回 CORS 头，网页里的脚本没法往这里发。
 // 数据不自动删（2026-10-22 用户决定：留着做长期统计，比如看各赛季的变化）。
@@ -29,6 +31,7 @@
 // 看统计：python tools/stats_report.py
 
 import { LOGS_PATH, receiveLogs } from "./logs.js";
+import { handleFeedback, isFeedbackPath } from "./feedback.js";
 
 const MAX_BODY = 256 * 1024;
 const MAX_MATCHES = 100;
@@ -1017,6 +1020,13 @@ export default {
         return await receiveLogs(request, env);
       } catch (e) {
         return reply({ ok: false, error: "server error" }, 500);
+      }
+    }
+    if (isFeedbackPath(pathname)) {
+      try {
+        return await handleFeedback(request, env, ctx);
+      } catch (e) {
+        return reply({ ok: false, error: "server_error" }, 500);
       }
     }
     const handler = { "/v1/report": report, "/v1/delete": remove }[pathname];

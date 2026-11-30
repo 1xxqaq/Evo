@@ -296,6 +296,20 @@ table.nums tr.sum td { font-weight: 600; border-bottom: 0; }
   .fold > form, .fold > div { padding: 0 24px 24px; }
   details.act[open] > .panel-wide { width: min(640px, 90vw); }
 }
+/* 「反馈」页（pages_feedback.js） */
+.fb-title { font-weight: 600; font-size: 17px; overflow-wrap: anywhere; }
+.fb-text { white-space: pre-wrap; overflow-wrap: anywhere; }
+.fb-votes { font-weight: 600; font-variant-numeric: tabular-nums; }
+.fb-done { border-color: var(--ok-border); color: var(--ok-text); }
+.fb-quiet { border-style: dashed; }
+.fb-warn { border-color: var(--warn-border); color: var(--warn-text); }
+.fb-reply { border-left: 3px solid var(--info-border); padding: 6px 0 6px 12px; display: flex; flex-direction: column; gap: 4px; }
+.fb-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: flex-start; margin-top: 4px; }
+.fb-actions form { margin: 0; }
+.fb-actions details.act:first-child > .panel { left: 0; right: auto; }  /* 回复的表单：按钮在一行的最左边，往右展开 */
+.fb-two { display: grid; grid-template-columns: 1fr; gap: 12px; }
+.search-row .fb-kind { flex: 0 0 8.5em; }
+@media (min-width: 560px) { .fb-two { grid-template-columns: 1fr 1fr; } }
 `;
 
 // 复制按钮（微信里复制不了时提示长按）。放在单独的 /app.js：网页只许运行本站的脚本
@@ -451,7 +465,7 @@ export function publishBanner(me, info, now, onPublish = false) {
 export function layout({ title, me = null, current = "", body, narrow = false, banner = "" }) {
   const link = (href, key, text) => `<a href="${href}"${current === key ? ' aria-current="page"' : ""}>${text}</a>`;
   const nav = me ? `<nav class="nav" aria-label="主导航">
-      ${link("/", "home", "首页")}${link("/stats", "stats", "数据")}${link("/players", "players", "选手库")}${link("/events", "events", "赛程")}${link("/publish", "publish", "发布")}${link("/pros", "pros", "资料")}
+      ${link("/", "home", "首页")}${link("/stats", "stats", "数据")}${link("/feedback", "feedback", "反馈")}${link("/players", "players", "选手库")}${link("/events", "events", "赛程")}${link("/publish", "publish", "发布")}${link("/pros", "pros", "资料")}
       ${me.role === "admin" ? link("/members", "members", "成员") : ""}
     </nav>
     <div class="me"><span class="me-name" title="${escape(me.name)}">${escape(me.name)}</span>${roleBadge(me.role)}

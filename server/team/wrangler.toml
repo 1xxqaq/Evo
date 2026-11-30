@@ -25,11 +25,18 @@ binding = "PUBLIC"
 bucket_name = "evotracker"
 
 # 匿名统计的数据库（统计服务器 server/stats/ 往里写）：「数据」页的数从这里算（statsroll.js，只有 SELECT；
-# Cloudflare 的绑定不能设成只读）。D1 的免费额度整个账号共用，所以每 3 小时增量算一次，页面打开时不读它
+# Cloudflare 的绑定不能设成只读）。D1 的免费额度整个账号共用，所以每 3 小时增量算一次，页面打开时不读它。
+# 「反馈」页（2026-11-30，feedback.js）也用它：读写反馈版的三张表（feedback、feedback_votes、feedback_reports，见 server/stats/feedback.sql），
+# 匿名统计的表照旧只读
 [[d1_databases]]
 binding = "STATS"
 database_name = "evo-stats"
 database_id = "909dfd16-857d-45fa-96cd-bc828da97e29"
+
+# 玩家发来的日志（统计服务器收的，不公开的存储桶，30 天自动删除）：「反馈」页上管理员和编辑下载反馈附带的日志（feedback.js，只读）
+[[r2_buckets]]
+binding = "LOGS"
+bucket_name = "evo-logs"
 
 [observability]
 enabled = false  # 不记请求日志（里面会有 IP 地址）

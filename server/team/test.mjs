@@ -14,6 +14,7 @@
 //   test_stats.mjs     「数据」页：从匿名统计的数据库增量算数（Node 自带的 SQLite 当 D1）、页面
 //   test_observers.mjs 发布全部选手；主舞台 24 路、记下的直播间（观战 11-21 并进了主舞台）
 //   test_teams.mjs     分赛区、战队页、整队删、批量修改（名字、战队）、勾选几位一起删、改完回到原来的地方（11-21）
+//   test_feedback.mjs  「反馈」页：玩家在 Evo 反馈版发的反馈，回复、改状态、藏、删、下载日志（11-30）
 //
 // 另外几个用法（tests/test_team_publish.py 用，和 tools/esports.py 对照）：
 //   --build 输入.json          输入 {"players", "events", "switches", "now", "teams"}，打印生成的 esports.json 和检查结果
@@ -84,5 +85,7 @@ if (args[0] === "--build") {
   await import("./test_observers.mjs");
   console.log(String.fromCharCode(10) + "分赛区、战队页、批量修改和删除（11-21）");
   await import("./test_teams.mjs");
+  console.log(String.fromCharCode(10) + "反馈（11-30）");
+  await import("./test_feedback.mjs");
   process.exit(summary());
 }

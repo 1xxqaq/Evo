@@ -2,7 +2,7 @@
    - 展开（216 像素）：图标和文字一行，主题按钮在标志右边；收起（70 像素）：只有图标、不写文字（用户 11-19 要求），主题按钮挪到最下面。
      只有图标的地方都有 data-tip：鼠标指上去、用键盘移过去时右边显示名字（#side-tip，base.html 的脚本）；名字照样留给读屏软件
      收没收起记在 localStorage 的 evo-side（base.html 开头的脚本在画页面之前就加上 side-collapsed，换页不闪）
-   - 「设置」在导航最下面（同一个 nav，靠 margin-top: auto 推下去）
+   - 「反馈」「设置」在导航最下面（同一个 nav，「反馈」靠 margin-top: auto 推下去，「设置」跟在它下面；反馈是 2026-11-30 加的）
    - 有 2 个以上账号时：展开时是下拉框；收起时是一个人像按钮，点了先展开再把焦点放到下拉框上
    看直播页（esports_watch.html）把 base.html 的 top 块换成空的，整个侧边栏都没有 #}
 {% set nav_icons = {
@@ -12,6 +12,7 @@
   'stats': '<path d="M4 20h16"></path><path d="M7.5 16v-4"></path><path d="M12 16V6"></path><path d="M16.5 16V9.5"></path>',
   'seasons.page': '<rect x="3.5" y="5" width="17" height="15.5" rx="2"></rect><path d="M3.5 10h17"></path><path d="M8 3v4"></path><path d="M16 3v4"></path>',
   'esports.page': '<path d="M7.5 4h9v5.5a4.5 4.5 0 0 1 -9 0Z"></path><path d="M7.5 6H4.5v1a3.5 3.5 0 0 0 3.3 3.5"></path><path d="M16.5 6h3v1a3.5 3.5 0 0 1 -3.3 3.5"></path><path d="M12 14v3.5"></path><path d="M8 20.5h8"></path><path d="M9.5 17.5h5v3h-5Z"></path>',
+  'feedback.page': '<path d="M20 15.5a2 2 0 0 1 -2 2H8.5L4 21V6a2 2 0 0 1 2 -2h12a2 2 0 0 1 2 2Z"></path><path d="M8.5 9h7"></path><path d="M8.5 12.5h4.5"></path>',
   'settings': '<path d="M4 7h9"></path><path d="M17 7h3"></path><path d="M4 17h3"></path><path d="M11 17h9"></path><circle cx="15" cy="7" r="2"></circle><circle cx="9" cy="17" r="2"></circle>',
 } %}
 {% macro theme_button(extra) -%}
@@ -55,7 +56,7 @@
   <nav class="nav" aria-label="主导航">
     {% for endpoint, label in nav %}
     {# 选中那一项的底色是单独的一块（nav-pill，左边的红色竖条也在它上面）：从别的页面切过来时，它从上一页的那一项滑过来（下面的脚本量出距离，见 style.css 的"动效"） #}
-    <a href="{{ url_for(endpoint) }}" class="{{ 'active' if request.endpoint == endpoint }}{{ ' nav-end' if endpoint == 'settings' }}" data-tip="{{ label }}"{{ ' aria-current="page"'|safe if request.endpoint == endpoint }}>
+    <a href="{{ url_for(endpoint) }}" class="{{ 'active' if request.endpoint == endpoint }}{{ ' nav-end' if endpoint == 'feedback.page' }}" data-tip="{{ label }}"{{ ' aria-current="page"'|safe if request.endpoint == endpoint }}>
       {%- if request.endpoint == endpoint %}<span class="nav-pill{{ ' slide' if switch.shift }}" data-shift="{{ switch.shift }}"></span>{% endif -%}
       <svg class="nav-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">{{ nav_icons[endpoint]|safe }}</svg>
       <span class="nav-label">{{ label }}</span>
