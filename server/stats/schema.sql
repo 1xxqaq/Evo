@@ -97,7 +97,8 @@ CREATE TABLE IF NOT EXISTS daily (
 );
 
 CREATE INDEX IF NOT EXISTS pings_day ON pings (day);
-CREATE INDEX IF NOT EXISTS daily_day ON daily (day);  -- audience_report.py 按日期范围读
+CREATE INDEX IF NOT EXISTS daily_day ON daily (day);  -- audience_report.py、后台「数据」页按日期读
+CREATE INDEX IF NOT EXISTS daily_activity ON daily (activity_at);  -- 后台「数据」页找晚到的使用情况（server/team/statsroll.js，只读新收到的行）
 CREATE INDEX IF NOT EXISTS matches_day ON matches (day);
 CREATE INDEX IF NOT EXISTS matches_received ON matches (received_at);  -- 汇总前看有没有新数据（只读一行）
 CREATE INDEX IF NOT EXISTS usage_day ON usage (day);  -- 后台「数据」页按天算占用（server/team/statsroll.js，2026-11-19 加的）

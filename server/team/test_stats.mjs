@@ -6,7 +6,7 @@
 import { readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { hash, newToken, update } from "./auth.js";
-import { DAILY, EVERY, rollup } from "./statsroll.js";
+import { DAILY, EVERY, VERSION, rollup } from "./statsroll.js";
 import { FakeBucket, check, makeBrowser } from "./testkit.mjs";
 
 const HOUR = 3600 * 1000;
@@ -53,6 +53,14 @@ for (let t = start; t <= now; t += DAY) {
   for (let i = 0; i < n; i++) {
     const id = `id${i}`;
     stats.run("INSERT INTO pings (id, day, version, received_at) VALUES (?, ?, ?, ?)", id, day, i % 2 ? "0.6.1" : "0.6.0", iso(t + HOUR));
+    if (day >= "2026-11-15") {  // 匿名统计 11-30 加的电脑和使用情况（daily 表）：使用情况第二天才到
+      stats.run(`INSERT INTO daily (id, day, version, gpu, cpu, ram_gb, refresh, laptop, lang, tz, recording, rec_strategy, paiquan, autostart,
+        source, pages, live, jump, hours, profile_at, activity_at) VALUES (?, ?, '0.7.7', ?, 'AMD Ryzen 7 7800X3D', ?, 165, ?, 'zh-CN', 480, ?, ?,
+        NULL, 1, ?, ?, '{"douyu":90}', ?, '{"21":1,"23":2}', ?, ?)`,
+      id, day, i % 3 ? "AMD Radeon RX 7800 XT" : "NVIDIA GeForce RTX 4060", i % 2 ? 16 : 32, i === 1 ? 1 : 0, i % 2 ? 0 : 1, i === 0 ? "obs" : "evo",
+      { 0: "bilibili", 2: "douyin" }[i] ?? null, '{"overview":[60,1],"esports_watch":[120,1]}', i === 0 ? '{"huya":1}' : null,
+      iso(t + HOUR), day < "2026-11-19" ? iso(t + DAY) : null);
+    }
     if (i % 2 === 0) {
       for (let g = 0; g < 2; g++) {
         // 排位局：0 号的读到了段位，其余的没读到（段位识别 = 1 ÷ 排位局）；4 号用老版本记的
@@ -105,6 +113,22 @@ const freshTotal = Object.values(d.days).reduce((s, x) => s + x.fresh, 0);
 check("新玩家：每个人只在第一次出现那天算一次", d.days["2026-10-25"].fresh === 3 && d.days["2026-10-26"].fresh === 0
   && freshTotal === direct("SELECT COUNT(DISTINCT id) AS n FROM pings WHERE day >= ?", "2026-10-20").n);
 check("只存汇总的数，不存任何一个匿名编号", !JSON.stringify(d).includes("id0") && !JSON.stringify(d).includes("wrongclock"));
+// 匿名统计 11-30 加的：电脑和设置（pc）、使用情况（use），每天从 daily 表那一天的行加起来，只存人数
+const nov17 = d.days["2026-11-17"];
+const people17 = direct("SELECT COUNT(*) AS n FROM daily WHERE day = ?", "2026-11-17").n;
+check("电脑和设置：那天发来的人数、显卡和内存各多少人、笔记本 [是, 有这一项的]", nov17.pc.n === people17
+  && nov17.pc.gpu["NVIDIA GeForce RTX 4060"] + nov17.pc.gpu["AMD Radeon RX 7800 XT"] === people17 && nov17.pc.ram["32"] === Math.ceil(people17 / 2)
+  && JSON.stringify(nov17.pc.laptop) === `[1,${people17}]` && nov17.pc.paiquan[1] === 0 && nov17.pc.autostart[0] === people17);
+check("录制策略只算录像开着的人；来源只算答了的", nov17.pc.strategy.obs === 1 && nov17.pc.strategy.evo === Math.ceil(people17 / 2) - 1
+  && nov17.pc.source.bilibili === 1 && nov17.pc.source.douyin === 1 && Object.keys(nov17.pc.source).length === 2);
+check("使用情况：页面 [秒数, 打开次数, 人数]、看直播 [秒数, 人数]、跳到浏览器、各小时的局数", nov17.use.n === people17
+  && JSON.stringify(nov17.use.pages.overview) === JSON.stringify([60 * people17, people17, people17]) && nov17.use.live.douyu[0] === 90 * people17
+  && JSON.stringify(nov17.use.jump.huya) === "[1,1]" && nov17.use.hours[21] === people17 && nov17.use.hours[23] === 2 * people17
+  && nov17.use.hours.length === 24);
+check("今天的使用情况还没到：use 是 0 人；daily 表以前的日子 pc 也是 0 人", d.days["2026-11-19"].use.n === 0 && d.days["2026-11-19"].pc.n > 0
+  && d.days["2026-11-10"].pc.n === 0);
+check("显卡、CPU 每天只存前 30 种，其余并成一项", (await import("./statsroll.js")).computeProfile(
+  Array.from({ length: 40 }, (_, i) => ({ gpu: `卡${i}`, cpu: "同一种" }))).gpu[""] === 10);
 
 // ---------- 之后：不到 3 小时不查；之后只算最近 3 天，又收到对局的旧日子每个 UTC 日子补一次 ----------
 stats.queries = [];
@@ -135,6 +159,29 @@ now += EVERY;
 r = await rollup(env, now);
 check("同一个 UTC 日子里再算：只有最近 3 天", r === "3 天" && [...new Set(stats.days())].length === 3);
 
+// 晚到的使用情况（玩家隔几天才开 Evo）：用收到时间的索引找到那一天，记进 pending，下一个 UTC 日子补算
+stats.run(`UPDATE daily SET pages = '{"settings":[30,1]}', activity_at = ? WHERE id = 'id0' AND day = '2026-11-16'`, iso(now));
+now += EVERY;
+r = await rollup(env, now);
+check("晚到的使用情况：那一天记进 pending（用 daily_activity 索引找）", JSON.stringify(doc().pending) === '["2026-11-16"]'
+  && stats.queries.some((q) => /INDEXED BY daily_activity WHERE activity_at > \?1/.test(q.sql)) && !doc().days["2026-11-16"].use.pages.settings);
+{
+  const x = doc();
+  x.pendingDay = "";  // 当作 UTC 换了一天（不真的往后挪时间：下面页面的检查按 11-20 写的）
+  await env.DATA.put(DAILY, JSON.stringify(x));
+}
+await rollup(env, now, { force: true });
+check("下一个 UTC 日子补算：晚到的算进去了", doc().days["2026-11-16"].use.pages.settings?.[0] === 30 && !doc().pending.length);
+{
+  const noDaily = new FakeD1();
+  noDaily.db.exec("DROP TABLE daily");
+  noDaily.run("INSERT INTO pings (id, day, version, received_at) VALUES ('a', '2026-11-20', '0.7.6', ?)", iso(now));
+  const env2 = { DATA: new FakeBucket(), STATS: noDaily };
+  r = await rollup(env2, now);
+  const x = env2.DATA.json(DAILY, '{"days":{}}').days["2026-11-20"];
+  check("统计服务器还没建 daily 表：照常算别的，pc、use 是 null", typeof r === "string" && x?.dau === 1 && x.pc === null && x.use === null);
+}
+
 // ---------- 算法改了（VERSION 变了）：从最早的一天重新补算，补完以前原来的数照样在 ----------
 {
   const old = doc();
@@ -144,7 +191,7 @@ check("同一个 UTC 日子里再算：只有最近 3 天", r === "3 天" && [..
 }
 now += HOUR;  // 离上次不到 3 小时也照样算
 r = await rollup(env, now);
-check("版本不对 → 不等 3 小时，从最早的一天补算；还没补到的日子原来的数还在", r === "13 天" && doc().version === 2
+check("版本不对 → 不等 3 小时，从最早的一天补算；还没补到的日子原来的数还在", r === "13 天" && doc().version === VERSION
   && doc().backfill === "2026-10-30" && doc().days["2026-10-20"].tierRead && !doc().days["2026-11-10"].tierRead && doc().days["2026-11-10"].dau > 0);
 guard = 0;
 while (doc().backfill && guard++ < 10) await rollup(env, now);
@@ -181,6 +228,34 @@ const distPart = page.text.split("<h2>段位分布</h2>")[1]?.split("</section>"
 check("段位分布：本赛季、从高到低、八个段位都列、人数和比例；近 7 天、全部在看数字里", distPart.includes("第 31 赛季（11-04 起）打过排位的 8 人")
   && distPart.indexOf(">猎杀者<") < distPart.indexOf(">钻石<") && distPart.indexOf(">钻石<") < distPart.indexOf(">菜鸟<")
   && distPart.includes("5 人 · 63%") && distPart.includes("0 人 · 0%") && distPart.includes("<td>4（100%）</td>") && distPart.includes("<td>9 人</td>"));
+// 玩家画像（11-30）：使用情况是所选范围加起来的，电脑和设置取最近一个有数的整天（北京时间的昨天 11-19）
+const part = (h2) => page.text.split(`<h2>${h2}</h2>`)[1]?.split("</section>")[0] ?? "";
+const usedDays = Object.entries(doc().days).filter(([day, x]) => day >= "2026-10-22" && x.use?.n);
+const overviewHours = usedDays.reduce((s, [, x]) => s + (x.use.pages.overview?.[0] ?? 0), 0) / 3600;
+const pc19 = doc().days["2026-11-19"].pc;
+check("玩家画像：写着口径（范围加起来的、每人算一次的是哪天）", page.text.includes("<h2>玩家画像</h2>") && page.text.includes("是 2026-11-19（最近一个有数的整天）"));
+check("各页面：总览、看比赛直播，小时、占比、打开次数", part("Evo 窗口里的各页面").includes(">总览<") && part("Evo 窗口里的各页面").includes(">看比赛直播<")
+  && part("Evo 窗口里的各页面").includes(`${overviewHours.toLocaleString("en-US", { maximumFractionDigits: 1 })} 小时`) && part("Evo 窗口里的各页面").includes("<th>打开次数</th>"));
+check("看直播：斗鱼的时长，跳到浏览器的虎牙", part("看直播").includes(">斗鱼<") && part("看直播").includes("跳到浏览器去看") && part("看直播").includes(">虎牙<"));
+check("开局时段：24 个小时都列、照钟点排", (part("开局时段").match(/<li>/g) ?? []).length === 24
+  && part("开局时段").indexOf(">00 点<") < part("开局时段").indexOf(">21 点<"));
+check("电脑配置：显卡、CPU 的表，内存档位，刷新率，笔记本比例", part("电脑配置").includes("<td>NVIDIA GeForce RTX 4060</td>")
+  && part("电脑配置").includes("<td>AMD Ryzen 7 7800X3D</td>") && part("电脑配置").includes(">32 GB<") && part("电脑配置").includes(">165 Hz<")
+  && part("电脑配置").includes(`笔记本（有电池）：`) && part("电脑配置").includes(`/ ${pc19.n} 人`));
+check("功能开关、语言和时区：录像、派圈助手（没有这一项的不算）、开机自启、录制策略、简体中文、UTC+8",
+  part("功能开关、语言和时区").includes("录像开着：") && part("功能开关、语言和时区").includes("绑定了派圈助手：—")
+  && part("功能开关、语言和时区").includes("开机自启：100%") && part("功能开关、语言和时区").includes(">自己的 OBS<")
+  && part("功能开关、语言和时区").includes(">简体中文<") && part("功能开关、语言和时区").includes(">UTC+8<"));
+check("来源：只算答了的，名字是 B站、抖音", part("从哪儿知道 Evo 的").includes(">B站<") && part("从哪儿知道 Evo 的").includes(">抖音<")
+  && part("从哪儿知道 Evo 的").includes("答过的 2 人"));
+{
+  const saved = env.DATA.objects.get(DAILY).body;
+  await env.DATA.put(DAILY, JSON.stringify({ ...doc(), days: Object.fromEntries(Object.entries(doc().days).map(([k, x]) => [k, { ...x, pc: null, use: null }])) }));
+  const p = await viewer.get("/stats");
+  await env.DATA.put(DAILY, saved);
+  check("还没有这些数据（统计服务器没部署、玩家没更新）：玩家画像只写一句说明", p.text.includes("<h2>玩家画像</h2>")
+    && p.text.includes("0.7.6 之后的 Evo 才发") && !p.text.includes("<h2>电脑配置</h2>"));
+}
 check("默认近 30 天", page.text.includes('href="/stats" aria-current="page">近 30 天') && !page.text.includes('data-tip="2026-10-20'));
 page = await viewer.get("/stats?range=all");
 check("全部：从最早一天起", page.text.includes('aria-current="page">全部') && page.text.includes('data-tip="2026-10-20'));

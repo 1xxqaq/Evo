@@ -4,6 +4,7 @@
 // 悬停看每一天的数（/app.js 的 data-tip）；每张图下面有"看数字"的表。颜色是 dataviz 的参考色板（深浅色各一套，验过色盲区分度）。
 // 口径：只算开了匿名统计的玩家（默认不开）；日期是玩家电脑上的日期；对局结束 1 小时以后才传上来，今天的数不全。
 // 11-20 加了段位识别（排位局里读到段位的比例，按天、按版本）和段位分布（照抄统计服务器汇总里的那份，不跟着范围变）。
+// 11-30 加了"玩家画像"（匿名统计新加的电脑配置、页面时长、看直播、开局时段、来源问卷，见 audienceCards）。
 
 import { ago, escape, layout } from "./pages.js";
 import { isoDay, series, usageByVersion } from "./statsroll.js";
@@ -144,6 +145,138 @@ function tierCard(tiers) {
   </section>`;
 }
 
+// ---------- 玩家画像（2026-11-30 用户要的：匿名统计加的电脑配置、使用情况、来源问卷也在这里看）----------
+// 使用情况（页面、看直播、开局时段）是所选范围里加起来的；电脑和设置每人只算一次，取最近一个有数的整天（同"在用的版本"）。
+// 数是 statsroll.js 的 pc、use（统计服务器的 daily 表），0.7.6 之后的 Evo 才发
+const PAGE_NAMES = { overview: "总览", matches: "战绩", recordings: "录像", recording_play: "录像播放", stats: "数据", stats_all: "全体玩家",
+                     seasons: "赛季", esports: "电竞", esports_watch: "看比赛直播", streamers: "看主播", feedback: "反馈", settings: "设置" };
+const PLATFORM_NAMES = { douyu: "斗鱼", huya: "虎牙", bilibili: "B站", douyin: "抖音", twitch: "Twitch" };
+const SOURCE_NAMES = { bilibili: "B站", douyin: "抖音", xiaoheihe: "小黑盒", qq: "QQ群", friend: "朋友", other: "其他" };
+const LANG_NAMES = { "zh-CN": "简体中文", "zh-TW": "繁體中文", en: "English", auto: "还没认出" };
+const STRATEGY_NAMES = { evo: "Evo 内置", obs: "自己的 OBS" };
+const MODELS_SHOWN = 10;  // 显卡、CPU 表里先列几种，其余的在"看全部"里
+
+const hoursText = (seconds) => `${(seconds / 3600).toLocaleString("en-US", { maximumFractionDigits: seconds < 36000 ? 1 : 0 })} 小时`;
+const share = (part, whole) => (whole ? `${((part / whole) * 100).toFixed(part / whole < 0.01 && part ? 1 : 0)}%` : "—");
+const tzName = (m) => `UTC${m >= 0 ? "+" : "-"}${Math.floor(Math.abs(m) / 60)}${Math.abs(m) % 60 ? `:${String(Math.abs(m) % 60).padStart(2, "0")}` : ""}`;
+
+// 横条：[[名字, 数, 右边写的字]]，按数从大到小（keep：照给的先后）
+function bars(items, { keep = false } = {}) {
+  const list = keep ? items : [...items].sort((a, b) => b[1] - a[1]);
+  const max = Math.max(1, ...list.map((x) => x[1]));
+  return `<ul class="hbars">${list.map(([name, v, text]) => `<li><span class="hb-name">${escape(name)}</span>
+    <span class="hb-track">${v > 0 ? `<span class="hb-bar s1" style="width:${((v / max) * 100).toFixed(1)}%"></span>` : ""}</span>
+    <span class="hb-val">${text}</span></li>`).join("")}</ul>`;
+}
+
+// {键: 人数} → 横条（名字查 names；人数少的并成"其他"：top 种以外的、和 statsroll 已经并好的 OTHER）
+function countBars(counts, names = {}, { top = 8, label = (k) => names[k] ?? k, keep = false } = {}) {
+  const total = Object.values(counts).reduce((s, n) => s + n, 0);
+  const list = Object.entries(counts).filter(([k]) => k !== "").sort((a, b) => b[1] - a[1]);
+  const shown = keep ? list : list.slice(0, top);
+  const rest = (counts[""] ?? 0) + (keep ? 0 : list.slice(top).reduce((s, [, n]) => s + n, 0));
+  const items = shown.map(([k, n]) => [label(k), n, `${fmt(n)} 人 · ${share(n, total)}`]);
+  if (rest) items.push(["其他", rest, `${fmt(rest)} 人 · ${share(rest, total)}`]);
+  return bars(items, { keep: true });
+}
+
+// 显卡、CPU：名字长，用表格
+function modelTable(title, counts) {
+  const total = Object.values(counts).reduce((s, n) => s + n, 0);
+  const list = Object.entries(counts).filter(([k]) => k !== "").sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1));
+  const row = ([k, n]) => `<tr><td>${escape(k)}</td><td>${fmt(n)}</td><td>${share(n, total)}</td></tr>`;
+  const other = counts[""] ? `<tr><td>其他</td><td>${fmt(counts[""])}</td><td>${share(counts[""], total)}</td></tr>` : "";
+  const head = `<thead><tr><th>${title}</th><th>人数</th><th>占比</th></tr></thead>`;
+  const more = list.length > MODELS_SHOWN ? `<details class="rest"><summary>看全部 ${list.length} 种</summary><div class="table-wrap"><table class="nums">${head}
+    <tbody>${list.map(row).join("")}${other}</tbody></table></div></details>` : "";
+  return `<div class="table-wrap"><table class="nums">${head}<tbody>${list.slice(0, MODELS_SHOWN).map(row).join("")}
+    ${list.length <= MODELS_SHOWN ? other : ""}</tbody></table></div>${more}`;
+}
+
+const yesText = ([yes, known]) => (known ? `${share(yes, known)}（${fmt(yes)} / ${fmt(known)} 人）` : "—");
+
+function audienceCards(doc, rows, range, yesterday) {
+  const used = rows.filter((r) => !r.missing && r.use?.n);
+  const latest = Object.keys(doc.days).filter((d) => d <= yesterday && doc.days[d]?.pc?.n).sort().pop()
+    ?? Object.keys(doc.days).filter((d) => doc.days[d]?.pc?.n).sort().pop();
+  const pc = latest ? doc.days[latest].pc : null;
+  if (!used.length && !pc) {
+    return `<section class="card stack"><h2>玩家画像</h2><p class="small muted">电脑配置、各页面用了多久、看直播的平台、开局时段、从哪儿知道 Evo：
+      0.7.6 之后的 Evo 才发，统计服务器部署、玩家更新以后这里才有数。</p></section>`;
+  }
+  const rangeName = escape(RANGES[range] ?? "");
+  let out = `<div class="stack"><h2>玩家画像</h2><p class="small muted">匿名统计 0.7.6 之后加的几项。各页面、看直播、开局时段是${rangeName}加起来的；
+    电脑配置、功能开关、语言、时区、来源每人只算一次，是 ${latest ? escape(latest) : "—"}（最近一个有数的整天）发来的。只有人数，看不到任何一个人的。</p></div>`;
+  if (used.length) {
+    const pages = {};
+    const live = {};
+    const jump = {};
+    const hours = Array(24).fill(0);
+    let people = 0;
+    for (const r of used) {
+      people += r.use.n;
+      for (const [k, [s, opens]] of Object.entries(r.use.pages ?? {})) {
+        const o = (pages[k] ??= [0, 0]);
+        o[0] += s;
+        o[1] += opens;
+      }
+      for (const [field, target] of [["live", live], ["jump", jump]]) {
+        for (const [k, [v, n]] of Object.entries(r.use[field] ?? {})) {
+          const o = (target[k] ??= [0, 0]);
+          o[0] += v;
+          o[1] += n;
+        }
+      }
+      (r.use.hours ?? []).forEach((n, h) => { hours[h] += n; });
+    }
+    // 横条右边只写短的（手机上放得下），别的数在"看数字"的表里
+    const numbers = (head, list) => `<details class="rest"><summary>看数字</summary><div class="table-wrap"><table class="nums">
+      <thead><tr>${head.map((h) => `<th>${h}</th>`).join("")}</tr></thead><tbody>${list.map((cells) => `<tr>${cells.map((c) => `<td>${c}</td>`).join("")}</tr>`).join("")}</tbody></table></div></details>`;
+    const pageList = Object.entries(pages).sort((a, b) => b[1][0] - a[1][0]);
+    const pageTotal = pageList.reduce((s, [, [v]]) => s + v, 0);
+    out += `<section class="card stack"><h2>Evo 窗口里的各页面</h2>
+      <p class="small muted">Evo 窗口在最前面时停在各页面的时间（最小化、在后面不算）。一共 ${hoursText(pageTotal)}，
+        平均每人每天 ${fmt(pageTotal / 60 / people)} 分钟（${fmt(people)} 人次）。打开次数：从别的页面换过来才算一次。</p>
+      ${bars(pageList.map(([k, [s]]) => [PAGE_NAMES[k] ?? k, s, `${hoursText(s)} · ${share(s, pageTotal)}`]), { keep: true })}
+      ${numbers(["页面", "小时", "占比", "打开次数"], pageList.map(([k, [s, opens]]) => [escape(PAGE_NAMES[k] ?? k), hoursText(s), share(s, pageTotal), fmt(opens)]))}</section>`;
+    const liveList = Object.entries(live).sort((a, b) => b[1][0] - a[1][0]);
+    const liveTotal = liveList.reduce((s, [, [v]]) => s + v, 0);
+    const jumps = Object.entries(jump).sort((a, b) => b[1][0] - a[1][0]);
+    out += `<section class="card stack"><h2>看直播</h2>
+      <p class="small muted">在 Evo 里看直播，各平台播了多久（同一个平台几格一起放只算一份；不记看的是谁）。一共 ${hoursText(liveTotal)}。</p>
+      ${liveTotal ? bars(liveList.map(([k, [s]]) => [PLATFORM_NAMES[k] ?? k, s, `${hoursText(s)} · ${share(s, liveTotal)}`]), { keep: true })
+        + numbers(["平台", "小时", "占比", "人次", "人均分钟"], liveList.map(([k, [s, n]]) => [escape(PLATFORM_NAMES[k] ?? k), hoursText(s), share(s, liveTotal),
+          fmt(n), fmt(s / 60 / n)])) : '<p class="small muted">还没有人在 Evo 里看过直播。</p>'}
+      ${jumps.length ? `<h3>跳到浏览器去看</h3><p class="small muted">点了"去 X 看""发弹幕""送礼物""打开直播间"的次数（虎牙只能这样看）。</p>
+        ${bars(jumps.map(([k, [n, p]]) => [PLATFORM_NAMES[k] ?? k, n, `${fmt(n)} 次 · ${fmt(p)} 人次`]), { keep: true })}` : ""}</section>`;
+    const games = hours.reduce((s, n) => s + n, 0);
+    out += `<section class="card stack"><h2>开局时段</h2>
+      <p class="small muted">各小时开了几局（玩家电脑上的时间；开局时间 = 结束时间减去存活时间）。一共 ${fmt(games)} 局。</p>
+      ${bars(hours.map((n, h) => [`${String(h).padStart(2, "0")} 点`, n, `${fmt(n)} 局 · ${share(n, games)}`]), { keep: true })}</section>`;
+  }
+  if (pc) {
+    out += `<section class="card stack"><h2>电脑配置</h2>
+      <p class="small muted">${escape(latest)} 发来电脑配置的 ${fmt(pc.n)} 人。显卡是专用显存最多的那块（双显卡笔记本算独显）；内存按档位（16 是 16 GB 到不满 24 GB）。
+        笔记本（有电池）：${yesText(pc.laptop)}。</p>
+      ${modelTable("显卡", pc.gpu)}${modelTable("CPU", pc.cpu)}
+      <h3>内存</h3>${countBars(pc.ram, {}, { keep: true, label: (k) => `${k} GB` })}
+      <h3>主显示器刷新率</h3>${countBars(pc.refresh, {}, { label: (k) => `${k} Hz` })}</section>`;
+    out += `<section class="card stack"><h2>功能开关、语言和时区</h2>
+      <ul class="small">
+        <li>录像开着：${yesText(pc.recording)}</li>
+        <li>绑定了派圈助手：${yesText(pc.paiquan)}</li>
+        <li>开机自启：${yesText(pc.autostart)}</li></ul>
+      ${Object.keys(pc.strategy ?? {}).length ? `<h3>录制策略（录像开着的人）</h3>${countBars(pc.strategy, STRATEGY_NAMES)}` : ""}
+      <h3>游戏语言</h3>${countBars(pc.lang, LANG_NAMES)}
+      <h3>时区</h3>${countBars(pc.tz, {}, { top: 6, label: (k) => tzName(Number(k)) })}</section>`;
+    const answered = Object.values(pc.source ?? {}).reduce((s, n) => s + n, 0);
+    out += `<section class="card stack"><h2>从哪儿知道 Evo 的</h2>
+      <p class="small muted">总览页顶部问一次（只问开了匿名统计的人，可以跳过）。${escape(latest)} 开着 Evo 的人里答过的 ${fmt(answered)} 人。</p>
+      ${answered ? countBars(pc.source, SOURCE_NAMES, { top: 6 }) : '<p class="small muted">还没有人答。</p>'}</section>`;
+  }
+  return out;
+}
+
 // 段位识别按版本：所选范围里每个版本的排位局、读到段位的局。局数少的版本并成"其他"
 function tierReadTable(rows) {
   const by = {};
@@ -172,7 +305,7 @@ export function statsPage(me, { doc, range, now, banner = "" }) {
   const first = doc.first;
   if (!first || !Object.keys(doc.days).length) {
     return layout({ title: "数据", me, current: "stats", banner, body: `
-<div class="stack"><h1>数据</h1><p class="muted">Evo 的使用数据：日活、对局、版本、识别情况、段位、Evo 的占用。</p></div>
+<div class="stack"><h1>数据</h1><p class="muted">Evo 的使用数据：日活、对局、版本、识别情况、段位、Evo 的占用、玩家画像。</p></div>
 <p class="note note-info">还没算过：定时任务每 3 分钟看一次，第一次要从最早的一天补算，过十几分钟再来看。</p>` });
   }
   const span = range === "all" ? null : Number(range);
@@ -234,5 +367,6 @@ ${chartCard({ title: "段位识别", note: `每天的排位局里读到了段位
   extra: tierReadTable(rows.filter((r) => !r.missing)) })}
 ${tierCard(doc.tiers)}
 ${versionCard}
-${usageCard}` });
+${usageCard}
+${audienceCards(doc, rows, range, yesterday)}` });
 }

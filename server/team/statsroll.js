@@ -19,12 +19,19 @@
 //   "computedAt": 毫秒}
 // 那一天的数：{dau, fresh（第一次出现的编号）, versions: {版本: 人数}, games, players（打了对局的人数）, ranked, pubs,
 //   review（待确认的局）, edited（玩家改过的局）, tierRead: {版本: [排位局, 其中读到了段位的]}（11-20 加的）,
-//   usage: {版本: {n, cpu, mem, peak}}（cpu、mem 是合计，页面上再除）}
+//   usage: {版本: {n, cpu, mem, peak}}（cpu、mem 是合计，页面上再除）,
+//   pc: 那天发来电脑和设置的人（2026-11-30 加的，见下面 computeProfile）, use: 那天的使用情况（computeUse）}
+// 2026-11-30 用户要的：匿名统计加的那批数据（统计服务器的 daily 表，每个编号每天一行，见 server/stats/worker.js）也显示出来。
+// daily 表里那天的行一次读完、在这里加（不读编号），只存各项的人数；daily 表还没建的时候（统计服务器还没部署）这两项是 null。
+// 使用情况是那一天过完以后才发来的，玩家隔几天才开 Evo 就晚几天到：用 daily.activity_at 的索引找"上次以后又收到使用情况的日子"，
+// 和重发旧局的日子一样记进 pending（dailyMark 是上次看到的最新收到时间）
 
 import { readDoc, updateDoc } from "./store.js";
 
 export const DAILY = "stats/daily.json";
-export const VERSION = 2;  // 那一天的数加了项、算法改了就加 1：部署以后从最早的一天重新补算（2：加了 tierRead）
+export const VERSION = 3;  // 那一天的数加了项、算法改了就加 1：部署以后从最早的一天重新补算（2：加了 tierRead；3：加了 pc、use）
+export const TOP_MODELS = 30;  // 显卡、CPU 每天只存人数最多的这么多种，其余的并成一项（"其他"，键是 OTHER）
+export const OTHER = "";
 const HOUR = 3600 * 1000;
 const DAY = 24 * HOUR;
 export const EVERY = 3 * HOUR;
@@ -33,8 +40,8 @@ export const MAX_DAYS = 30;   // 一次最多算几天（补算 + 变了的）�
 const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
 export const START = "2026-10-20";  // 匿名统计 0.3.7 起才有（2026-10-22 上线）；电脑时钟错了的更早的日子不算
 
-const emptyDaily = () => ({ version: VERSION, days: {}, first: null, backfill: null, watermark: "", pending: [], pendingDay: "", tiers: null,
-                            computedAt: 0 });
+const emptyDaily = () => ({ version: VERSION, days: {}, first: null, backfill: null, watermark: "", dailyMark: "", pending: [], pendingDay: "",
+                            tiers: null, computedAt: 0 });
 
 export async function daily(bucket) {
   return (await readDoc(bucket, DAILY, emptyDaily)).data;
@@ -78,7 +85,105 @@ export async function computeDay(db, day) {
   }
   out.players = ids.size;
   out.usage = Object.fromEntries(usage.results.map((r) => [r.version || "?", { n: r.n, cpu: r.cpu ?? 0, mem: r.mem ?? 0, peak: r.peak ?? 0 }]));
+  const rows = await dailyRows(db, day);
+  out.pc = rows && computeProfile(rows.filter((r) => r.has_profile));
+  out.use = rows && computeUse(rows.filter((r) => r.has_activity));
   return out;
+}
+
+// daily 表里这一天的行（不要编号）。表还没建（统计服务器还没部署）→ null
+async function dailyRows(db, day) {
+  try {
+    return (await db.prepare(`SELECT gpu, cpu, ram_gb, refresh, laptop, lang, tz, recording, rec_strategy, paiquan, autostart, source,
+      pages, live, jump, hours, profile_at IS NOT NULL AS has_profile, activity_at IS NOT NULL AS has_activity FROM daily WHERE day = ?1`)
+      .bind(day).all()).results;
+  } catch {
+    return null;
+  }
+}
+
+const bump = (o, key) => { if (key !== null && key !== undefined && key !== "") o[key] = (o[key] ?? 0) + 1; };
+// [是, 有这一项的人数]
+const yesNo = (rows, key) => [rows.filter((r) => r[key] === 1).length, rows.filter((r) => r[key] !== null && r[key] !== undefined).length];
+
+// 人数最多的 top 种，其余的并成 OTHER
+function topCounts(counts, top) {
+  const list = Object.entries(counts).sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1));
+  const out = Object.fromEntries(list.slice(0, top));
+  const rest = list.slice(top).reduce((s, [, n]) => s + n, 0);
+  if (rest) out[OTHER] = rest;
+  return out;
+}
+
+// 这一天发来电脑和设置的人：{n, gpu, cpu（{型号: 人数}，前 TOP_MODELS 种）, ram {档位: 人数}, refresh, lang, tz, source, strategy（录像开着的人里）,
+//   laptop / recording / paiquan / autostart: [是, 有这一项的人数]}
+export function computeProfile(rows) {
+  const out = { n: rows.length, gpu: {}, cpu: {}, ram: {}, refresh: {}, lang: {}, tz: {}, source: {}, strategy: {} };
+  for (const r of rows) {
+    bump(out.gpu, r.gpu);
+    bump(out.cpu, r.cpu);
+    bump(out.ram, r.ram_gb);
+    bump(out.refresh, r.refresh);
+    bump(out.lang, r.lang);
+    bump(out.tz, r.tz);
+    bump(out.source, r.source);
+    if (r.recording === 1) bump(out.strategy, r.rec_strategy);
+  }
+  out.gpu = topCounts(out.gpu, TOP_MODELS);
+  out.cpu = topCounts(out.cpu, TOP_MODELS);
+  for (const key of ["laptop", "recording", "paiquan", "autostart"]) out[key] = yesNo(rows, key);
+  return out;
+}
+
+function parsed(text) {
+  try {
+    const v = JSON.parse(text ?? "null");
+    return v && typeof v === "object" && !Array.isArray(v) ? v : {};
+  } catch {
+    return {};
+  }
+}
+
+// 这一天发来使用情况的人：{n, pages {页面: [前台秒数, 打开次数, 人数]}, live {平台: [秒数, 人数]}, jump {平台: [次数, 人数]},
+//   hours: [0 点到 23 点各开了几局]}
+export function computeUse(rows) {
+  const out = { n: rows.length, pages: {}, live: {}, jump: {}, hours: Array(24).fill(0) };
+  const num = (v) => (Number.isFinite(v) && v >= 0 ? v : 0);
+  for (const r of rows) {
+    for (const [page, v] of Object.entries(parsed(r.pages))) {
+      if (!Array.isArray(v)) continue;
+      const o = (out.pages[page] ??= [0, 0, 0]);
+      o[0] += num(v[0]);
+      o[1] += num(v[1]);
+      o[2] += 1;
+    }
+    for (const field of ["live", "jump"]) {
+      for (const [key, v] of Object.entries(parsed(r[field]))) {
+        const o = (out[field][key] ??= [0, 0]);
+        o[0] += num(v);
+        o[1] += 1;
+      }
+    }
+    for (const [hour, v] of Object.entries(parsed(r.hours))) {
+      const h = Number(hour);
+      if (Number.isInteger(h) && h >= 0 && h < 24) out.hours[h] += num(v);
+    }
+  }
+  return out;
+}
+
+// 上次以后又收到使用情况的日子（玩家隔几天才开 Evo，前几天的使用情况晚到）：activity_at 的索引，只读新收到的行。
+// 返回 {mark: 最新的收到时间, days}；daily 表还没建 → null
+async function lateActivity(db, mark) {
+  try {
+    const [top, changed] = await db.batch([
+      db.prepare("SELECT MAX(activity_at) AS a FROM daily"),
+      db.prepare("SELECT DISTINCT day FROM daily INDEXED BY daily_activity WHERE activity_at > ?1").bind(mark || "9"),  // 没有上次：不找
+    ]);
+    return { mark: top.results[0]?.a ?? "", days: changed.results.map((r) => r.day) };
+  } catch {
+    return null;
+  }
 }
 
 // 段位分布：统计服务器的汇总里那份（每个编号最近一局排位的段位，同 Evo 数据页"全体玩家"）。json_extract 在数据库那边取，
@@ -123,6 +228,8 @@ export async function rollup(env, now, { force = false } = {}) {
     ? (await db.prepare("SELECT DISTINCT day FROM matches INDEXED BY matches_received WHERE received_at > ?1").bind(current.watermark).all())
       .results.map((r) => r.day)
     : [];
+  const late = await lateActivity(db, same ? current.dailyMark : "");
+  if (late) changed.push(...late.days);
   const recent = recentDays(now);
   // 补算：从最早的一天起，补到最近几天之前
   let backfill = current.first && same ? current.backfill : first;
@@ -150,6 +257,7 @@ export async function rollup(env, now, { force = false } = {}) {
     d.first = first;
     d.backfill = backfill;
     d.watermark = watermark;  // 又收到对局的日子都记进 pending 了，水位可以往前挪
+    if (late) d.dailyMark = late.mark;
     d.pending = [...pending].sort();
     if (catchUp && !pending.size) d.pendingDay = utcToday;  // 没补完（一次最多 MAX_DAYS 天）：下次接着补
     if (tiers) d.tiers = tiers;
