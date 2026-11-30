@@ -2,6 +2,7 @@
 
 - 开、关、读状态；在任务管理器"启动应用"里关掉了显示关，在 Evo 里重新打开时恢复
 - 启动项指向另一个位置的 Evo：那个还在就不动；不在了（程序换了位置），打开 Evo 时改成现在这个
+- 装了安装版、旧的压缩包版还在（2026-11-30）：用同一份数据时接过来，反过来不接
 - 用源码运行、在压缩包里直接打开：不能设置
 - 被安全软件拦住（写不进去、写了没生效）：返回没开成
 - 面板：第一次打开时问一次（回答了"自动检查新版本"以后才问）；设置页的开关；没开成的提示（用户定的说法）
@@ -191,11 +192,51 @@ def panel_checks():
     return out
 
 
+def takeover_checks():
+    """2026-11-30：装了安装版、旧的压缩包版还在时，开机自启接过来（同一份数据才接；这个不是安装版、那个也是安装版都不接）。"""
+    import paths
+
+    out = {}
+    root = Path(tempfile.mkdtemp(prefix="evo-takeover-"))
+
+    def evo(rel, installed=False):
+        exe = root / rel / "Evo.exe"
+        exe.parent.mkdir(parents=True)
+        exe.write_bytes(b"")
+        if installed:
+            (exe.parent / "unins000.exe").write_bytes(b"")
+            (exe.parent / "unins000.dat").write_bytes(b"")
+        return exe
+
+    me = evo("inst/Evo Tracker", installed=True)
+    old = evo("Downloads/Evo-0.7.6-win64/Evo")
+    data = old.parent.parent / "Evo Tracker Data"
+    (data / "data").mkdir(parents=True)
+    (data / "data" / "evo.db").write_bytes(b"x")
+    with mock.patch.object(paths, "_in_temp", lambda p: False):
+        out["安装版 + 用同一份数据的压缩包版：接过来"] = autostart.takes_over(old, me=me, data_dir=data)
+        out["用的不是同一份数据：不接"] = not autostart.takes_over(old, me=me, data_dir=root / "别的数据")
+        out["这个不是安装版：不接"] = not autostart.takes_over(old, me=evo("zip2/Evo"), data_dir=data)
+        out["那个也是安装版：不接（免得两个来回抢）"] = not autostart.takes_over(
+            evo("inst2/Evo", installed=True), me=me, data_dir=data)
+        logs = []
+        set_run(autostart.command(old))
+        with mock.patch.object(autostart, "EXE", me), mock.patch.object(paths, "DATA_DIR", data):
+            autostart.after_start(logs.append)
+        out["打开安装版时：启动项改成安装版，日志写原因"] = (
+            autostart.target(run_value()) == me and any("压缩包版" in line for line in logs))
+        set_run(autostart.command(old))
+        with mock.patch.object(autostart, "EXE", me), mock.patch.object(paths, "DATA_DIR", root / "别的数据"):
+            autostart.after_start(logs.append)
+        out["数据不一样时：启动项不动"] = autostart.target(run_value()) == old
+    return out
+
+
 def main():
-    print("开机自动启动（注册表启动项、任务管理器里关掉、换了程序位置、被拦住、面板）")
+    print("开机自动启动（注册表启动项、任务管理器里关掉、换了程序位置、装了安装版、被拦住、面板）")
     remove_test_key()
     try:
-        checks = {**module_checks(), **panel_checks()}
+        checks = {**module_checks(), **takeover_checks(), **panel_checks()}
     finally:
         remove_test_key()
     return report(checks)

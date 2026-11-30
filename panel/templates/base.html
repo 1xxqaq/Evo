@@ -167,6 +167,29 @@
   </div>
 </section>
 {% endif %}
+{% if ask_desktop %}
+{# 压缩包版一键更新以后原地变成了安装版（installed.py）：问一次要不要桌面快捷方式（2026-11-30 用户定的：先问，不直接加） #}
+<section class="card ask-card" aria-labelledby="h-ask-desktop">
+  <div class="ask-text">
+    <h2 id="h-ask-desktop">要在桌面加一个 Evo 的快捷方式吗？</h2>
+    <p class="setting-desc">Evo 已经变成安装版：开始菜单里有 Evo，也可以在 Windows 的"应用和功能"里卸载。程序和战绩都还在原来的位置。</p>
+  </div>
+  <div class="ask-actions">
+    <form method="post" action="{{ url_for('desktop_shortcut') }}">
+      <input type="hidden" name="token" value="{{ token }}">
+      <input type="hidden" name="on" value="1">
+      <input type="hidden" name="next" value="{{ request.full_path }}">
+      <button type="submit" class="btn btn-primary">加上</button>
+    </form>
+    <form method="post" action="{{ url_for('desktop_shortcut') }}">
+      <input type="hidden" name="token" value="{{ token }}">
+      <input type="hidden" name="on" value="0">
+      <input type="hidden" name="next" value="{{ request.full_path }}">
+      <button type="submit" class="btn">不用了</button>
+    </form>
+  </div>
+</section>
+{% endif %}
 {% if ask_telemetry %}
 {# 第一次打开时问一次：要不要发送匿名统计（默认不发；前两个提问都回答了才问，一次只问一件事；见 telemetry.py）。
    两个按钮一样的样式，不引导用户点"同意" #}

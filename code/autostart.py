@@ -7,6 +7,8 @@
   （第一个字节是单数 = 关掉了），设置页也显示关；在 Evo 里重新打开时把这条删掉，Windows 就当作开着
 - 只有打包好的 Evo.exe 能设置：用源码运行（开机启动的会是 Python）、在压缩包里直接打开（临时文件夹会被删掉）都不行
 - 程序文件夹换了位置（如把新版本解压到别处、删掉旧的）：每次打开 Evo 时看一眼，启动项指向的 Evo.exe 不在了就改成现在这个
+- 装了安装版、旧的压缩包版还没删（2026-11-30）：启动项指向的压缩包版和这个安装版用同一份数据时，改成这个安装版
+  （反过来不改，免得两个来回抢）；用不同数据的另一个 Evo 照旧不动
 - 安全软件（火绒、360）可能拦住写注册表：写完读回来核对，没写上就告诉用户
 """
 
@@ -116,17 +118,37 @@ def disable():
     return target(_read(RUN_KEY)) is None
 
 
+def takes_over(other, me=None, data_dir=None):
+    """启动项指向另一个还在的 Evo.exe（other）时，这个 Evo 要不要接过来：这个是安装版、那个不是，
+    而且那个用的是同一份数据（按 paths 的规则看它会用哪个数据文件夹，只看不建）。"""
+    import installed
+
+    me = Path(me or EXE)
+    other = Path(other)
+    if not installed.is_installed(me.parent) or installed.is_installed(other.parent):
+        return False
+    theirs = paths.resolve_data_dir(environ={}, frozen=True, exe_dir=other.parent, create=False)[0]
+    return _same(theirs, data_dir or paths.DATA_DIR)
+
+
 def after_start(log):
-    """每次打开 Evo 时：启动项指向的 Evo.exe 已经不在了（程序文件夹换了位置），改成现在这个；把开机自启的状态写进日志。"""
+    """每次打开 Evo 时：启动项指向的 Evo.exe 已经不在了（程序文件夹换了位置），或者是和这个安装版用同一份数据的压缩包版，
+    改成现在这个；把开机自启的状态写进日志。"""
     if unavailable():
         return
     exe = target(_read(RUN_KEY))
-    if exe is not None and not _same(exe, EXE) and not exe.exists():
+    why = None
+    if exe is not None and not _same(exe, EXE):
+        if not exe.exists():
+            why = f"原来指向的 {exe} 已经不在了"
+        elif takes_over(exe):
+            why = f"原来指向的 {exe} 是压缩包版、和这个安装版用同一份数据"
+    if why:
         try:
             _write(EXE)
-            log(f"开机自启：原来指向的 {exe} 已经不在了，改成现在的 {EXE}")
+            log(f"开机自启：{why}，改成现在的 {EXE}")
         except OSError as e:
-            log(f"开机自启：原来指向的 {exe} 已经不在了，想改成现在的 {EXE}，没改成（{e}）")
+            log(f"开机自启：{why}，想改成现在的 {EXE}，没改成（{e}）")
     now = status()
     if now["on"]:
         log("开机自启：已开启")

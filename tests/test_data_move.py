@@ -1,7 +1,8 @@
 """数据文件夹放在哪里、搬家（paths.py、data_move.py，2026-10-20 用户决定）：
 
-- 找数据文件夹的顺序：环境变量 → 程序旁边的 data_location.txt → C 盘的指路文件 → C 盘旧的默认位置（有数据时，等着搬）
-  → 程序旁边的 Evo Tracker Data（在临时文件夹里、写不进去时用 C 盘）
+- 找数据文件夹的顺序：环境变量 → 程序旁边的 data_location.txt → 程序旁边已有数据库的 Evo Tracker Data（2026-11-30）
+  → C 盘的指路文件 → C 盘旧的默认位置（有数据时，等着搬）→ 程序旁边的 Evo Tracker Data（在临时文件夹里、写不进去时用 C 盘）
+- 每次打开把数据文件夹记进 C 盘的指路文件（2026-11-30，装了安装版也找得到）；C 盘默认位置、源码运行时不写
 - 检查新位置：现在的位置、互相包含、程序文件夹里、相对路径都不行；那里已有 Evo 的数据时写出几局、不合并
 - 搬：复制、核对（文件大小、数据库局数），窗口缓存不搬；核对不过就删掉复制的、原来的不动
 - 指路文件：程序旁边和 C 盘各一份；搬回 C 盘默认位置时删掉 C 盘那份
@@ -91,6 +92,42 @@ def resolve_checks():
         out["程序旁边建不了文件夹：用 C 盘"] = paths.resolve_data_dir({}, True, nowhere, local) == (local, "local")
     out["程序在临时文件夹里（在压缩包里直接双击）：用 C 盘，不在临时文件夹旁边放数据"] = \
         paths.resolve_data_dir({}, True, fresh("r/tmpexe/Evo"), local)[1] == "local"
+    return out
+
+
+def pointer_checks():
+    """2026-11-30（为安装程序做准备）：程序旁边已有数据库时排在 C 盘指路文件前面；每次打开把数据文件夹记进 C 盘的指路文件。"""
+    out = {}
+    exe, local = fresh("p/apps/Evo"), fresh("p/local/Evo")
+    sibling = exe.parent / "Evo Tracker Data"
+    other = make_data(fresh("p/other/Evo Tracker Data"))
+    (local / "data_location.txt").write_text(str(other), encoding="utf-8")
+    empty = fresh("p/empty/Evo")
+    with mock.patch.object(paths, "_in_temp", lambda p: False):
+        out["程序旁边没有数据：照旧跟着 C 盘的指路文件"] = paths.resolve_data_dir({}, True, exe, local) == (other, "pointer")
+        shutil.rmtree(sibling, ignore_errors=True)
+        make_data(sibling)
+        out["程序旁边已有数据库：用它，不被指路文件拉到别的那份上（一台电脑上几份 Evo）"] = (
+            paths.resolve_data_dir({}, True, exe, local) == (sibling, "default"))
+        probe = fresh("p/probe/Evo")
+        found = paths.resolve_data_dir({}, True, probe, empty, create=False)
+        out["只看不建（看别的 Evo 用哪份数据时）：说是程序旁边，但不建文件夹"] = (
+            found == (probe.parent / "Evo Tracker Data", "default") and not found[0].exists())
+    logs = []
+    remember = lambda d, src, where, frozen=True: data_move.remember_location(logs.append, d, src, where, frozen)  # noqa: E731
+    out["打包版、数据在程序旁边：记进 C 盘的指路文件"] = (
+        remember(sibling, "default", empty) and paths.read_pointer(empty / "data_location.txt") == sibling
+        and "装了安装版" in logs[-1])
+    out["已经一样：不再写、不记日志"] = not remember(sibling, "default", empty) and len(logs) == 1
+    out["换了一份数据：改过来，日志写原来记的"] = remember(other, "program", empty) and "原来记的是" in logs[-1]
+    blank = fresh("p/blank/Evo")
+    out["数据在 C 盘默认位置、源码运行、环境变量：不写"] = (
+        not remember(blank, "legacy", blank) and not remember(blank, "local", blank)
+        and not remember(sibling, "default", blank, frozen=False) and not remember(sibling, "env", blank)
+        and not (blank / "data_location.txt").exists())
+    with mock.patch.object(paths, "_in_temp", lambda p: False):
+        out["装了安装版（装到别的文件夹）：靠 C 盘的指路文件找到原来的数据"] = (
+            paths.resolve_data_dir({}, True, fresh("p/installed/Evo Tracker"), empty) == (other, "pointer"))
     return out
 
 
@@ -351,7 +388,7 @@ def panel_checks():
 def main():
     print("数据文件夹（放在哪里、搬家）")
     checks = {}
-    for part in (resolve_checks, check_checks, move_checks, after_start_checks, flow_checks, auto_checks,
+    for part in (resolve_checks, pointer_checks, check_checks, move_checks, after_start_checks, flow_checks, auto_checks,
                  relaunch_checks, source_run_checks, panel_checks):
         checks.update(part())
     return report(checks)

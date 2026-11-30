@@ -94,6 +94,19 @@ def already_running():
     return ctypes.get_last_error() == 183  # ERROR_ALREADY_EXISTS
 
 
+# 给安装程序认的（2026-11-30）：名字固定，不分数据文件夹。tools/evo.iss 的 AppMutex 写的是同一个名字，
+# Evo 开着时安装、卸载会先请玩家退出 Evo（上面那个按数据文件夹起名，安装程序不知道叫什么）
+APP_MUTEX_NAME = "Local\\EvoTrackerApp"
+_app_mutex = None
+
+
+def hold_app_mutex():
+    global _app_mutex
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.CreateMutexW.restype = ctypes.c_void_p
+    _app_mutex = kernel32.CreateMutexW(None, False, APP_MUTEX_NAME)
+
+
 SHOW_EVENT_NAME = f"Local\\EvoTrackerShow-{_INSTANCE_TAG}"  # 再次双击 Evo 时，用这个信号让已经在运行的 Evo 弹出窗口
 _k32 = ctypes.WinDLL("kernel32", use_last_error=True)
 _k32.CreateEventW.restype = _k32.OpenEventW.restype = ctypes.c_void_p
@@ -710,6 +723,7 @@ def main():
             tell_user("Evo 已经在运行了，请看任务栏右下角的托盘图标。")
         return
 
+    hold_app_mutex()
     logger = setup_logging()
     log = logger.info
     # 后台线程里没接住的错误也写进日志（打包后没有终端窗口，出了问题只能看日志）
@@ -720,12 +734,22 @@ def main():
     if INSTALLED_DATA is not None:
         backup_before_source_run(log)
     data_move.after_start(log)  # 刚搬过数据文件夹：删掉旧位置里搬走的东西，窗口顶部说一次
-    autostart.after_start(log)  # 开机自启：程序换了位置就跟着改；状态写进日志
+    data_move.remember_location(log)  # 数据文件夹记进 C 盘的指路文件：装了安装版、换了程序文件夹也找得到
+    import installed
     import updater
 
     if FROZEN:
-        updater.after_start(log)  # 刚一键更新过：结果写进日志、窗口顶部显示一次；过一会儿删掉装过的版本
+        just_updated = updater.after_start(log)  # 刚一键更新过：结果写进日志、窗口顶部显示一次；过一会儿删掉装过的版本
+
+        def update_install_state():
+            if just_updated:
+                installed.after_update(log)  # 压缩包版一键更新以后原地变成安装版（2026-11-30 用户定的）
+            installed.sync_registry(log)  # 安装版："应用和功能"里的版本号跟着一键更新改；记下数据文件夹给卸载程序用
+
+        # 小安装程序被杀毒软件卡住时最多等 2 分钟：放在后台，不耽误托盘图标出来
+        threading.Thread(target=update_install_state, name="install-state", daemon=True).start()
         webview2.unblock(log)  # 用 Windows 自带的解压缩解开的：去掉 DLL 上"从网上下载的"标记，不然窗口打不开
+    autostart.after_start(log)  # 开机自启：程序换了位置、装了安装版就跟着改；状态写进日志
 
     icons = load_icons()
     tips = {"waiting": "等待 Apex 启动", "recording": "正在记录", "paused": "已暂停记录"}

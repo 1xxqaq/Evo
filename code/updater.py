@@ -915,13 +915,16 @@ def _file_log(path):
 # ---------- 装好以后（新打开的 Evo 里） ----------
 
 def after_start(log):
-    """打包好的 Evo 启动时调用：上次一键更新的结果写进日志、交给面板显示一次；1 分钟后清理装过的版本。"""
+    """打包好的 Evo 启动时调用：上次一键更新的结果写进日志、交给面板显示一次；1 分钟后清理装过的版本。
+    返回这次是不是刚一键更新好（压缩包版这时原地变成安装版，见 installed.py）。"""
     result, pending = _read_json(UPDATE_DIR / "result.json"), _read_json(UPDATE_DIR / "pending.json")
     info = result or pending
+    updated = False
     if info:
         details = _read_text(UPDATE_DIR / "install.log")
         if info.get("to") == APP_VERSION:  # 现在运行的就是要装的版本：装上了
             message = {"ok": True, "version": APP_VERSION, "from": info.get("from")}
+            updated = True
             log(f"一键更新：已从 {info.get('from')} 更新到 {APP_VERSION}")
         else:
             error = (result or {}).get("error") or "安装程序没有做完，可能被杀毒软件拦住了"
@@ -935,6 +938,7 @@ def after_start(log):
     timer = threading.Timer(CLEANUP_DELAY, cleanup)
     timer.daemon = True  # 1 分钟内退出 Evo 就不等它了，下次启动再删
     timer.start()
+    return updated
 
 
 def cleanup():

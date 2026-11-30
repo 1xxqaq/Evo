@@ -67,6 +67,7 @@ SECTIONS = [
         "code/sounds.py",
         "code/webview2.py", "code/update_check.py", "code/update_patch.py", "code/updater.py", "code/mirrorchyan.py",
         "code/telemetry.py", "code/notice_check.py", "code/net_route.py", "code/send_logs.py",
+        "code/installed.py",
         ("server/stats/", "匿名统计的服务器（Cloudflare Worker + D1）：worker.js 收数据、给汇总（按天增量算），schema.sql 建表，"
                           "test.mjs 汇总的测试（node server/stats/test.mjs），logs.js 收设置页「发送日志」发来的压缩包（存进不公开的 R2，"
                           "测试 node server/stats/test_logs.mjs），wrangler.toml 部署配置"),
@@ -89,6 +90,7 @@ SECTIONS = [
                      "（evotracker.cn 连不上时经派圈助手的云环境取公开文件）"),
     ("开发用的脚本（tools/）", "打包、安装、发布", [
         "tools/build.py", "tools/evo.spec", "tools/build_ffmpeg.py", "tools/obs_lite.py", "tools/obs_stub.c", "tools/obs_evo_control.c", "tools/install.py", "tools/release.py", "tools/publish.py",
+        "tools/installer.py", "tools/evo.iss",
         "tools/cos.py", "tools/notice.py", "tools/esports.py", "tools/team.py", "tools/team_logos.py", "tools/build_tester.py", "tools/tester.spec", "tools/code_path.py", "tools/mpegts_patch.py",
         (".github/workflows/", "GitHub Actions（Mirror酱 提的 PR #4）：发 GitHub Release 时把压缩包和更新日志传给 Mirror酱"
                                "（国内渠道）；读的是 tag 指向的那个提交里的这两个文件")]),
@@ -159,7 +161,7 @@ def raw_description(path):
     if suffix == ".c":
         found = re.match(r"\s*/\*(.*?)\*/", text, re.S)
         return found.group(1) if found else None
-    mark = {".spec": "#", ".toml": "#", ".js": "//", ".sql": "--"}.get(suffix)
+    mark = {".spec": "#", ".toml": "#", ".js": "//", ".sql": "--", ".iss": ";"}.get(suffix)
     if mark:
         lines = []
         for line in text.splitlines():

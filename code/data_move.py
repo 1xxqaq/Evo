@@ -1,4 +1,5 @@
-"""数据文件夹搬家（2026-10-20 用户决定）：设置页"更改位置"，和老玩家从 C 盘自动搬到程序旁边（paths.py 第 3 条）。
+"""数据文件夹搬家（2026-10-20 用户决定）：设置页"更改位置"，和老玩家从 C 盘自动搬到程序旁边（paths.py 第 4 条）。
+另外每次打开都把数据文件夹记进 C 盘的指路文件（remember_location，2026-11-30）。
 
 用户选一个文件夹（如 D:\\Games），数据放进它下面的 Evo Tracker Data（选的就叫这个名字时直接用它）。
 和一键更新一样在托盘程序的后台线程里做，面板每半秒问一次进度（state）：
@@ -416,6 +417,43 @@ def write_pointers(target, exe_dir=None, local_dir=None):
     else:
         local_dir.mkdir(parents=True, exist_ok=True)
         local.write_text(text, encoding="utf-8")
+
+
+REMEMBER_SOURCES = ("program", "default", "pointer")  # paths.resolve_data_dir 的来源：这几种要记进 C 盘的指路文件
+
+
+def remember_location(log, data_dir=None, source=None, local_dir=None, frozen=None):
+    """每次打开都把数据文件夹记进 C 盘的指路文件 %LOCALAPPDATA%\\Evo\\data_location.txt（2026-11-30 用户定的，
+    为安装程序做准备）。以前只有搬过家才写，没搬过的玩家装了安装版（装到别的文件夹）、或者把新版本解压到别处，
+    新的 Evo 找不到原来的数据（paths.py 第 3 条）。只改 C 盘这份，不写 Evo.exe 旁边的那份：
+    写了那份，整个文件夹（程序和旁边的数据）挪到别处时，就会指到已经不在的旧位置。
+    数据在 C 盘默认位置（legacy / local）、用环境变量或源码运行时不写；已经一样就不动。写了才记日志。"""
+    data_dir = Path(data_dir or paths.DATA_DIR)
+    source = source or paths.DATA_SOURCE
+    local_dir = Path(local_dir or paths.LOCAL_DIR)
+    frozen = paths.FROZEN if frozen is None else frozen
+    if not frozen or source not in REMEMBER_SOURCES:
+        return False
+    local = local_dir / paths.POINTER_NAME
+    old = paths.read_pointer(local)
+    if old is not None and _same_path(old, data_dir):
+        return False
+    try:
+        local_dir.mkdir(parents=True, exist_ok=True)
+        local.write_text(f"{data_dir}\n", encoding="utf-8")
+    except OSError as e:
+        log(f"没能把数据文件夹的位置记进 {local}（{e}）：换了程序文件夹时可能要在设置页手动选回这份数据")
+        return False
+    log(f"把数据文件夹的位置记进了 {local}" + (f"（原来记的是 {old}）" if old else "")
+        + "：装了安装版、换了程序文件夹也找得到这份数据")
+    return True
+
+
+def _same_path(a, b):
+    try:
+        return os.path.normcase(str(Path(a).resolve())) == os.path.normcase(str(Path(b).resolve()))
+    except OSError:
+        return os.path.normcase(str(a)) == os.path.normcase(str(b))
 
 
 def relaunch(auto=False):

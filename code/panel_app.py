@@ -36,6 +36,7 @@ import game_aspect
 import game_lang
 import game_window
 import global_stats
+import installed
 import map_rotation
 import mirrorchyan
 import modes
@@ -307,6 +308,7 @@ def template_globals():
     offer = update_check.available()
     ask_update = app_settings.get("update_auto") is None
     ask_start = not ask_update and ask_autostart()
+    ask_desk = not ask_update and not ask_start and installed.ask_desktop()
     return {
         # 在 Evo 自己的窗口里打开（app_window.py 会在 User-Agent 里带上 EvoApp）：显示自定义标题栏
         "in_app": "EvoApp/" in request.headers.get("User-Agent", ""),
@@ -321,8 +323,10 @@ def template_globals():
         "ask_update": ask_update,
         # 开机自启：回答了上面那个以后再问（一次只问一件事）
         "ask_autostart": ask_start,
-        # 匿名统计：前两个都回答了以后再问（默认不发；见 telemetry.py）
-        "ask_telemetry": not ask_update and not ask_start and telemetry.consent() is None,
+        # 压缩包版一键更新以后原地变成了安装版：问一次要不要桌面快捷方式（2026-11-30 用户定的；见 installed.py）
+        "ask_desktop": ask_desk,
+        # 匿名统计：前面的都回答了以后再问（默认不发；见 telemetry.py）
+        "ask_telemetry": not ask_update and not ask_start and not ask_desk and telemetry.consent() is None,
         "update_offer": offer,
         "update_job": updater.state(offer),
         "update_result": updater.take_result(),  # 刚一键更新过：顶部说一次"已更新到 x.y.z"或"没装上"
@@ -1764,6 +1768,20 @@ def autostart_setting():
         flash("已开启开机自动启动：开机后 Evo 会在托盘里运行（不弹出窗口），打游戏时自动记录。", "ok")
     else:
         flash("开机时不会自动启动 Evo。需要时可以在\"设置\"里打开。", "ok")
+    return back_to_page()
+
+
+@app.post("/installed/desktop-shortcut")
+def desktop_shortcut():
+    """刚原地变成安装版时页面顶部的提问：要不要在桌面加一个 Evo 的快捷方式（installed.py）。"""
+    import logging
+
+    yes = request.form.get("on") == "1"
+    if installed.answer_desktop(logging.getLogger("evo").info, yes):
+        if yes:
+            flash("已在桌面加上 Evo 的快捷方式。", "ok")
+    else:
+        flash("没加上桌面快捷方式，可能被杀毒软件拦住了。可以从开始菜单打开 Evo。", "error")
     return back_to_page()
 
 

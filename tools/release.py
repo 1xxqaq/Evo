@@ -3,14 +3,17 @@
 按顺序做下面几件事，任何一步出问题就停下：
 1. 检查代码都已提交：压缩包要对应一个确定的提交，没提交的改动不会被悄悄打进去
 2. 跑全部测试（tests/run_all.py）
-3. 打包（build.py）
+3. 打包（build.py），再编"只登记"的小安装程序放进 Evo\\_internal\\setup\\（tools/installer.py；2026-11-30 起：
+   压缩包版一键更新以后用它原地变成安装版，code/installed.py）
 4. 用打包好的 Evo.exe 自检一张总结页截图，确认识别模型、参照图都打进去了（截图只在开发者电脑上，没有就跳过）
 5. 压缩：最外层是一个 Evo 文件夹，附上《使用说明（先看这个）.txt》（原文在 release/使用说明.txt），
    最后放所有文件的清单 Evo/_internal/evo_files.json（2026-11-04 起，Mirror酱 的增量包靠它核对，见 update_patch.py）
 6. 算 SHA-256：写在官网上，下载的人可以核对文件有没有被改过
-7. 做补丁包（增量更新，2026-10-24 用户决定，以后每次发布都这样；格式见 code/update_patch.py）：给 dist 里最近
+7. 做 exe 安装程序 Evo-<版本号>-setup.exe（tools/installer.py，Inno Setup 7；2026-11-30 用户定的）：用压缩包里的文件做，
+   装出来的和压缩包一模一样（补丁包、Mirror酱 的增量包靠清单逐个核对）。没装 Inno Setup 7 时正式版停下，测试版、试流程跳过
+8. 做补丁包（增量更新，2026-10-24 用户决定，以后每次发布都这样；格式见 code/update_patch.py）：给 dist 里最近
    PATCH_FROM 个旧版本（2026-10-29 起只做上一版的一个）（不早于 DELTA_SINCE：更早的 Evo 不会用补丁包）各做一个，只放变了的文件
-8. 写 dist/latest.json：Evo 检查新版本时读的就是它（update_check.py）。更新内容取自 release/更新内容.txt；
+9. 写 dist/latest.json：Evo 检查新版本时读的就是它（update_check.py）。更新内容取自 release/更新内容.txt；
    还写上压缩包和补丁包的地址、SHA-256 和大小，Evo 里的一键更新（updater.py）按它下载、核对；
    以及国内线路（腾讯云 COS 上的同一个文件，update_check.COS_BASE；COS_PAUSED 时不写，2026-11-01 起 COS 被封）
 
@@ -39,6 +42,7 @@ from datetime import date
 from pathlib import Path
 
 import code_path  # noqa: F401  先把 code/ 加进搜索路径，下面才能 import 程序代码（见 code_path.py）
+import installer  # tools/installer.py：exe 安装程序和登记用的小安装程序
 import update_check
 import update_patch
 from storage import APP_VERSION
@@ -67,6 +71,11 @@ def mirror_urls(name):
     return [f"{update_check.COS_BASE}/{name}"] if update_check.COS_BASE and not COS_PAUSED else []
 
 
+# 压缩包里带不带"只登记"的小安装程序（带了，压缩包版一键更新以后就会原地变成安装版，code/installed.py）。
+# 2026-11-30 先关着：卸载程序在 Claude 的命令行里跑不起来，要等用户自己从"应用和功能"卸载试过、确认正常再改成 True
+# （见 docs/底座.md「安装程序」）。exe 安装程序照样做，只是 publish.py 还不传它
+REGISTER_STUB = False
+
 CHECK_IMAGE = ROOT / "captures" / "live" / "20261016_211452" / "05_222749.png"
 CHECK_EXPECT = "总结页 第 8 名，击杀/助攻/击倒 3/0/3，伤害 688"  # 这张截图的正确结果
 
@@ -81,7 +90,7 @@ def git(*args):
 
 
 def step(n, text):
-    print(f"\n[{n}/8] {text}", flush=True)
+    print(f"\n[{n}/9] {text}", flush=True)
 
 
 def check_clean(allow_dirty):
@@ -213,6 +222,12 @@ def main():
         step(1, "检查代码是否都已提交")
         dirty = check_clean(args.allow_dirty)
         commit = git("rev-parse", "--short", "HEAD") + ("+改动" if dirty else "")
+        testing = update_check.is_test_version(APP_VERSION)
+        with_installer = installer.find_iscc() is not None  # 做 exe 安装程序要 Inno Setup 7（只在开发电脑上）
+        if not with_installer:
+            if not (dirty or testing):
+                raise Stop("没装 Inno Setup 7，做不了安装程序：winget install JRSoftware.InnoSetup.7 --scope user")
+            print("    ⚠ 没装 Inno Setup 7：这次不做安装程序、不带登记用的小安装程序（测试版、试流程才允许）")
 
         step(2, "跑全部测试")
         run_tests()
@@ -221,6 +236,12 @@ def main():
         subprocess.run([sys.executable, "tools/build.py"], cwd=ROOT, check=True)
         if (APP / "data_location.txt").exists():
             raise Stop("dist/Evo 里有 data_location.txt，别人的数据会被指到你电脑上的文件夹，不能发布")
+        if with_installer and REGISTER_STUB:
+            try:
+                stub = installer.register_stub(APP_VERSION, APP)
+            except installer.InstallerError as e:
+                raise Stop(f"编登记用的小安装程序出错：{e}") from None
+            print(f"    登记用的小安装程序：Evo\\{stub.relative_to(APP)}（{stub.stat().st_size / 2**20:.1f} MB）")
 
         step(4, "用打包好的 Evo.exe 自检")
         self_check()
@@ -239,8 +260,18 @@ def main():
         (DIST / f"{name}.sha256").write_text(f"{digest}  {name}\n", encoding="utf-8")
         print(f"    {digest}")
 
-        testing = update_check.is_test_version(APP_VERSION)
-        step(7, "做补丁包（一键更新只下载变了的文件）")
+        step(7, "做 exe 安装程序（Inno Setup 7）")
+        setup = None
+        if with_installer:
+            try:
+                setup, setup_digest = installer.build_setup(target, APP_VERSION + ("-dirty" if dirty else ""))
+            except installer.InstallerError as e:
+                raise Stop(f"做安装程序出错：{e}") from None
+            print(f"    {setup}（{setup.stat().st_size / 2**20:.0f} MB）\n    {setup_digest}")
+        else:
+            print("    ⏭ 跳过：没装 Inno Setup 7")
+
+        step(8, "做补丁包（一键更新只下载变了的文件）")
         if dirty:
             print("    ⏭ 跳过：有没提交的改动，这次的压缩包不能发布")
         elif testing:
@@ -248,7 +279,7 @@ def main():
         else:
             patches = make_patches(target)
 
-        step(8, "写版本号文件 latest.json")
+        step(9, "写版本号文件 latest.json")
         if dirty:
             print("    ⏭ 跳过：有没提交的改动，这次的压缩包不能发布")
         elif testing:
@@ -264,6 +295,8 @@ def main():
 
     print(f"\n完成：{name}，{size / 2**20:.0f} MB，版本 {APP_VERSION}，代码 {commit}")
     print(f"SHA-256：{digest}")
+    if setup:
+        print(f"安装程序：{setup.name}，{setup.stat().st_size / 2**20:.0f} MB")
     if dirty:
         print("⚠ 这次有没提交的改动，只能自己试，不要发布")
     elif testing:

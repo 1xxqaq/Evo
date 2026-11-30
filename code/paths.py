@@ -9,10 +9,13 @@
     例外：用源码运行 evo_app.py、这台电脑上装过 Evo 时，用安装版的数据文件夹（见 source_run.py，靠 EVO_DATA_DIR）
   - 打包后：
     1. Evo.exe 旁边的 data_location.txt 里写的文件夹（install.py 安装时、设置页"更改位置"时写）
-    2. "指路文件" %LOCALAPPDATA%\\Evo\\data_location.txt 里写的文件夹（要存在）：数据不在 C 盘默认位置时都写一份。
-       玩家照使用说明"删掉旧程序文件夹、解压新的"换版本时，第 1 个会被一起删掉，靠它还能找到数据
-    3. %LOCALAPPDATA%\\Evo 里有数据库：0.3.4 及以前的默认位置，先接着用，Evo 会自动搬到程序旁边（见 data_move.py）
-    4. 程序旁边的 Evo Tracker Data（2026-10-20 用户决定的默认位置，如程序在 D:\\Evo，数据在 D:\\Evo Tracker Data）。
+    2. 程序旁边的 Evo Tracker Data 里已经有数据库：用它（2026-11-30 起排在指路文件前面：一台电脑上有几份 Evo、
+       各自用程序旁边的数据时，不会被指路文件拉到别的那份上）
+    3. "指路文件" %LOCALAPPDATA%\\Evo\\data_location.txt 里写的文件夹（要存在）：数据不在 C 盘默认位置时都写一份
+       （搬家时写；2026-11-30 起每次打开也写，见 data_move.remember_location）。玩家照使用说明"删掉旧程序文件夹、
+       解压新的"换版本、装了安装版（装到别的文件夹）时，靠它还能找到数据
+    4. %LOCALAPPDATA%\\Evo 里有数据库：0.3.4 及以前的默认位置，先接着用，Evo 会自动搬到程序旁边（见 data_move.py）
+    5. 程序旁边的 Evo Tracker Data（2026-10-20 用户决定的默认位置，如程序在 D:\\Evo，数据在 D:\\Evo Tracker Data），没有就建。
        程序在临时文件夹里（在压缩包里直接双击打开）或这里写不进去（如 C:\\Program Files）：用 %LOCALAPPDATA%\\Evo
 - 截图 captures/ 一般在数据文件夹里；设置了环境变量 EVO_CAPTURES_DIR 时用它
   （用源码运行 evo_app.py 时设成项目的 captures/，见 source_run.py）
@@ -54,13 +57,21 @@ def _in_temp(path):
         return False
 
 
-def default_data_dir(exe_dir=EXE_DIR):
-    """程序旁边的 Evo Tracker Data（如 D:\\Evo → D:\\Evo Tracker Data）。
-    程序在临时文件夹里（在压缩包里直接双击）、在磁盘根目录、或者那里写不进去：返回 None。"""
+def sibling_data_dir(exe_dir=EXE_DIR):
+    """程序旁边的 Evo Tracker Data 该在哪（如 D:\\Evo → D:\\Evo Tracker Data），不建文件夹。
+    程序在临时文件夹里（在压缩包里直接双击）、在磁盘根目录：返回 None。"""
     exe_dir = Path(exe_dir)
     if exe_dir.parent == exe_dir or _in_temp(exe_dir):
         return None
-    folder = exe_dir.parent / DATA_NAME
+    return exe_dir.parent / DATA_NAME
+
+
+def default_data_dir(exe_dir=EXE_DIR):
+    """程序旁边的 Evo Tracker Data（如 D:\\Evo → D:\\Evo Tracker Data），没有就建。
+    程序在临时文件夹里（在压缩包里直接双击）、在磁盘根目录、或者那里写不进去：返回 None。"""
+    folder = sibling_data_dir(exe_dir)
+    if folder is None:
+        return None
     if folder.is_dir():
         return folder
     try:
@@ -70,10 +81,11 @@ def default_data_dir(exe_dir=EXE_DIR):
         return None
 
 
-def resolve_data_dir(environ=None, frozen=FROZEN, exe_dir=EXE_DIR, local_dir=LOCAL_DIR, app_dir=APP_DIR):
+def resolve_data_dir(environ=None, frozen=FROZEN, exe_dir=EXE_DIR, local_dir=LOCAL_DIR, app_dir=APP_DIR, create=True):
     """数据文件夹在哪里，返回 (文件夹, 来源)。来源："env" 环境变量 / "project" 用源码运行 / "program" 程序旁边的
     data_location.txt / "pointer" 指路文件 / "legacy" C 盘旧的默认位置（有数据，等着搬）/ "default" 程序旁边的
-    Evo Tracker Data / "local" 程序旁边用不了，只好用 C 盘。参数都是测试时替换用的。"""
+    Evo Tracker Data / "local" 程序旁边用不了，只好用 C 盘。create=False：只看不建（看别的 Evo.exe 用哪份数据时，
+    见 autostart.py）。其余参数都是测试时替换用的。"""
     environ = os.environ if environ is None else environ
     if environ.get("EVO_DATA_DIR"):
         return Path(environ["EVO_DATA_DIR"]).resolve(), "env"
@@ -82,12 +94,15 @@ def resolve_data_dir(environ=None, frozen=FROZEN, exe_dir=EXE_DIR, local_dir=LOC
     found = read_pointer(Path(exe_dir) / POINTER_NAME)
     if found is not None:
         return found, "program"
+    sibling = sibling_data_dir(exe_dir)
+    if sibling is not None and has_data(sibling):
+        return sibling, "default"
     found = read_pointer(Path(local_dir) / POINTER_NAME)
     if found is not None and found.is_dir():
         return found, "pointer"
     if has_data(local_dir):
         return Path(local_dir), "legacy"
-    folder = default_data_dir(exe_dir)
+    folder = default_data_dir(exe_dir) if create else sibling
     return (folder, "default") if folder is not None else (Path(local_dir), "local")
 
 
