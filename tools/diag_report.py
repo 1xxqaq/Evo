@@ -39,8 +39,8 @@ def read_image(zf, name):
 def aspect_of(info):
     """按玩家的设置定游戏画面比例：(宽高比或 None, 说明)。None = 和截图一样。"""
     picked = info.get("Evo", {}).get("设置", {}).get(game_aspect.SETTING_KEY, game_aspect.AUTO)
-    if picked in game_aspect.ASPECTS:
-        return game_aspect.ASPECTS[picked], f"玩家在 Evo 设置页选的 {picked}"
+    if picked in game_aspect.CHOICES:
+        return game_aspect.CHOICES[picked], f"玩家在 Evo 设置页选的 {picked}"
     video = info.get("Apex", {}).get("视频设置")
     if isinstance(video, dict) and video.get("全屏") == "1":
         try:

@@ -222,5 +222,18 @@ db.db.prepare("DELETE FROM summary WHERE name = 'v1'").run();
 const fixed = JSON.stringify({ ...JSON.parse(await (await worker.fetch(new Request("https://stats.test/v1/summary"), env, {})).text()), made_at: null });
 check(fixed === (await reference()), "换掉以后的汇总和从头建的一字不差");
 
+// ---------- 日活里的画面比例：设置页能选的（Evo 的 game_aspect.CHOICES）都收，不认识的整份回 400 ----------
+// 2026-11-30：0.7.6 起设置页能选 5:4、下一版加 21:9，以前服务器只认 auto / 16:9 / 16:10 / 4:3，选了的玩家整份被拒
+async function pingWith(aspect) {
+  return (await worker.fetch(new Request("https://stats.test/v1/report", {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ id: ids[0], version: "0.7.7", ping: { day: "2026-11-30", aspect } }),
+  }), { DB: new FakeD1() }, {})).status;
+}
+const aspects = {};
+for (const a of ["auto", "16:9", "16:10", "4:3", "5:4", "21:9", "32:9"]) aspects[a] = await pingWith(a);
+check(Object.entries(aspects).every(([a, code]) => (a === "32:9" ? code === 400 : code === 200)),
+      `日活里设置页的画面比例：5:4、21:9 也收，不认识的（32:9）回 400（${JSON.stringify(aspects)}）`);
+
 console.log(failed ? `\n${failed} 项不通过` : "\n全部通过");
 process.exit(failed ? 1 : 0);

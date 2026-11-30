@@ -2,7 +2,7 @@
 
 截图的尺寸只说明显示器的比例：DX12 全屏用拉伸分辨率（如启动项 -w 2560 -h 1600）时，游戏按 16:10 摆界面，
 再压扁成显示器的 2560×1440，截图看起来还是 16:9。所以要另外知道游戏自己用的分辨率（2026-10-20 用户决定）：
-- 设置页"游戏画面比例"（settings.json 里的 game_aspect）：自动检测（默认）/ 16:9 / 16:10 / 4:3 / 5:4
+- 设置页"游戏画面比例"（settings.json 里的 game_aspect）：自动检测（默认）/ 16:9 / 16:10 / 4:3 / 5:4 / 21:9
   （5:4 是 2026-11-29 加的：网友 16:10 显示器上选 1280×1024 这类 5:4 分辨率拉伸铺满，界面照样按宽度缩放）
 - 自动检测：读 Apex 自己的视频设置文件（存档文件夹里的 Respawn\\Apex\\local\\videoconfig.txt，只读不改，原则 1 的例外）。
   全屏时用里面的分辨率（setting.defaultres × setting.defaultresheight）。2026-10-20 实测：DX12 全屏时文件里是
@@ -13,7 +13,7 @@
 
 21:9（2026-11-30 网友的 3440×1440 截图）：截图本身就是游戏画面的比例（3440×1440、2560×1080、3840×1600 都算 21:9，
 各用自己的比例换算），视频设置文件里的全屏分辨率、看游戏画面认（截图本身的比例总在比的几种里）都照常用，
-界面怎么摆见 layout.py。设置页还不能手动选 21:9。
+界面怎么摆见 layout.py。设置页手动选 21:9 时按 64:27 换算（CHOICES）。
 
 黑边（2026-11-30 网友 1920×1440 的截图：4:3 的分辨率、没加去黑边的启动项，Apex 自己在上下加黑边，中间是 16:10 的画面）：
 记录程序每秒看一眼截图上下是不是纯黑（find_bars，规则在 config/aspect.json），连着几次一样才换（BarWatch），
@@ -40,7 +40,11 @@ import layout
 
 SETTING_KEY = "game_aspect"
 AUTO = "auto"
-ASPECTS = {"16:9": 16 / 9, "16:10": 16 / 10, "4:3": 4 / 3, "5:4": 5 / 4}  # 设置页能选的，也是看游戏画面认时比的几种
+ASPECTS = {"16:9": 16 / 9, "16:10": 16 / 10, "4:3": 4 / 3, "5:4": 5 / 4}  # 看游戏画面认时比的几种（也都能在设置页选）
+# 设置页能选的：上面几种加 21:9（2026-11-30 用户要的）。21:9 的分辨率比例不一样（3440×1440 是 2.39、2560×1080 是 2.37），
+# 手动选了按 64:27（2.37）换算：和截图差不到 2%，贴左右边的界面也只差一两个像素。看游戏画面认时不比它
+# （21:9 的显示器上截图本身就是 21:9，截图的比例总在比的几种里）
+CHOICES = {**ASPECTS, "21:9": 64 / 27}
 CHECK_SECONDS = 5  # 记录程序每隔几秒看一眼设置和视频设置文件
 GUESS_SECONDS = 1.0  # 看游戏画面认比例时每隔几秒认一次（每次 40–90 毫秒；认出来就不再认）
 GUESS_VOTES = 3  # 同一种比例认出这么多次才算数
@@ -77,7 +81,7 @@ VIDEO_CONFIG = (Path(os.environ["EVO_VIDEOCONFIG"]) if os.environ.get("EVO_VIDEO
 
 def name(aspect):
     """宽高比 → "16:10" 这样的写法（不是常见的几种就写成 "1.85:1"）。"""
-    for label, value in ASPECTS.items():
+    for label, value in CHOICES.items():
         if abs(aspect - value) < layout.SAME_ASPECT:
             return label
     if WIDE[1] <= aspect <= WIDE[2]:
@@ -120,18 +124,18 @@ def from_video_config(path=None):
 
 
 def choice():
-    """设置页选的：AUTO 或 ASPECTS 里的一个。"""
+    """设置页选的：AUTO 或 CHOICES 里的一个。"""
     import app_settings
 
     value = app_settings.get(SETTING_KEY, AUTO)
-    return value if value in ASPECTS else AUTO
+    return value if value in CHOICES else AUTO
 
 
 def current(path=None):
     """现在该用的宽高比和说明：(宽高比或 None, 说明)。"""
     picked = choice()
     if picked != AUTO:
-        return ASPECTS[picked], f"设置页手动选的 {picked}"
+        return CHOICES[picked], f"设置页手动选的 {picked}"
     aspect, why = from_video_config(path)
     return aspect, f"自动检测（{why}）"
 
@@ -330,7 +334,7 @@ class AspectWatcher:
         self.state = state
         self.guessing = None
         if self.fixed:
-            aspect, why = ASPECTS[self.fixed], f"测试时指定的 {self.fixed}"
+            aspect, why = CHOICES[self.fixed], f"测试时指定的 {self.fixed}"
         else:
             aspect, why = current(self.path)
         if aspect is None and self.guess is not None:

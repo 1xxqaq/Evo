@@ -1670,7 +1670,7 @@ def aspect_view():
     found, why = game_aspect.from_video_config()
     if found is None:
         why = f"{why}，{game_aspect.GUESS_HINT}（对局中左下角的传奇、大厅等画面）"
-    return {"choice": game_aspect.choice(), "auto": game_aspect.AUTO, "options": list(game_aspect.ASPECTS),
+    return {"choice": game_aspect.choice(), "auto": game_aspect.AUTO, "options": list(game_aspect.CHOICES),
             "detected": game_aspect.name(found) if found else None, "why": why}
 
 
@@ -1723,9 +1723,9 @@ def data_move_progress():
 
 @app.post("/settings/game-aspect")
 def game_aspect_setting():
-    """"游戏画面比例"：自动检测 / 16:9 / 16:10 / 4:3 / 5:4（game_aspect.ASPECTS）。记录程序每隔几秒看一眼设置，所以几秒内生效。"""
+    """"游戏画面比例"：自动检测 / 16:9 / 16:10 / 4:3 / 5:4 / 21:9（game_aspect.CHOICES）。记录程序每隔几秒看一眼设置，所以几秒内生效。"""
     value = request.form.get("aspect")
-    if value != game_aspect.AUTO and value not in game_aspect.ASPECTS:
+    if value != game_aspect.AUTO and value not in game_aspect.CHOICES:
         abort(400)
     app_settings.set_value(game_aspect.SETTING_KEY, value)
     if autosave():

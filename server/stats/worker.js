@@ -34,7 +34,7 @@ const KEY = /^[0-9a-f]{20}$/;
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 const SIZE = /^\d{2,5}x\d{2,5}$/;
 const GAME_MODES = new Set(["fullscreen", "borderless", "windowed"]);
-const ASPECTS = new Set(["auto", "16:9", "16:10", "4:3"]);
+const ASPECTS = new Set(["auto", "16:9", "16:10", "4:3", "5:4", "21:9"]);  // 设置页能选的（Evo 的 game_aspect.CHOICES）
 // 范围放得比游戏里可能的宽：只挡明显的乱数据，不误删少见的真实数据
 const NUMBERS = { placement: [1, 99], kills: [0, 999], assists: [0, 999], knockdowns: [0, 999], damage: [0, 999999],
                   rp_delta: [-9999, 9999] };

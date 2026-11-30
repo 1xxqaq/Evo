@@ -28,7 +28,7 @@ import cv2
 import numpy as np
 
 import game_lang
-from game_aspect import ASPECTS
+from game_aspect import CHOICES
 from layout import cut, set_game_aspect
 from ocr import load_config, load_image
 from player_name import pick_name
@@ -214,10 +214,10 @@ def main():
     parser.add_argument("--lang", choices=game_lang.languages(), default=game_lang.DEFAULT,
                         help="游戏语言（默认简体中文 zh-CN）")
     parser.add_argument("--save-template", action="store_true", help="从第一张截图生成\"数据页\"的参照图（两个角各一张）")
-    parser.add_argument("--aspect", choices=tuple(ASPECTS), help="游戏画面的比例（不写 = 和截图一样）")
+    parser.add_argument("--aspect", choices=tuple(CHOICES), help="游戏画面的比例（不写 = 和截图一样）")
     args = parser.parse_args()
     if args.aspect:
-        set_game_aspect(ASPECTS[args.aspect])
+        set_game_aspect(CHOICES[args.aspect])
     cfg = load_config(CONFIG_NAME, args.lang)
     if args.save_template:
         for name in cfg["detect"]["screens"]:

@@ -325,7 +325,11 @@ def panel_checks():
     out["选 4:3 保存：记进设置，页面上选中 4:3，顶部提示"] = (
         app_settings.get(game_aspect.SETTING_KEY) == "4:3" and '<option value="4:3" selected>' in saved.get_data(as_text=True)
         and "游戏画面比例已改成" in saved.get_data(as_text=True))
-    out["不认识的值（21:9）：拒绝"] = client.post("/settings/game-aspect", data={"token": token, "aspect": "21:9"}).status_code == 400
+    out["不认识的值（32:9）：拒绝"] = client.post("/settings/game-aspect", data={"token": token, "aspect": "32:9"}).status_code == 400
+    wide = client.post("/settings/game-aspect", data={"token": token, "aspect": "21:9"}, follow_redirects=True)
+    out["21:9（2026-11-30 加的）：下拉框里有、能选，按 64:27 换算"] = (
+        app_settings.get(game_aspect.SETTING_KEY) == "21:9" and '<option value="21:9" selected>' in wide.get_data(as_text=True)
+        and game_aspect.current()[0] == 64 / 27 and game_aspect.name(64 / 27) == "21:9")
     five = client.post("/settings/game-aspect", data={"token": token, "aspect": "5:4"}, follow_redirects=True)
     write_video_config(1, 1280, 1024)
     detected = client.get("/settings").get_data(as_text=True)

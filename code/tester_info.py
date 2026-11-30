@@ -16,7 +16,7 @@ from ctypes import wintypes
 from pathlib import Path
 
 from capture import GPU_PREF_NAMES, gpu_preference
-from game_aspect import ASPECTS, AUTO, SETTING_KEY, from_video_config, read_video_config
+from game_aspect import AUTO, CHOICES, SETTING_KEY, from_video_config, read_video_config
 from game_detect import GAME_PROCESSES, processes
 
 # 可能盖住游戏画面、或者也在截屏的软件（只比对这几个进程名，不记别的进程）
@@ -333,8 +333,8 @@ def game_aspect_guess(evo_dirs, video_path=None):
     Evo 设置页手动选的 → Apex 视频设置（全屏时）→ 和截图一样（Evo 的记录程序这时看游戏画面认，测试工具不认）。
     Evo 的设置直接读 settings.json（不 import app_settings）。"""
     picked = evo_settings(evo_dirs[0][0]).get(SETTING_KEY, AUTO) if evo_dirs else AUTO
-    if picked in ASPECTS:
-        return ASPECTS[picked], f"Evo 设置页手动选的 {picked}"
+    if picked in CHOICES:
+        return CHOICES[picked], f"Evo 设置页手动选的 {picked}"
     aspect, why = from_video_config(video_path)
     return aspect, why if aspect else f"{why}，按截图的比例"
 
