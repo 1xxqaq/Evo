@@ -42,6 +42,7 @@ from fake_game import report  # 要在项目代码之前导入（设置临时数
 
 import app_settings
 import panel_app
+import obs_engine
 import panel_recordings
 import recorder
 import storage
@@ -394,15 +395,9 @@ def bulk_delete_checks(client, token, base):
 def main():
     print("录像页（列表、播放、删除、批量删除、战绩页的看录像按钮；设置页的\"录像\"一栏）")
     real_border = recorder.window_capture_has_border
-    win10 = {}
     try:
-        recorder.window_capture_has_border = lambda build=None: True
-        win10 = {"sources": panel_recordings.check_sources()}
-        recorder.window_capture_has_border = lambda build=None: False  # 下面照 Windows 11 写（检测用抓屏）；在 Windows 10 上跑也一样
-        win10["win11"] = panel_recordings.check_sources()
-        extra = {f"Windows 10（2026-11-29）：检测编码器从桌面复制开始，不抓 Windows Graphics Capture 的屏幕（会闪一下黄框）（{win10['sources']}）":
-                 win10["sources"] == ("desktop", panel_recordings.CHECK_SOURCES[-1]) and win10["win11"] == panel_recordings.CHECK_SOURCES}
-        return checks(extra)
+        recorder.window_capture_has_border = lambda build=None: False  # 下面照 Windows 11 写；在 Windows 10 上跑也一样
+        return checks()
     finally:
         recorder.window_capture_has_border = real_border  # 全部测试在同一个临时数据文件夹里跑：留下录像、开着录像，后面几组的导航会多出"录像"
         app_settings.set_value("recording_dir", None)
@@ -429,68 +424,86 @@ def note(client, path, data, token):
     return box, (f"{found[0][0]}:{found[0][1]}" if found else "")
 
 
-class FakeMic(threading.Thread):
-    """假的麦克风（测试麦克风用）：录的时候 level 是 0.5，stop() 时写一段 0.2 秒的 WAV；error 不为空就是用不了。"""
+class FakeMicCheck(threading.Thread):
+    """假的内置 OBS 测试麦克风（obs_engine.MicCheck 的样子）：先 starting 0.15 秒（OBS 在启动），再 recording（音量 0.5），
+    录完写一个小文件当录好的 MP4；error_next 不为空就在启动时出错。"""
     error_next = None
 
-    def __init__(self, source, wav_path, meter=False):
+    def __init__(self, obs_dir, folder, seconds):
         super().__init__(daemon=True)
-        self.source, self.wav_path, self.meter = source, Path(wav_path), meter
-        self.ready, self.level, self.error = threading.Event(), 0.0, FakeMic.error_next
-        self._stop = threading.Event()
+        self.folder, self.seconds = Path(folder), seconds
+        self.state, self.error, self.path, self.until = "starting", None, None, None
+
+    def status(self):
+        if self.state == "recording":
+            return {"state": "recording", "left": max(0.0, round(self.until - time.monotonic(), 1)), "level": 0.5}
+        if self.state == "error":
+            return {"state": "error", "error": self.error}
+        return {"state": self.state}
 
     def run(self):
-        self.ready.set()
-        if self.error:
+        time.sleep(0.15)
+        if FakeMicCheck.error_next:
+            self.error, self.state = FakeMicCheck.error_next, "error"
             return
-        self.level = 0.5
-        self._stop.wait(5)
-        with wave.open(str(self.wav_path), "wb") as w:
-            w.setnchannels(2)
-            w.setsampwidth(2)
-            w.setframerate(48000)
-            w.writeframes(b"\x00\x10" * 2 * 9600)
-
-    def stop(self):
-        self._stop.set()
+        self.until = time.monotonic() + self.seconds
+        self.state = "recording"
+        time.sleep(self.seconds)
+        self.folder.mkdir(parents=True, exist_ok=True)
+        self.path = self.folder / "2026-11-30 21-00-00.mp4"
+        self.path.write_bytes(b"\x00\x00\x00\x18ftypmp42" + b"\x00" * 100)
+        self.state = "done"
 
 
 def mic_test_checks(client, token):
-    """设置页的"测试麦克风"（假的麦克风，测试只录 0.3 秒）。"""
+    """设置页的"测试麦克风"（2026-11-30 改成用内置 OBS 录；假的 MicCheck，测试只录 0.3 秒）。"""
     out = {}
-    real = panel_recordings.MIC_FACTORY, panel_recordings.MIC_TEST_SECONDS
-    panel_recordings.MIC_FACTORY, panel_recordings.MIC_TEST_SECONDS = FakeMic, 0.3
+    real = panel_recordings.MIC_CHECK, panel_recordings.MIC_TEST_SECONDS
+    panel_recordings.MIC_CHECK, panel_recordings.MIC_TEST_SECONDS = FakeMicCheck, 0.3
     try:
         started = client.post("/settings/recording/mic-test", data={"token": token}).get_json()
-        during = client.get("/settings/recording/mic-test").get_json()
+        preparing = client.get("/settings/recording/mic-test").get_json()
         again = client.post("/settings/recording/mic-test", data={"token": token}).get_json()
-        time.sleep(0.6)
+        time.sleep(0.25)
+        during = client.get("/settings/recording/mic-test").get_json()
+        time.sleep(0.5)
         after = client.get("/settings/recording/mic-test").get_json()
-        audio = client.get("/settings/recording/mic-test.wav")
-        out[f"测试麦克风：开始（{started}）、录的时候有音量和剩几秒（{during}）、正在录时再点不行（{again}）"] = (
-            started.get("ok") is True and during.get("state") == "recording" and during.get("level") == 0.5
-            and 0 <= during.get("left", -1) <= 0.3 and again.get("ok") is False and "正在录" in again.get("error", ""))
-        out[f"测试麦克风：录完是 done（{after}），取得回那段 WAV（{audio.status_code}，{audio.mimetype}）"] = (
-            after.get("state") == "done" and audio.status_code == 200 and audio.mimetype == "audio/wav"
-            and audio.data[:4] == b"RIFF")
-        # 上一段还被占着（像页面正在放、这个回答还没关）时再测一次：每次一个新文件，照样能测
+        audio = client.get("/settings/recording/mic-test-audio")
+        out[f"测试麦克风：开始（{started}）、内置 OBS 启动时是'正在准备'（{preparing}）、录的时候有音量和剩几秒（{during}）、"
+            f"正在录时再点不行（{again}）"] = (
+            started.get("ok") is True and preparing.get("state") == "starting" and during.get("state") == "recording"
+            and during.get("level") == 0.5 and 0 <= during.get("left", -1) <= 0.3 and again.get("ok") is False
+            and "正在录" in again.get("error", ""))
+        out[f"测试麦克风：录完是 done（{after}），取得回那段录音（内置 OBS 录的 MP4，{audio.status_code}，{audio.mimetype}）"] = (
+            after.get("state") == "done" and audio.status_code == 200 and audio.mimetype == "audio/mp4"
+            and audio.data[4:8] == b"ftyp")
+        # 上一段还被占着（像页面正在放、这个回答还没关）时再测一次：每次一个新文件夹，照样能测
         second = client.post("/settings/recording/mic-test", data={"token": token}).get_json()
-        time.sleep(0.6)
+        time.sleep(0.8)
         second_done = client.get("/settings/recording/mic-test").get_json()
         audio.close()
         out[f"上一段录音还被占着时再测一次也行（{second}，{second_done}）"] = (
             second.get("ok") is True and second_done.get("state") == "done")
-        FakeMic.error_next = "找不到麦克风"
+        FakeMicCheck.error_next = "内置 OBS 打不开（拒绝访问。）"
         broken = client.post("/settings/recording/mic-test", data={"token": token}).get_json()
-        none_now = client.get("/settings/recording/mic-test.wav").status_code
-        out[f"麦克风用不了：说原因（{broken}），也取不到录音（{none_now}）"] = (
-            broken.get("ok") is False and "找不到麦克风" in broken.get("error", "") and none_now == 404)
+        time.sleep(0.3)
+        broken_now = client.get("/settings/recording/mic-test").get_json()
+        none_now = client.get("/settings/recording/mic-test-audio").status_code
+        out[f"测试不了：开始以后状态里说原因（{broken_now}），也取不到录音（{none_now}）"] = (
+            broken.get("ok") is True and broken_now.get("state") == "error" and "打不开" in broken_now.get("error", "")
+            and none_now == 404)
+        real_dir = panel_recordings._obs_dir
+        panel_recordings._obs_dir = lambda: None
+        try:
+            no_obs = client.post("/settings/recording/mic-test", data={"token": token}).get_json()
+        finally:
+            panel_recordings._obs_dir = real_dir
+        out[f"没有内置 OBS：开始不了，说原因（{no_obs}）"] = no_obs.get("ok") is False and "内置的 OBS" in no_obs.get("error", "")
         nobody = client.post("/settings/recording/mic-test").status_code
         out["没有口令不让开始测试"] = nobody != 200
     finally:
-        FakeMic.error_next = None
-        panel_recordings.MIC_FACTORY, panel_recordings.MIC_TEST_SECONDS = real
-        panel_recordings.mic_test.error = None
+        FakeMicCheck.error_next = None
+        panel_recordings.MIC_CHECK, panel_recordings.MIC_TEST_SECONDS = real
     return out
 
 
@@ -570,18 +583,17 @@ def highlight_settings_checks(client, token):
 def settings_checks(client, token, base):
     """设置页的"录像"一栏。base：现在的录像文件夹（里面有一个录像）。"""
     out = {}
-    real_find, real_pick, real_grab = recorder.find_ffmpeg, recorder.pick_encoder, recorder.capture_size
+    real_find, real_probe, real_dir = recorder.find_ffmpeg, obs_engine.probe, panel_recordings._obs_dir
     ffmpeg = {"path": None}
     recorder.find_ffmpeg = lambda *_, **__: ffmpeg["path"]
-    recorder.capture_size = fake_grab
+    panel_recordings._obs_dir = lambda: FAKE_OBS
+    machine = {"encoders": ["obs_nvenc_h264_tex", "obs_x264"]}  # 这台电脑：NVIDIA，编得了 H.264、编不了 AV1
     tried = []
-    sources = []
 
-    def fake_pick(path, options, rules, hwnd=None):  # 这台电脑：NVIDIA，编得了 H.264、编不了 AV1
-        tried.append(options.codec)
-        sources.append(options.source)
-        return {"h264": "h264_nvenc"}.get(options.codec)
-    recorder.pick_encoder = fake_pick
+    def fake_probe(obs_dir, log=print, timeout=None, fresh=False):
+        tried.append(fresh)
+        return {"encoders": list(machine["encoders"]), "driver": None, "started": True}
+    obs_engine.probe = fake_probe
     try:
         app_settings.set_value("recording_enabled", False)
         app_settings.set_value(panel_recordings.CHECK_KEY, None)
@@ -601,17 +613,17 @@ def settings_checks(client, token, base):
         ffmpeg["path"] = "ffmpeg.exe"
         box, said = note(client, "/settings/recording", {"on": "1"}, token)
         check = app_settings.get(panel_recordings.CHECK_KEY) or {}
-        out[f"有 ffmpeg 时显示这一栏，标着\"实验\"；打开：用抓屏画面（不是内存里的测试画面，{set(sources)}）检测了编码器、记住了；"
+        out[f"有 ffmpeg 时显示这一栏，标着\"实验\"；打开：问内置 OBS 检测了编码器（重新探了 {tried}）、记住了；"
             f"写着用 NVIDIA 显卡；显示画质、上限、位置（{said}）"] = (
             app_settings.get("recording_enabled") is True and said == "status:已开启" and ">实验<" in box
-            and check == {"ffmpeg": "ffmpeg.exe", "version": panel_recordings.CHECK_VERSION, "source": "screen", "why": None,
-                          "h264": "h264_nvenc", "av1": None} and set(sources) == {"screen"}
-            and "重新检测" not in box
+            and check == {"obs": str(FAKE_OBS), "version": panel_recordings.CHECK_VERSION,
+                          "encoders": ["obs_nvenc_h264_tex", "obs_x264"], "why": None, "h264": "obs_nvenc_h264_tex", "av1": None}
+            and tried == [True] and "重新检测" not in box
             and "NVIDIA 显卡" in box and 'aria-checked="true"' in box and 'id="rec-size"' in box
             and "硬盘上限" in box and "保存位置" in box)
         tried.clear()
         client.get("/settings")
-        out["记住了就不再检测（打开设置页不跑 ffmpeg）"] = tried == []
+        out["记住了就不再检测（打开设置页不启动内置 OBS）"] = tried == []
         win11_box = box
         recorder.window_capture_has_border = lambda build=None: True
         try:
@@ -706,16 +718,15 @@ def settings_checks(client, token, base):
         _, said = note(client, "/settings/recording/quality", {**good, "codec": "hevc"}, token)
         out[f"配置里没有的编码格式（hevc）：不保存（{said}）"] = (
             said.startswith("alert:没保存：选项不对") and app_settings.get("recording_codec") == "h264")
-        # 加回 AV1 以前检测的结果里没有 AV1：打开设置页时重新检测一次；这台电脑编得了 AV1 时能选、保存
-        recorder.pick_encoder = lambda path, options, rules, hwnd=None: (
-            tried.append(options.codec) or {"h264": "h264_nvenc", "av1": "av1_nvenc"}.get(options.codec))
-        app_settings.set_value(panel_recordings.CHECK_KEY, {"ffmpeg": "ffmpeg.exe", "h264": "h264_nvenc"})
+        # 以前（Evo 自己用 ffmpeg 录时）检测的结果不算：打开设置页时重新检测一次；这台电脑编得了 AV1 时能选、保存
+        machine["encoders"] = ["obs_nvenc_av1_tex", "obs_nvenc_h264_tex", "obs_x264"]
+        app_settings.set_value(panel_recordings.CHECK_KEY, {"ffmpeg": "ffmpeg.exe", "version": 3, "h264": "h264_nvenc", "av1": None})
         tried.clear()
         box = section(client.get("/settings").get_data(as_text=True))
         codec = re.findall(r'<option value="av1"[^>]*>[^<]*</option>', box)
         why = re.findall(r'id="rec-codec-why">([^<]*)<', box)
-        out[f"以前检测的结果里没有 AV1：打开设置页重新检测（试了 {tried}），编得了 AV1 就能选（{codec}），不写原因"] = (
-            "av1" in tried and (app_settings.get(panel_recordings.CHECK_KEY) or {}).get("av1") == "av1_nvenc"
+        out[f"以前用 ffmpeg 检测的结果不算：打开设置页问内置 OBS 重新检测（{tried}），编得了 AV1 就能选（{codec}），不写原因"] = (
+            tried == [True] and (app_settings.get(panel_recordings.CHECK_KEY) or {}).get("av1") == "obs_nvenc_av1_tex"
             and len(codec) == 1 and "disabled" not in codec[0] and why == [""])
         box, said = note(client, "/settings/recording/quality", {**good, "codec": "av1"}, token)
         want = panel_recordings.estimate(recorder.load_rules(), (1920, 1080), "720p", 30, "small", "av1", panel_recordings.limit_gb())
@@ -723,9 +734,10 @@ def settings_checks(client, token, base):
             said.startswith("status:保存了") and app_settings.get("recording_codec") == "av1"
             and '<option value="av1" selected>AV1' in box and want in box)
         note(client, "/settings/recording/quality", good, token)  # 改回 H.264
-        recorder.pick_encoder = fake_pick
-        app_settings.set_value(panel_recordings.CHECK_KEY, {"ffmpeg": "ffmpeg.exe", "version": panel_recordings.CHECK_VERSION,
-                                                            "h264": "h264_nvenc", "av1": None})
+        machine["encoders"] = ["obs_nvenc_h264_tex", "obs_x264"]
+        app_settings.set_value(panel_recordings.CHECK_KEY, {"obs": str(FAKE_OBS), "version": panel_recordings.CHECK_VERSION,
+                                                            "encoders": machine["encoders"], "why": None,
+                                                            "h264": "obs_nvenc_h264_tex", "av1": None})
         real_rules = recorder.load_rules
         one = {**real_rules(), "encoders": {"h264": real_rules()["encoders"]["h264"]}}
         recorder.load_rules = lambda: one  # 配置里只有一种时
@@ -804,46 +816,32 @@ def settings_checks(client, token, base):
         out[f"关掉：只剩开关，下面写'已关闭'（2026-11-29 用户改的说法，{said}）"] = (
             app_settings.get("recording_enabled") is False and said == "status:已关闭" and "rec-size" not in box)
     finally:
-        recorder.find_ffmpeg, recorder.pick_encoder, recorder.capture_size = real_find, real_pick, real_grab
+        recorder.find_ffmpeg, obs_engine.probe, panel_recordings._obs_dir = real_find, real_probe, real_dir
     return out
 
 
-def fake_grab(ffmpeg, options, rules, hwnd=None):
-    """假的抓画面：抓屏抓得到（2560×1440），别的抓法不用。"""
-    return ((2560, 1440), None) if options.source == "screen" else (None, "没试")
-
-
-# nvenc 说驱动太旧时 ffmpeg 的原话（ffmpeg 9.0.2 的 libavcodec/nvenc.c；后面还有一串"打不开编码器"之类跟着报的）
-NVENC_OLD_DRIVER = """[h264_nvenc @ 000001d2] Driver does not support the required nvenc API version. Required: 12.1 Found: 12.0
-[h264_nvenc @ 000001d2] The minimum required Nvidia driver for nvenc is 531.61 or newer
-[vost#0:0/h264_nvenc @ 000001d3] [enc:h264_nvenc @ 000001d4] Error while opening encoder - maybe incorrect parameters
-[fc#0 @ 000001d5] Error sending frames to consumers: Function not implemented
-[fc#0 @ 000001d5] Task finished with error code: -40 (Function not implemented)"""
-AMF_ON_NVIDIA = """[D3D11VA @ 0000026f] AMF failed to initialise on the given D3D11 device: 4.
-[h264_amf @ 0000026f] Failed to create derived AMF device context: No such device"""
+FAKE_OBS = Path("C:/假的/Evo/obs")  # 测试里假装内置 OBS 在这里（obs_engine.probe 也换成假的，不真的启动）
 
 
 def encoder_check_checks(client, token):
-    """设置页检测编码器（2026-11-28）：以前记着的结果作废；N 卡驱动太旧时写原因、放"重新检测"；重新检测通过了能打开。
-    这里换掉的是假 ffmpeg 的输出（recorder.run_ffmpeg），pick_encoder、encoder_errors 用真的。"""
+    """设置页检测编码器（2026-11-30 改成问内置 OBS，obs_engine.probe 换成假的）：以前用 ffmpeg 检测记着的结果作废；
+    N 卡驱动太旧时（OBS 的日志里写着）写原因、放"重新检测"；重新检测通过了能打开；没有内置 OBS、OBS 启动不了时说清楚。"""
     out = {}
-    real_find, real_grab, real_run = recorder.find_ffmpeg, recorder.capture_size, recorder.run_ffmpeg
+    real_find, real_probe, real_dir = recorder.find_ffmpeg, obs_engine.probe, panel_recordings._obs_dir
     recorder.find_ffmpeg = lambda *_, **__: "ffmpeg.exe"
-    recorder.capture_size = fake_grab
-    machine = {"driver_ok": False}
-    graphs = []
+    panel_recordings._obs_dir = lambda: FAKE_OBS
+    machine = {"driver_ok": False, "started": True}
+    asked = []
 
-    def fake_run(ffmpeg, args, timeout=30, cwd=None):  # N 卡（驱动新不新看 machine）+ 锐龙核显，画面在 N 卡上
-        graph = args[args.index("-filter_complex") + 1]
-        encoder = args[args.index("-c:v") + 1]
-        graphs.append(graph)
-        if encoder.endswith("_nvenc"):
-            return (0, "") if machine["driver_ok"] else (1, NVENC_OLD_DRIVER)
-        if encoder.endswith("_amf") and graph.startswith("color="):  # 内存里的测试画面：AMD 核显编得了（以前就是这样误判的）
-            return 0, ""
-        return 1, AMF_ON_NVIDIA if encoder.endswith("_amf") else "[h264_qsv @ 01] Error creating a MFX session: -9."
-    recorder.run_ffmpeg = fake_run
-    # 检测的结果要写进 evo.log（2026-11-29：以前写进 Flask 的 logger，安装版里看不到）：接住 "evo" 这个 logger 写的
+    def fake_probe(obs_dir, log=print, timeout=None, fresh=False):  # N 卡（驱动新不新看 machine）+ 锐龙核显
+        asked.append(fresh)
+        if not machine["started"]:
+            return {"encoders": [], "driver": None, "started": False}
+        if machine["driver_ok"]:
+            return {"encoders": ["obs_nvenc_av1_tex", "obs_nvenc_h264_tex", "h264_texture_amf", "obs_x264"],
+                    "driver": None, "started": True}
+        return {"encoders": ["obs_x264"], "driver": "570.0", "started": True}  # 驱动太旧：OBS 不列 N 卡的编码器
+    obs_engine.probe = fake_probe
     evo_log, lines = logging.getLogger("evo"), []
     catcher = logging.Handler()
     catcher.emit = lambda record: lines.append((record.levelname, record.getMessage()))
@@ -852,58 +850,58 @@ def encoder_check_checks(client, token):
     evo_log.setLevel(logging.INFO)
     try:
         app_settings.set_value("recording_enabled", False)
-        # 2026-11-28 以前用内存画面检测、把 N 卡说成 AMD 的结果：不算（没开录像时打开设置页不跑 ffmpeg）
-        app_settings.set_value(panel_recordings.CHECK_KEY, {"ffmpeg": "ffmpeg.exe", "h264": "h264_amf", "av1": None})
+        # 以前 Evo 自己用 ffmpeg 检测记下的（version 3，还有 2026-11-28 以前把 N 卡说成 AMD 的）：不算，没开录像时也不检测
+        app_settings.set_value(panel_recordings.CHECK_KEY, {"ffmpeg": "ffmpeg.exe", "version": 3, "h264": "h264_amf", "av1": None})
         box = section(client.get("/settings").get_data(as_text=True))
-        out["以前（没有 version）记着的\"AMD\"不算：设置页不写用 AMD 显卡、开关能点"] = (
-            "AMD" not in box and graphs == [] and "rec-blocked" not in box)
+        out["以前用 ffmpeg 检测记着的\"AMD\"不算：设置页不写用 AMD 显卡、开关能点、没开录像时不启动内置 OBS"] = (
+            "AMD" not in box and asked == [] and "rec-blocked" not in box)
         box, said = note(client, "/settings/recording", {"on": "1"}, token)
         check = app_settings.get(panel_recordings.CHECK_KEY) or {}
-        tried_on = {g.split("=")[0] for g in graphs}
-        out[f"打开：用抓屏画面检测（{tried_on}，重复成 20 帧），N 卡驱动太旧、AMD 核显用不了 N 卡上的画面 → 打不开，"
-            f"不再说成 AMD（{said}）"] = (
-            said == "alert:无法开启：NVIDIA 显卡驱动太旧，请更新至 531.61 以上，更新以后请点击重新检测"
-            and app_settings.get("recording_enabled") is not True and check.get("h264") is None
-            and tried_on == {"gfxcapture"} and all("loop=loop=19:size=1" in g for g in graphs))
+        out[f"打开：问内置 OBS，N 卡驱动太旧（OBS 要 570 以上）→ 打不开，说要更新驱动（{said}）"] = (
+            said == "alert:无法开启：NVIDIA 显卡驱动太旧，请更新至 570.0 以上，更新以后请点击重新检测"
+            and app_settings.get("recording_enabled") is not True and check.get("h264") is None and asked == [True])
         said_log = lines[-1] if lines else ("", "")
-        out[f"检测不过：evo.log 里写一行，有用的画面和大小、原因、ffmpeg 的原话（{said_log}）"] = (
-            said_log[0] == "WARNING" and "用的画面：screen 2560×1440" in said_log[1]
-            and "NVIDIA 显卡驱动太旧，要 531.61 以上" in said_log[1]
-            and "minimum required Nvidia driver for nvenc is 531.61" in said_log[1] and "@ 0000" not in said_log[1])
+        out[f"检测不过：evo.log 里写一行，原因和 OBS 列出的编码器（{said_log}）"] = (
+            said_log[0] == "WARNING" and "内置 OBS" in said_log[1] and "570.0" in said_log[1] and "obs_x264" in said_log[1])
         blocked = re.findall(r'id="rec-blocked">([^<]*)<', box)
         switch = re.findall(r'<button type="submit" class="switch"[^>]*aria-labelledby="rec-name"[^>]*>', box)
         out[f"开关下面写原因（{blocked}），开关不能点，下面有\"重新检测\"按钮（点了显示\"正在检测…\"）"] = (
-            blocked == ["NVIDIA 显卡驱动太旧，请更新至 531.61 以上，更新以后请点击重新检测"]
+            blocked == ["NVIDIA 显卡驱动太旧，请更新至 570.0 以上，更新以后请点击重新检测"]
             and bool(switch) and "disabled" in switch[0]
             and 'action="/settings/recording/recheck"' in box and 'data-busy="正在检测…"' in box and ">重新检测</button>" in box)
         box, said = note(client, "/settings/recording/recheck", {}, token)
         out[f"驱动还没更新就点重新检测：依旧无法使用（{said}），原因和按钮照旧"] = (
-            said == "alert:重新检测了一遍，依旧无法使用" and ">重新检测</button>" in box and "531.61" in box)
+            said == "alert:重新检测了一遍，依旧无法使用" and ">重新检测</button>" in box and "570.0" in box)
         machine["driver_ok"] = True  # 玩家更新了驱动
         box, said = note(client, "/settings/recording/recheck", {}, token)
         switch = re.findall(r'<button type="submit" class="switch"[^>]*aria-labelledby="rec-name"[^>]*>', box)
-        out[f"更新驱动以后点重新检测：通过，写着用 NVIDIA 显卡（{said}），原因、按钮不见了，开关能点"] = (
+        out[f"更新驱动以后点重新检测：通过，写着用 NVIDIA 显卡（不是核显的 AMD，{said}），原因、按钮不见了，开关能点"] = (
             said == "status:检测通过：这台电脑用 NVIDIA 显卡编码，现在可以正常录制"
-            and (app_settings.get(panel_recordings.CHECK_KEY) or {}).get("h264") == "h264_nvenc"
+            and (app_settings.get(panel_recordings.CHECK_KEY) or {}).get("h264") == "obs_nvenc_h264_tex"
             and "rec-blocked" not in box and "重新检测</button>" not in box and bool(switch) and "disabled" not in switch[0])
         said_log = lines[-1] if lines else ("", "")
         out[f"检测通过：evo.log 里也写一行，每种格式用哪个编码器（{said_log}）"] = said_log == (
-            "INFO", "录像：检测显卡硬件编码器（用的画面：screen 2560×1440）：H.264 用 h264_nvenc、AV1 用 av1_nvenc")
+            "INFO", "录像：检测显卡硬件编码器（内置 OBS）：H.264 用 obs_nvenc_h264_tex、AV1 用 obs_nvenc_av1_tex")
         _, said = note(client, "/settings/recording", {"on": "1"}, token)
         out[f"然后就能打开（{said}）"] = said == "status:已开启" and app_settings.get("recording_enabled") is True
-        # N 卡、AMD、Intel 都用不了、报错里没有认得出的原因：照旧的说法
-        recorder.run_ffmpeg = lambda ffmpeg, args, timeout=30, cwd=None: (1, AMF_ON_NVIDIA)
+        machine["started"] = False  # 内置 OBS 启动不了（被杀毒软件拦了之类）
         app_settings.set_value("recording_enabled", False)
         _, said = note(client, "/settings/recording", {"on": "1"}, token)
         box = section(client.get("/settings").get_data(as_text=True))
-        out[f"认不出原因时：照旧说没有能用的显卡硬件编码器（{said}），也有重新检测"] = (
-            said == "alert:无法开启：这台电脑上没有能用的显卡硬件编码器"
-            and panel_recordings.NO_ENCODER in box and ">重新检测</button>" in box)
+        out[f"内置 OBS 启动不了：说清楚（{said}），也有重新检测"] = (
+            said == "alert:无法开启：内置 OBS 启动不了，请重新安装 Evo 试试" and ">重新检测</button>" in box)
+        panel_recordings._obs_dir = lambda: None  # 安装包里没有内置 OBS（没装全）
+        app_settings.set_value("recording_enabled", True)
+        box = section(client.get("/settings").get_data(as_text=True))
+        app_settings.set_value("recording_enabled", False)
+        _, said = note(client, "/settings/recording", {"on": "1"}, token)
+        out[f"找不到内置 OBS：开着时写原因、没有重新检测（{re.findall(r'id="rec-blocked">([^<]*)<', box)}），打不开（{said}）"] = (
+            panel_recordings.NO_OBS in box and ">重新检测</button>" not in box and said == "alert:无法开启"
+            and app_settings.get("recording_enabled") is not True)
     finally:
         evo_log.removeHandler(catcher)
         evo_log.setLevel(old_level)
-        recorder.find_ffmpeg, recorder.capture_size, recorder.run_ffmpeg = real_find, real_grab, real_run
-        recorder.forget_encoders("ffmpeg.exe")
+        recorder.find_ffmpeg, obs_engine.probe, panel_recordings._obs_dir = real_find, real_probe, real_dir
         app_settings.set_value(panel_recordings.CHECK_KEY, None)
         app_settings.set_value("recording_enabled", False)
     return out

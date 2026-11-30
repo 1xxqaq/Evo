@@ -534,6 +534,11 @@ def record_checks(ffmpeg, tmp, codec="h264"):
     return out
 
 
+# 记录程序一开始会在后台探内置 OBS 的编码器、开录后收拾上次没录完的（obs_engine）：测试里换成什么都不做的
+QUIET_ENGINE = type("QuietEngine", (), {"warm_up": staticmethod(lambda log=print: None),
+                                        "recover_leftovers": staticmethod(lambda *a, **k: [])})()
+
+
 class FakeInMatch:
     """InMatchWatcher 里 match_recording 要看的那几项。"""
 
@@ -593,7 +598,8 @@ def match_checks(tmp):
     def make():
         FakeRecording.made, FakeRecording.fail = [], None
         return match_recording.MatchRecorder(logs.append, settings=lambda: dict(settings), data_dir=tmp,
-                                             factory=FakeRecording, clock=lambda: clock[0], find_pid=lambda: 4321)
+                                             factory=FakeRecording, clock=lambda: clock[0], find_pid=lambda: 4321,
+                                             engine=QUIET_ENGINE)
 
     def step(m, screen, im, seconds=0.3):
         clock[0] += seconds
@@ -1019,7 +1025,7 @@ def match_highlight_checks(tmp):
         """打一局：snips=True 时对局中击杀那一格变一次（回大厅才读）。返回 (MatchRecorder, 读之前剪了几次)。"""
         FakeRecording.made, FakeRecording.fail = [], None
         m = match_recording.MatchRecorder(logs.append, settings=lambda: dict(settings), data_dir=tmp, factory=FakeRecording,
-                                          clock=lambda: clock[0], find_pid=lambda: 1)
+                                          clock=lambda: clock[0], find_pid=lambda: 1, engine=QUIET_ENGINE)
         im = FakeInMatch()
         cells = {"a": np.zeros((28, 26), np.uint8), "b": np.full((28, 26), 255, np.uint8)}
         current = [None]

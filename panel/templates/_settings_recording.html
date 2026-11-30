@@ -443,7 +443,13 @@
       }
       function poll() {
         fetch(form.dataset.status, { headers: headers }).then(function (r) { return r.json(); }).then(function (s) {
-          if (s.state === "recording") {
+          // 内置 OBS 先启动约 1–2 秒（2026-11-30 改成用内置 OBS 录）：这段时间说的话录不进去，提示等一下再说
+          form.setAttribute("aria-busy", s.state === "starting" || s.state === "recording" ? "true" : "false");
+          if (s.state === "starting") {
+            level.style.width = "0%";
+            if (status.dataset.left !== "starting") { status.dataset.left = "starting"; say("正在准备麦克风，马上开始录…"); }
+            setTimeout(poll, 150);
+          } else if (s.state === "recording") {
             show(s.level);
             var left = Math.ceil(s.left);
             if (status.dataset.left !== String(left)) { status.dataset.left = String(left); say("正在录：说几句话，还剩 " + left + " 秒"); }

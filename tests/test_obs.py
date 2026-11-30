@@ -623,13 +623,14 @@ def match_checks(tmp):
         and tools.asked and all(a is settings for a in tools.asked) and used is not None and used.kind == "obs" and used.extra.get("settings") is settings)
     tools2 = FakeObsTools(running=False)
     FakeRec.made = []
+    quiet = SimpleNamespace(warm_up=lambda log=print: None, recover_leftovers=lambda *a, **k: [])  # 不真的去探内置 OBS
     mr2 = match_recording.MatchRecorder(lambda s: None, settings=lambda: {"recording_enabled": True}, data_dir=tmp,
-                                        factory=FakeRec, obs_factory=obs_rec, obs=tools2, find_pid=lambda: None)
+                                        factory=FakeRec, obs_factory=obs_rec, obs=tools2, find_pid=lambda: None, engine=quiet)
     mr2._start(SimpleNamespace(started=1, state="alive", saw_start=True))
     tools3 = FakeObsTools(running=False)
     match_recording.MatchRecorder(lambda s: None, settings=lambda: {"recording_strategy": "obs"}, data_dir=tmp,
                                   factory=FakeRec, obs_factory=obs_rec, obs=tools3, find_pid=lambda: None)
-    out["录制策略 Evo（默认）：照旧 Evo 自己录，不碰 OBS；录像关着时也不帮着打开 OBS"] = (
+    out["录制策略 Evo（默认）：用 Evo 内置的录（不碰玩家的 OBS）；录像关着时也不帮着打开 OBS"] = (
         mr2.rec is not None and mr2.rec.kind == "evo" and tools2.launched == [] and tools3.launched == [])
     missing = FakeObsTools(running=False, exe=None)
     said = []

@@ -1,17 +1,20 @@
 """内置 OBS 录像（code/obs_engine.py，录制策略"Evo"的新录法，2026-11-30）。
 
 不用真的 OBS 的：
-- 开关（EVO_REC_ENGINE）、找精简版 OBS 的文件夹；从 OBS 日志里读能用的编码器；按顺序挑编码器（AV1 编不了改 H.264、一个都没有）
+- 找精简版 OBS 的文件夹；从 OBS 日志里读能用的编码器、N 卡驱动太旧时要哪一版；按顺序挑编码器（AV1 编不了改 H.264、一个都没有）
+- 设置文件的锁：一个进程用着时另一个等（等不到也照样往下做）
+- Evo 崩了以后：OBS 录到一半的文件转成 MP4（"_未完成"），空文件删掉，这一局正在写的不动
 - 编码器的设置照 Evo 自己给 ffmpeg 的（码率、最高 1.5 倍、每 2 秒一个关键帧、B 帧按厂家）
 - 设置页的画质、声音翻译成 OBS 的：1080p / 原画面、窗口采集为主显示器采集藏着、只录 Apex / 电脑上所有的声音 / 麦克风（音轨怎么分）
 - 写出来的 OBS 设置文件（画布、帧数、编码器、音轨名、录到哪；不放托盘图标）；窗口名里的 # 和 : 转义
 - 启动 OBS 的环境变量：代理是不通的（内置 OBS 不联网）、带着控制插件的管道名；Evo 自己的代理设置不带进去
 - 控制插件的管道：连不上、连上了一直不回，都在限时内报错，不卡死
-- 记录程序：开关开着时录制策略"Evo"用内置 OBS 录、一开始在后台先探编码器；关着照旧 ffmpeg；录制策略 OBS 不受影响
+- 记录程序：录制策略"Evo"用内置 OBS 录、录像开着时一开始在后台先探编码器、第一次开录后收拾上次没录完的；录制策略 OBS 不受影响
 用真的精简版 OBS（dist/obs，tools/obs_lite.py 做的；没有、或者这台电脑没有显卡编码器就跳过）：
 - 录整个主显示器 2 秒：MP4 在保存位置的月份文件夹里，H.264 1920×1080 60 帧；.json 写着内置 OBS、编码器、码率、事件时刻；
   全程没有 OBS 的窗口；内置 OBS 不连外网（只试过那个不通的代理）；录完 OBS 关掉，临时文件夹清空，没有崩溃报告
 - 录到一半 OBS 没了（崩了、被结束）：问状态时发现，日志说一次，录到的那段照常收（最后两三秒还没写进文件，丢了），不卡住
+- 测试麦克风（MicCheck）：先 starting、再 recording（有剩几秒、音量），录完 done、文件里有一条声音
 
 运行：python tests/test_obs_engine.py
 """
@@ -54,9 +57,12 @@ def unit_checks(tmp):
     fake = tmp / "fakeobs"
     (fake / "bin" / "64bit").mkdir(parents=True)
     (fake / "bin" / "64bit" / "obs64.exe").write_bytes(b"")
-    out["开关：EVO_REC_ENGINE=obs（大小写、空格不管）才开；找精简版 OBS 先看 EVO_OBS_DIR"] = (
-        obs_engine.enabled({"EVO_REC_ENGINE": " OBS "}) and not obs_engine.enabled({}) and not obs_engine.enabled({"EVO_REC_ENGINE": "ffmpeg"})
-        and obs_engine.find_dir({"EVO_OBS_DIR": str(fake)}) == fake)
+    out["找精简版 OBS 先看 EVO_OBS_DIR"] = obs_engine.find_dir({"EVO_OBS_DIR": str(fake)}) == fake
+    old = ("[obs-nvenc] NVENC version: 13.0 (compiled) / 12.1 (driver)\n"
+           "[obs-nvenc] Current driver version does not support this NVENC version, please upgrade your driver")
+    out["N 卡驱动太旧：从 OBS 日志里认出来，按它编译用的 NVENC 13.0 换算成要 570 以上；没说太旧是 None"] = (
+        obs_engine.nvenc_driver_needed(old) == "570.0" and obs_engine.nvenc_driver_needed(SAMPLE_LOG) is None
+        and obs_engine.nvenc_driver_needed("NVENC version: 14.0 (compiled)\nOutdatedDriver") == "新版")
     found = obs_engine.parse_encoders(SAMPLE_LOG)
     out[f"从 OBS 日志里读能用的视频编码器，音频编码器不算（{found}）"] = found == [
         "ffmpeg_svt_av1", "h264_texture_amf", "obs_nvenc_h264_tex", "obs_x264"]
@@ -170,42 +176,113 @@ class FakeEngineRec:
 
 def match_checks(tmp):
     out = {}
-    warmed = []
-    engine = SimpleNamespace(enabled=lambda: True, warm_up=lambda log=print: warmed.append(True))
-    made = []
-
-    class Plain(FakeEngineRec):
-        def __init__(self, *a, **k):
-            made.append("ffmpeg")
-            super().__init__(*a, **k)
-
+    warmed, recovered = [], []
+    engine = SimpleNamespace(warm_up=lambda log=print: warmed.append(True),
+                             recover_leftovers=lambda ffmpeg, out_dir, log=print, before=None: recovered.append(before))
     FakeEngineRec.made = []
     settings = {"recording_enabled": True}
-    mr = match_recording.MatchRecorder(lambda s: None, settings=lambda: settings, data_dir=tmp, factory=Plain,
-                                       engine_factory=FakeEngineRec, engine=engine, find_pid=lambda: 1)
-    time.sleep(0.2)
-    mr._start(SimpleNamespace(started=1, state="alive", saw_start=True))
-    used_engine = len(FakeEngineRec.made) == 1 and not made
-    off = SimpleNamespace(enabled=lambda: False, warm_up=lambda log=print: warmed.append("不该探"))
-    mr2 = match_recording.MatchRecorder(lambda s: None, settings=lambda: settings, data_dir=tmp, factory=Plain,
-                                        engine_factory=FakeEngineRec, engine=off, find_pid=lambda: 1)
-    mr2._start(SimpleNamespace(started=1, state="alive", saw_start=True))
-    obs_settings = {"recording_enabled": True, "recording_strategy": "obs"}
-    fake_obs = SimpleNamespace(running=lambda: True, find_exe=lambda *a: None, launch=lambda exe: False)
-    picked = []
+    real_find = recorder.find_ffmpeg
+    recorder.find_ffmpeg = lambda *a, **k: "ffmpeg.exe"
+    try:
+        t0 = time.time()
+        mr = match_recording.MatchRecorder(lambda s: None, settings=lambda: settings, data_dir=tmp, factory=FakeEngineRec,
+                                           engine=engine, find_pid=lambda: 1)
+        time.sleep(0.2)
+        mr._start(SimpleNamespace(started=1, state="alive", saw_start=True))
+        mr._start(SimpleNamespace(started=2, state="alive", saw_start=True))
+        for w in mr.workers:
+            w.join(5)
+        off = match_recording.MatchRecorder(lambda s: None, settings=lambda: {}, data_dir=tmp, factory=FakeEngineRec,
+                                            engine=SimpleNamespace(warm_up=lambda log=print: warmed.append("不该探")),
+                                            find_pid=lambda: 1)
+        obs_settings = {"recording_enabled": True, "recording_strategy": "obs"}
+        fake_obs = SimpleNamespace(running=lambda: True, find_exe=lambda *a: None, launch=lambda exe: False)
+        picked = []
 
-    class ObsRec(FakeEngineRec):
-        def __init__(self, *a, settings=None, **k):
-            picked.append("obs")
-            super().__init__(*a, **k)
+        class ObsRec(FakeEngineRec):
+            def __init__(self, *a, settings=None, **k):
+                picked.append("obs")
+                super().__init__(*a, **k)
 
-    mr3 = match_recording.MatchRecorder(lambda s: None, settings=lambda: obs_settings, data_dir=tmp, factory=Plain,
-                                        obs_factory=ObsRec, obs=fake_obs, engine_factory=FakeEngineRec, engine=engine,
-                                        find_pid=lambda: 1)
-    mr3._ensure_obs = lambda settings=None: "running"
-    mr3._start(SimpleNamespace(started=1, state="alive", saw_start=True))
-    out[f"记录程序：开关开着时录制策略'Evo'用内置 OBS 录，一开始在后台先探编码器（{warmed}）；关着照旧 ffmpeg；录制策略 OBS 照旧用玩家的 OBS"] = (
-        used_engine and warmed == [True] and made == ["ffmpeg"] and picked == ["obs"] and len(FakeEngineRec.made) == 3)
+        mr3 = match_recording.MatchRecorder(lambda s: None, settings=lambda: obs_settings, data_dir=tmp, factory=FakeEngineRec,
+                                            obs_factory=ObsRec, obs=fake_obs, find_pid=lambda: 1,
+                                            engine=SimpleNamespace(warm_up=lambda log=print: warmed.append("不该探"),
+                                                                   recover_leftovers=lambda *a, **k: []))
+        mr3._ensure_obs = lambda settings=None: "running"
+        mr3._start(SimpleNamespace(started=1, state="alive", saw_start=True))
+    finally:
+        recorder.find_ffmpeg = real_find
+    out[f"记录程序：录制策略'Evo'用内置 OBS 录；录像开着时一开始在后台先探编码器（{warmed}），关着不探；第一次开录后收拾上次没录完的、"
+        f"只收拾这一局开录前的（{len(recovered)} 次）；录制策略 OBS 照旧用玩家的 OBS"] = (
+        warmed == [True] and len(FakeEngineRec.made) == 3 and picked == ["obs"] and off.rec is None
+        and len(recovered) == 1 and recovered[0] is not None and t0 <= recovered[0] <= time.time())
+    return out
+
+
+def lock_checks(tmp):
+    """设置文件的锁：一个用着时另一个等；等不到（timeout）也照样往下做，不卡死。"""
+    out = {}
+    fake = tmp / "lockobs"
+    box = {}
+    with obs_engine.config_lock(fake, timeout=1) as first:
+        def other():
+            t0 = time.monotonic()
+            with obs_engine.config_lock(fake, timeout=0.4) as got:
+                box["got"], box["took"] = got, time.monotonic() - t0
+        worker = threading.Thread(target=other)
+        worker.start()
+        worker.join(3)
+    with obs_engine.config_lock(fake, timeout=0.4) as later:
+        pass
+    out[f"设置文件的锁：一个用着时另一个等不到（等了 {box.get('took', 0):.1f} 秒）照样往下做；用完了别的能拿到"] = (
+        first is True and box.get("got") is False and 0.3 < box.get("took", 0) < 1.5 and later is True)
+    return out
+
+
+def recover_checks(tmp, ffmpeg, sample):
+    """Evo 崩了以后：_recording_obs 里 OBS 录到一半的文件。sample：一段真的 MP4（真录那段）。"""
+    out = {}
+    out_dir = tmp / "收尾"
+    left = out_dir / obs_engine.TEMP_DIR_NAME
+    left.mkdir(parents=True)
+    old = left / "2026-11-29 22-10-05.mp4"
+    shutil.copy2(sample, old)
+    empty = left / "2026-11-29 23-00-00.mp4"
+    empty.write_bytes(b"")
+    os.utime(old, (time.time() - 3600, time.time() - 3600))
+    os.utime(empty, (time.time() - 3600, time.time() - 3600))
+    cutoff = time.time()
+    current = left / "2026-11-30 21-00-00.mp4"  # 这一局正在写的（开录以后才改过）
+    shutil.copy2(sample, current)
+    os.utime(current, None)  # copy2 连修改时间一起复制了：改成现在
+    logs = []
+    done = obs_engine.recover_leftovers(ffmpeg, out_dir, log=logs.append, before=cutoff)
+    made = out_dir / "2026-11" / "2026-11-29_221005_未完成.mp4"
+    meta = json.loads(made.with_suffix(".json").read_text(encoding="utf-8")) if made.exists() else {}
+    out[f"Evo 崩了以后：上次录到一半的转成 MP4（{[p.name for p in done]}），名字照开始的时刻加'_未完成'，有 .json、缩略图；"
+        f"空文件删掉；这一局正在写的不动（{logs}）"] = (
+        done == [made] and made.exists() and meta.get("obs", {}).get("unfinished") is True and meta.get("duration")
+        and made.with_suffix(".jpg").exists() and not old.exists() and not empty.exists() and current.exists())
+    return out
+
+
+def mic_checks(tmp):
+    """测试麦克风（真用内置 OBS 录 1 秒默认麦克风；没有麦克风也照样录一段没声音的）。"""
+    out = {}
+    obs_dir = obs_engine.find_dir()
+    seen = []
+    check = obs_engine.MicCheck(obs_dir, tmp / "mic", 1.0)
+    check.start()
+    t0 = time.monotonic()
+    while check.is_alive() and time.monotonic() - t0 < 30:
+        seen.append(check.status()["state"])
+        time.sleep(0.05)
+    check.join(5)
+    states = [s for i, s in enumerate(seen) if i == 0 or s != seen[i - 1]]
+    info = recorder.run_ffmpeg(recorder.find_ffmpeg(), ["-i", str(check.path)])[1] if check.path else ""
+    out[f"测试麦克风：先在准备（OBS 启动）、再录、录完（{states}），文件里有一条声音（{check.error or 'MP4'}）"] = (
+        states[:1] == ["starting"] and "recording" in states and check.state == "done" and check.path is not None
+        and len(re.findall(r"Stream #0:\d+.*?: Audio", info)) == 1)
     return out
 
 
@@ -282,6 +359,9 @@ def real_checks(tmp):
     out[f"录到一半 OBS 没了：问状态时发现、日志说一次（{[l for l in logs if '不录了' in l]}），不卡住（{took:.1f} 秒），"
         f"录到的那段照常收（{mp4 and mp4.name}）"] = (
         rec.lost and sum("不录了" in line for line in logs) == 1 and took < 15 and mp4 is not None)
+    if mp4:
+        out.update(recover_checks(tmp, ffmpeg, mp4))
+    out.update(mic_checks(tmp))
     return out
 
 
@@ -292,6 +372,7 @@ def main():
         checks = unit_checks(tmp)
         checks.update(pipe_checks())
         checks.update(match_checks(tmp))
+        checks.update(lock_checks(tmp))
         checks.update(real_checks(tmp))
         shutil.rmtree(tmp, ignore_errors=True)
     return report(checks)

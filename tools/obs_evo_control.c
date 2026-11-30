@@ -12,11 +12,13 @@
      start / stop      → 让 OBS 开始 / 停止录（和 obs-websocket 的 StartRecord、StopRecord 调的是同一个函数）
      size <源的名字>    → {"width":…,"height":…}：窗口采集抓到画面了没有（抓不到时宽度是 0）
      swap <场景> <藏起来的源> <亮出来的源> → 把场景里一个源藏起来、另一个亮出来（窗口采集抓不到时换成显示器采集）
+     level <源的名字>   → {"peak":…}：这个源现在的音量峰值（0–1，第一次问时给它装上 OBS 的音量表；设置页"测试麦克风"用）
    只调 OBS 给插件用的函数（obs.dll、obs-frontend-api.dll 导出的，运行时用 GetProcAddress 找），不改 OBS 本身。
 
    编法（obs_lite.py 自动做）：gcc -shared -O2 -s -static -o obs_evo_control.dll obs_evo_control.c（MSYS2 的 ucrt64） */
 #include <windows.h>
 #include <stdbool.h>
+#include <math.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
@@ -42,6 +44,18 @@ static void (*f_source_release)(void *source);
 static void *(*f_scene_from_source)(void *source);
 static void *(*f_scene_find_source)(void *scene, const char *name);
 static void (*f_sceneitem_set_visible)(void *item, bool visible);
+/* 音量表（obs-audio-controls.h）：回调给每个声道的峰值（分贝），没用到的声道是负无穷 */
+#define MAX_AUDIO_CHANNELS 8
+typedef void (*volmeter_cb_t)(void *param, const float magnitude[MAX_AUDIO_CHANNELS], const float peak[MAX_AUDIO_CHANNELS],
+			      const float input_peak[MAX_AUDIO_CHANNELS]);
+static void *(*f_volmeter_create)(int fader_type);
+static bool (*f_volmeter_attach_source)(void *volmeter, void *source);
+static void (*f_volmeter_add_callback)(void *volmeter, volmeter_cb_t cb, void *param);
+static void (*f_volmeter_remove_callback)(void *volmeter, volmeter_cb_t cb, void *param);
+static void (*f_volmeter_destroy)(void *volmeter);
+static void *meter;
+static char meter_source[256];
+static volatile float meter_db = -1000.0f;
 
 static void *module;
 static wchar_t pipe_name[256];
@@ -69,6 +83,47 @@ static void on_event(int event, void *data)
 	} else if (event == EVENT_FINISHED_LOADING) {
 		InterlockedExchange(&ready, 1);
 	}
+}
+
+static void on_level(void *param, const float magnitude[MAX_AUDIO_CHANNELS], const float peak[MAX_AUDIO_CHANNELS],
+		     const float input_peak[MAX_AUDIO_CHANNELS])
+{
+	(void)param;
+	(void)magnitude;
+	(void)input_peak;
+	float best = -1000.0f;
+	for (int i = 0; i < MAX_AUDIO_CHANNELS; i++)
+		if (peak[i] > best)
+			best = peak[i];
+	meter_db = best;
+}
+
+/* 给名字是 name 的源装上音量表（换了源就换一个），装好了返回 true */
+static bool watch_level(const char *name)
+{
+	if (meter && strcmp(meter_source, name) == 0)
+		return true;
+	if (meter) {
+		f_volmeter_remove_callback(meter, on_level, NULL);
+		f_volmeter_destroy(meter);
+		meter = NULL;
+	}
+	void *source = f_get_source_by_name(name);
+	if (!source)
+		return false;
+	meter = f_volmeter_create(0);  /* OBS_FADER_CUBIC：只用来读峰值，类型无所谓 */
+	bool ok = meter && f_volmeter_attach_source(meter, source);
+	f_source_release(source);
+	if (!ok) {
+		if (meter)
+			f_volmeter_destroy(meter);
+		meter = NULL;
+		return false;
+	}
+	meter_db = -1000.0f;
+	f_volmeter_add_callback(meter, on_level, NULL);
+	snprintf(meter_source, sizeof(meter_source), "%s", name);
+	return true;
 }
 
 /* 把 s 写成 JSON 字符串（加引号，反斜杠、引号、控制字符转义）接到 out 后面 */
@@ -155,6 +210,11 @@ static void handle(char *cmd, char *out, size_t cap)
 			}
 		}
 		snprintf(out, cap, "{\"ok\":%s}", done ? "true" : "false");
+	} else if (strcmp(cmd, "level") == 0 && arg) {
+		bool found = watch_level(arg);
+		float db = meter_db;
+		double peak = (found && db > -200.0f) ? pow(10.0, db / 20.0) : 0.0;
+		snprintf(out, cap, "{\"found\":%s,\"peak\":%.4f}", found ? "true" : "false", peak > 1.0 ? 1.0 : peak);
 	} else {
 		snprintf(out, cap, "{\"error\":\"unknown command\"}");
 	}
@@ -230,9 +290,15 @@ __declspec(dllexport) bool obs_module_load(void)
 	FIND(f_scene_from_source, obs, "obs_scene_from_source");
 	FIND(f_scene_find_source, obs, "obs_scene_find_source");
 	FIND(f_sceneitem_set_visible, obs, "obs_sceneitem_set_visible");
+	FIND(f_volmeter_create, obs, "obs_volmeter_create");
+	FIND(f_volmeter_attach_source, obs, "obs_volmeter_attach_source");
+	FIND(f_volmeter_add_callback, obs, "obs_volmeter_add_callback");
+	FIND(f_volmeter_remove_callback, obs, "obs_volmeter_remove_callback");
+	FIND(f_volmeter_destroy, obs, "obs_volmeter_destroy");
 	if (!f_recording_start || !f_recording_stop || !f_recording_active || !f_add_event_callback || !f_bfree ||
 	    !f_get_source_by_name || !f_source_get_width || !f_source_get_height || !f_source_release ||
-	    !f_scene_from_source || !f_scene_find_source || !f_sceneitem_set_visible)
+	    !f_scene_from_source || !f_scene_find_source || !f_sceneitem_set_visible || !f_volmeter_create ||
+	    !f_volmeter_attach_source || !f_volmeter_add_callback || !f_volmeter_remove_callback || !f_volmeter_destroy)
 		return false;
 	_snwprintf(pipe_name, 256, L"\\\\.\\pipe\\%s", name);
 	f_add_event_callback(on_event, NULL);
@@ -254,4 +320,9 @@ __declspec(dllexport) void obs_module_unload(void)
 	CloseHandle(server_thread);
 	if (f_remove_event_callback)
 		f_remove_event_callback(on_event, NULL);
+	if (meter) {
+		f_volmeter_remove_callback(meter, on_level, NULL);
+		f_volmeter_destroy(meter);
+		meter = NULL;
+	}
 }

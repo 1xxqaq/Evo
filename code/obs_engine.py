@@ -1,4 +1,4 @@
-"""内置 OBS 录像：录制策略"Evo"的新录法，Evo 带一份精简的 OBS 录（2026-11-30 用户定的，见 docs/录像.md"内置 OBS"）。
+"""内置 OBS 录像：录制策略"Evo"用 Evo 带的一份精简 OBS 录（2026-11-30 用户定的，见 docs/录像.md"内置 OBS"）。
 
 站在 OBS 的肩膀上：显卡编码（N 卡、A 卡、Intel）、抓窗口、录声音这些兼容性问题交给 OBS（Evo 自己用 ffmpeg 录时
 A 卡、驱动版本、5060 都踩过坑）。精简版是 tools/obs_lite.py 做的：安装包里 Evo\\obs，源码运行时 dist\\obs。玩家看不到它：
@@ -17,12 +17,16 @@ A 卡、驱动版本、5060 都踩过坑）。精简版是 tools/obs_lite.py 做
 - 声音：只录 Apex（应用音频采集）/ 电脑上所有的声音（桌面音频），麦克风另开；开了麦克风时第 1 条音轨是混好的，原声各一条
   （麦克风音量在 OBS 里是整个源的音量：混音和麦克风那条都跟着变，Evo 自己录时只改混音里的）
 - 录完：沿用 obs_control.ObsRecording（停下、原样转成 MP4 放进保存位置、写 .json；对局中被停了照常收那段）
-试验阶段的开关：环境变量 EVO_REC_ENGINE=obs 时录制策略"Evo"用内置 OBS 录（match_recording），不设照旧用 ffmpeg（recorder.Recording）。
+- 设置页：检测编码器（probe，结果记进设置，打开设置页不用每次启动 OBS）、测试麦克风（MicCheck：启动一次 OBS 只录麦克风）
+- Evo 崩了时 OBS 录到一半的文件：下次开录前转成 MP4 收进录像页（recover_leftovers，名字后面加"_未完成"）
+- 设置页（面板进程）和记录程序（记录子进程）可能同时启动内置 OBS：改它的设置文件到它读完设置之间加锁（config_lock）
 """
 
+import contextlib
 import ctypes
 import ctypes.wintypes as wt
 import json
+import msvcrt
 import os
 import re
 import secrets
@@ -38,7 +42,6 @@ import paths
 import process_info
 import recorder
 
-ENGINE_ENV = "EVO_REC_ENGINE"  # 试验阶段的开关：obs = 录制策略"Evo"用内置 OBS 录
 DIR_ENV = "EVO_OBS_DIR"  # 精简版 OBS 的文件夹（不设时找 Evo\obs、dist\obs）
 PROFILE = COLLECTION = "Evo"
 TEMP_DIR_NAME = "_recording_obs"  # OBS 录的时候文件放在录像文件夹里的这个子文件夹（转成 MP4 以后删掉）
@@ -50,6 +53,11 @@ PROBE_SECONDS = 25  # 探编码器时等 OBS 启动好最多等多久
 CAPTURE_CHECK_SECONDS = 3  # 开始录以后等窗口采集出画面最多等多久，等不到换成显示器采集
 QUIT_SECONDS = 5  # 结束 OBS 以后等它退出最多等多久
 PIPE_ENV = "EVO_OBS_PIPE"  # 控制插件的命名管道的名字（tools/obs_evo_control.c 读这个环境变量）
+LOCK_SECONDS = 60  # 等别的进程用完 OBS 的设置文件最多等多久
+LEFTOVER_SUFFIX = "_未完成"  # Evo 崩了、OBS 录到一半的文件转成 MP4 时名字后面加的（和 Evo 自己录时拼回来的一样）
+# OBS 的 N 卡插件编译用的 NVENC 版本 → 要的最低驱动（NVIDIA 的 Video Codec SDK 说明）。OBS 33.0.1 是 13.0：驱动 570 以上
+# （2026-11-30 查的；Evo 自己的精简版 ffmpeg 当初特意用 12.1 的头文件，531.61 就行）
+NVENC_MIN_DRIVER = {"13.0": "570.0", "12.2": "551.76", "12.1": "531.61", "12.0": "522.25"}
 # 内置 OBS 不联网：启动时把代理设成本机一个没人听的端口（OBS 联网用的 libcurl 认这几个环境变量），它自己的更新检查
 # （rtmp-services 的推流平台列表、win-capture 的游戏采集兼容名单，2026-11-30 实测会连 OBS 官网）一下就失败，录像用不着网
 NO_NETWORK_PROXY = "http://127.0.0.1:9"
@@ -58,11 +66,6 @@ NORMAL_PRIORITY_CLASS, CREATE_NEW_PROCESS_GROUP = 0x20, 0x200
 TRACK_NAMES = recorder.TRACK_TITLES  # 每条音轨的名字（和 Evo 自己录的一样）
 
 _user32 = ctypes.windll.user32
-
-
-def enabled(environ=None):
-    """试验开关开了没有（EVO_REC_ENGINE=obs）。"""
-    return (environ if environ is not None else os.environ).get(ENGINE_ENV, "").strip().lower() == "obs"
 
 
 def find_dir(environ=None):
@@ -81,6 +84,36 @@ def exe_path(obs_dir):
 
 def config_dir(obs_dir):
     return Path(obs_dir) / "config" / "obs-studio"  # 便携模式：设置在 OBS 自己的文件夹里
+
+
+@contextlib.contextmanager
+def config_lock(obs_dir, timeout=LOCK_SECONDS):
+    """改内置 OBS 的设置文件、启动它、等它读完设置这一段要排队：设置页（面板进程，探编码器、测试麦克风）和记录程序
+    （开局录像）可能同时启动它，便携版的设置只有一份。用一个锁文件（msvcrt.locking，别的进程也认），等不到就照样往下做。"""
+    folder = config_dir(obs_dir)
+    folder.mkdir(parents=True, exist_ok=True)
+    f = open(folder / "evo.lock", "a+b")
+    locked = False
+    deadline = time.monotonic() + timeout
+    try:
+        while not locked:
+            try:
+                f.seek(0)
+                msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
+                locked = True
+            except OSError:
+                if time.monotonic() >= deadline:
+                    break
+                time.sleep(0.1)
+        yield locked
+    finally:
+        if locked:
+            try:
+                f.seek(0)
+                msvcrt.locking(f.fileno(), msvcrt.LK_UNLCK, 1)
+            except OSError:
+                pass
+        f.close()
 
 
 # ---------- 编码器 ----------
@@ -130,49 +163,65 @@ def encoder_settings(rules, encoder, kbps):
     return out
 
 
+def nvenc_driver_needed(log_text):
+    """OBS 日志里 N 卡插件说驱动太旧时，要的最低驱动版本（"570.0"）；没说太旧返回 None。认不出编译版本时返回 "新版"。"""
+    if "does not support this NVENC version" not in log_text and "OutdatedDriver" not in log_text:
+        return None
+    m = re.search(r"NVENC version: (\d+\.\d+) \(compiled\)", log_text)
+    return NVENC_MIN_DRIVER.get(m.group(1), "新版") if m else "新版"
+
+
 _probe_lock = threading.Lock()
-_probed = {}  # OBS 的文件夹 → 能用的视频编码器（每次运行记录程序探一次）
+_probed = {}  # OBS 的文件夹 → 探的结果（每次运行记录程序探一次；设置页"重新检测"时 fresh=True 再探）
 
 
-def available_encoders(obs_dir, log=print, timeout=PROBE_SECONDS):
+def probe(obs_dir, log=print, timeout=PROBE_SECONDS, fresh=False):
     """这台电脑上的内置 OBS 能用哪些视频编码器：用一份只有 x264（一定有）的设置隐藏启动一次，读它日志里列的，关掉。
-    探不出返回 []。记录程序开始时（看到 Apex 启动）在后台先探（warm_up），开局时就不用等。"""
+    返回 {"encoders": [...], "driver": N 卡驱动太旧时要的版本或 None, "started": OBS 启动好了没有}。
+    记录程序开始时（看到 Apex 启动）在后台先探（warm_up），开局时就不用等。"""
     key = str(Path(obs_dir).resolve())
     with _probe_lock:
-        if key in _probed:
+        if key in _probed and not fresh:
             return _probed[key]
-        write_config(obs_dir, probe_plan())
-        logs = config_dir(obs_dir) / "logs"
-        before = set(logs.glob("*.txt")) if logs.exists() else set()
         found, text = [], ""
-        try:
-            proc = launch(obs_dir)
-        except OSError as e:
-            log(f"录像：内置 OBS 打不开（{e.strerror or e}）")
-            return []
-        try:
-            deadline = time.monotonic() + timeout
-            while time.monotonic() < deadline and proc.poll() is None:
-                time.sleep(0.1)
-                new = sorted(set(logs.glob("*.txt")) - before) if logs.exists() else []
-                if new:
-                    text = new[-1].read_text(encoding="utf-8", errors="replace")
-                    if "Startup complete" in text:
-                        found = parse_encoders(text)
-                        break
-        finally:
-            quit_obs(proc)
+        with config_lock(obs_dir):
+            write_config(obs_dir, probe_plan())
+            logs = config_dir(obs_dir) / "logs"
+            before = set(logs.glob("*.txt")) if logs.exists() else set()
+            try:
+                proc = launch(obs_dir)
+            except OSError as e:
+                log(f"录像：内置 OBS 打不开（{e.strerror or e}）")
+                return {"encoders": [], "driver": None, "started": False}
+            try:
+                deadline = time.monotonic() + timeout
+                while time.monotonic() < deadline and proc.poll() is None:
+                    time.sleep(0.1)
+                    new = sorted(set(logs.glob("*.txt")) - before) if logs.exists() else []
+                    if new:
+                        text = new[-1].read_text(encoding="utf-8", errors="replace")
+                        if "Startup complete" in text:
+                            found = parse_encoders(text)
+                            break
+            finally:
+                quit_obs(proc)
+        result = {"encoders": found, "driver": nvenc_driver_needed(text), "started": "Startup complete" in text}
         if not found:
-            log("录像：没探出内置 OBS 能用的编码器" + ("（OBS 没启动好）" if "Startup complete" not in text else ""))
-        _probed[key] = found
-        return found
+            log("录像：没探出内置 OBS 能用的编码器" + ("（OBS 没启动好）" if not result["started"] else ""))
+        _probed[key] = result
+        return result
+
+
+def available_encoders(obs_dir, log=print, timeout=PROBE_SECONDS, fresh=False):
+    """内置 OBS 能用的视频编码器（probe 的 encoders）。"""
+    return probe(obs_dir, log=log, timeout=timeout, fresh=fresh)["encoders"]
 
 
 def warm_up(log=print):
     """记录程序开始时在后台探编码器（找不到内置 OBS 就什么都不做）。"""
     obs_dir = find_dir()
     if obs_dir is not None:
-        available_encoders(obs_dir, log=log)
+        probe(obs_dir, log=log)
 
 
 # ---------- 抓画面 ----------
@@ -503,19 +552,20 @@ class EmbeddedRecording(obs_control.ObsRecording):
         self.rec_dir.mkdir(parents=True, exist_ok=True)
         self.plan = make_plan(self.rules, opts, encoder, capture, self.rec_dir)
         self.encoder, self.capture_mode = encoder, capture["mode"]
-        write_config(self.obs_dir, self.plan)
         self.pipe = f"evo-obs-{os.getpid()}-{secrets.token_hex(8)}"
         logs = config_dir(self.obs_dir) / "logs"
-        before = set(logs.glob("*.txt")) if logs.exists() else set()
-        try:
-            self.proc = launch(self.obs_dir, self.pipe)
-        except OSError as e:
-            raise recorder.RecordingUnavailable(f"内置 OBS 打不开（{e.strerror or e}）") from None
-        try:
-            status = self._begin()
-        except recorder.RecordingUnavailable:
-            quit_obs(self.proc)
-            raise
+        with config_lock(self.obs_dir):  # 写设置到 OBS 开始录（读完了设置）之间不让设置页同时启动它
+            write_config(self.obs_dir, self.plan)
+            before = set(logs.glob("*.txt")) if logs.exists() else set()
+            try:
+                self.proc = launch(self.obs_dir, self.pipe)
+            except OSError as e:
+                raise recorder.RecordingUnavailable(f"内置 OBS 打不开（{e.strerror or e}）") from None
+            try:
+                status = self._begin()
+            except recorder.RecordingUnavailable:
+                quit_obs(self.proc)
+                raise
         self.t0 = status["started_at"]  # 控制插件记的开始录的时刻（Unix 时间，和 time.time 同一个钟）
         self.version = self._version(logs, before)
         self.started = datetime.now()
@@ -674,6 +724,132 @@ class EmbeddedRecording(obs_control.ObsRecording):
         quit_obs(self.proc)
         self.proc = None
         return path
+
+
+# ---------- 设置页"测试麦克风" ----------
+
+MIC_PLAN_SIZE = (320, 180)  # 测试麦克风时 OBS 也要录画面：画布小、空场景，x264 编（一定有，这么小几乎不占 CPU）
+
+
+def mic_plan(rec_dir):
+    """测试麦克风用的设置：只有麦克风一个源（音量 100%：页面按滑块的音量放），一条音轨。"""
+    return {"canvas": MIC_PLAN_SIZE, "output": MIC_PLAN_SIZE, "fps": 30, "encoder": "obs_x264",
+            "encoder_settings": {"rate_control": "CBR", "bitrate": 200, "keyint_sec": 2},
+            "rec_dir": rec_dir, "tracks": 1, "track_names": {1: TRACK_NAMES["mic"]},
+            "sources": [{"kind": "wasapi_input_capture", "name": MIC, "settings": {"device_id": "default"},
+                         "volume": 1.0, "mixers": 1}]}
+
+
+class MicCheck(threading.Thread):
+    """用内置 OBS 录 seconds 秒默认麦克风（2026-11-30 用户定的：测试麦克风也用内置 OBS 录，和对局里录的一样）。
+    state：starting（OBS 在启动，约 1–2 秒）→ recording（left 还剩几秒、level 实时音量峰值 0–1）→ done（path 录好的文件）/ error。"""
+
+    def __init__(self, obs_dir, folder, seconds, poll=0.1):
+        super().__init__(name="内置 OBS 测试麦克风", daemon=True)
+        self.obs_dir, self.folder, self.seconds, self.poll = Path(obs_dir), Path(folder), seconds, poll
+        self.state, self.error, self.path, self.level, self.until = "starting", None, None, 0.0, None
+        self.pipe = f"evo-obs-mic-{os.getpid()}-{secrets.token_hex(6)}"
+
+    def status(self):
+        if self.state == "recording":
+            return {"state": "recording", "left": max(0.0, round(self.until - time.monotonic(), 1)), "level": self.level}
+        if self.state == "error":
+            return {"state": "error", "error": self.error}
+        return {"state": self.state}
+
+    def run(self):
+        proc = None
+        try:
+            self.folder.mkdir(parents=True, exist_ok=True)
+            with config_lock(self.obs_dir):
+                write_config(self.obs_dir, mic_plan(self.folder))
+                proc = launch(self.obs_dir, self.pipe)
+                started = self._start(proc)
+            self.until = time.monotonic() + self.seconds
+            self.state = "recording"
+            while time.monotonic() < self.until:
+                try:
+                    self.level = float(pipe_request(self.pipe, f"level {MIC}", timeout=1).get("peak") or 0)
+                except PipeError:
+                    pass
+                time.sleep(self.poll)
+            path = self._stop(started)
+            if path is None or not path.is_file() or path.stat().st_size == 0:
+                raise RuntimeError("没录到")
+            self.path, self.state = path, "done"
+        except (OSError, PipeError, RuntimeError) as e:
+            self.error = str(e) if not isinstance(e, OSError) else f"内置 OBS 打不开（{e.strerror or e}）"
+            self.state = "error"
+        finally:
+            quit_obs(proc)
+
+    def _start(self, proc):
+        deadline, asked = time.monotonic() + START_SECONDS, None
+        while time.monotonic() < deadline:
+            if proc.poll() is not None:
+                raise RuntimeError("内置 OBS 启动以后马上退出了")
+            try:
+                status = pipe_request(self.pipe, "status", timeout=1)
+            except PipeError:
+                time.sleep(0.1)
+                continue
+            if status.get("active") and status.get("started_at"):
+                return status
+            if status.get("ready") and (asked is None or time.monotonic() - asked > 3):
+                pipe_request(self.pipe, "start")
+                asked = time.monotonic()
+            time.sleep(0.1)
+        raise RuntimeError(f"内置 OBS {START_SECONDS} 秒内没开始录")
+
+    def _stop(self, started):
+        pipe_request(self.pipe, "stop")
+        deadline = time.monotonic() + STOP_SECONDS
+        while time.monotonic() < deadline:
+            status = pipe_request(self.pipe, "status")
+            if not status.get("active") and status.get("stopped_at"):
+                return Path(status["path"]) if status.get("path") else None
+            time.sleep(0.1)
+        raise RuntimeError("内置 OBS 停不下来")
+
+
+# ---------- Evo 崩了以后 ----------
+
+def recover_leftovers(ffmpeg, out_dir, log=print, before=None):
+    """Evo 崩了、被结束时内置 OBS 录到一半的文件（录像文件夹里的 _recording_obs）：转成 MP4 放进月份文件夹
+    （名字照开始的时刻、后面加"_未完成"，旁边一个只有基本信息的 .json，没有事件），转好了删掉原文件；空文件直接删掉。
+    记录程序第一次开录以后在后台做一次：before 是这一局开录前的时刻（time.time），这以后还在写的（就是这一局）不动。
+    返回转好的 MP4。"""
+    folder = Path(out_dir) / TEMP_DIR_NAME
+    done = []
+    for source in sorted(folder.glob("*")) if folder.exists() else []:
+        if not source.is_file() or (before is not None and source.stat().st_mtime >= before):
+            continue
+        if source.stat().st_size == 0:
+            source.unlink(missing_ok=True)
+            continue
+        try:
+            started = datetime.strptime(source.stem, "%Y-%m-%d %H-%M-%S")
+        except ValueError:
+            started = datetime.fromtimestamp(source.stat().st_mtime)
+        month = Path(out_dir) / started.strftime("%Y-%m")
+        month.mkdir(parents=True, exist_ok=True)
+        out = month / f"{started:%Y-%m-%d_%H%M%S}{LEFTOVER_SUFFIX}.mp4"
+        code, err = recorder.run_ffmpeg(ffmpeg, ["-y", "-loglevel", "error", "-i", str(source), "-map", "0:v", "-map", "0:a?",
+                                                 "-c", "copy", "-movflags", "+faststart", str(out)], timeout=1800)
+        if code != 0 or not out.exists():
+            out.unlink(missing_ok=True)
+            log(f"录像：上次没录完的 {source.name} 转不成 MP4，留着（{(err or '').strip().splitlines()[-1:] or code}）")
+            continue
+        duration = round(recorder.mp4_duration(out) or 0, 2)
+        meta = {"version": 1, "video": out.name, "started": started.isoformat(timespec="seconds"), "match": {},
+                "first_frame": 0.0, "events": [], "outages": [], "hud_changes": [], "duration": duration,
+                "options": {"engine": "obs"}, "obs": {"embedded": True, "file": source.name, "unfinished": True}}
+        out.with_suffix(".json").write_text(json.dumps(meta, ensure_ascii=False, indent=1), encoding="utf-8")
+        recorder.make_thumbnail(ffmpeg, out, min(5.0, duration / 2))
+        source.unlink(missing_ok=True)
+        log(f"录像：上次没录完的拼好了 {out}（{duration:.0f} 秒）")
+        done.append(out)
+    return done
 
 
 def _process_name(pid):
