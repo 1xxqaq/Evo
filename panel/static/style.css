@@ -257,6 +257,7 @@ body:has(.side) { padding-left: var(--side-w); }
 .screen-alert-title { margin: 0; font-size: 16px; font-weight: 600; line-height: 1.5; }
 .screen-alert-text { margin: 4px 0 0; font-size: 14px; line-height: 1.6; }
 .screen-alert .nowrap { white-space: nowrap; }  /* 快捷键、设置路径不从中间断开 */
+.screen-alert-path { font-weight: 600; overflow-wrap: anywhere; }  /* 程序文件夹写不进去那条：文件夹路径加粗，太长时在哪儿都能换行，不撑出横向滚动 */
 .banner-link { font-weight: 500; text-decoration: underline; text-underline-offset: 3px; padding: 6px 4px; }
 .banner-link:hover { text-decoration-thickness: 2px; }
 .btn-text { font: inherit; padding: 6px 10px; border: 0; border-radius: 4px; background: transparent; color: var(--muted); cursor: pointer; }

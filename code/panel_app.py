@@ -1213,7 +1213,18 @@ def overview():
         follow=FOLLOW_LINKS,
         maps=map_rotation.card(),
         game_screen=game_window.panel_view(),  # Apex 开在副屏上、开成窗口模式：页面顶部醒目地提示（这时记不到）
+        program_dir=unwritable_program_dir(),  # 程序文件夹写不进去：页面顶部醒目地提示（录像、一键更新用不了）
     )
+
+
+_program_dir_check = []  # 第一次打开总览页时试一次：Evo 开着时程序文件夹搬不动，结果不会变（测试时直接换掉里面的值）
+
+
+def unwritable_program_dir():
+    """程序文件夹写不进去时是那个文件夹，能写是 None（paths.program_dir_unwritable）。"""
+    if not _program_dir_check:
+        _program_dir_check.append(paths.program_dir_unwritable())
+    return _program_dir_check[0]
 
 
 @app.get("/game/screen")

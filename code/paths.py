@@ -81,6 +81,22 @@ def default_data_dir(exe_dir=EXE_DIR):
         return None
 
 
+def program_dir_unwritable(exe_dir=None, frozen=None):
+    """程序文件夹写不进去（如把压缩包解压到 C:\\Program Files）：返回这个文件夹；能写、用源码运行返回 None。
+    这时录像（内置 OBS 的设置在程序文件夹里）和一键更新（下载到程序文件夹里的 _update）都用不了，
+    总览页醒目地提示换个位置（2026-12-01 用户要的；安装程序选文件夹时就不让选这种地方，见 tools/evo.iss）。"""
+    frozen = FROZEN if frozen is None else frozen
+    if not frozen:
+        return None
+    exe_dir = Path(exe_dir or EXE_DIR)
+    try:
+        with tempfile.TemporaryFile(dir=exe_dir):
+            pass
+    except OSError:
+        return exe_dir
+    return None
+
+
 def resolve_data_dir(environ=None, frozen=FROZEN, exe_dir=EXE_DIR, local_dir=LOCAL_DIR, app_dir=APP_DIR, create=True):
     """数据文件夹在哪里，返回 (文件夹, 来源)。来源："env" 环境变量 / "project" 用源码运行 / "program" 程序旁边的
     data_location.txt / "pointer" 指路文件 / "legacy" C 盘旧的默认位置（有数据，等着搬）/ "default" 程序旁边的

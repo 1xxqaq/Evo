@@ -31,6 +31,19 @@
 
 {% block content %}
 
+{# Evo 的程序文件夹写不进去（如解压到 C:\Program Files；paths.program_dir_unwritable，2026-12-01 用户要的、文案是用户写的）：
+   内置 OBS 的设置、一键更新下载的文件都要放在程序文件夹里，录像和一键更新用不了。和下面"副屏"那条同样的样式、放在最上面，
+   没有对局时也显示；没有"知道了"（用户定的：不能关），把 Evo 移到别的地方再打开才不显示 #}
+{% if program_dir %}
+<div class="screen-alert" role="alert" data-program-dir>
+  <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3 L22 20 L2 20 Z"></path><path d="M12 10 L12 14"></path><path d="M12 17 L12 17.5"></path></svg>
+  <div>
+    <p class="screen-alert-title">Evo 放在了需要管理员权限的文件夹里，因此录像和一键更新等功能无法正常使用。</p>
+    <p class="screen-alert-text"><span class="screen-alert-path">{{ program_dir }}</span> 需要管理员权限才能写入。请退出 Evo，把 Evo 文件夹移到其他存储路径再打开（例如你电脑的D盘或E盘）。</p>
+  </div>
+</div>
+{% endif %}
+
 {# Apex 开在副屏上（game_window.py；2026-11-29 用户要的"在主页醒目提示"）：Evo 只截主显示器，这时什么画面都认不出、记不到。
    放在最上面、比"待确认"更醒目；没有对局时也显示（新玩家最容易碰到）。页面看得见时每 10 秒问一次 /game/screen，
    挪回主显示器、关了游戏就收起，挪过去就出现（下面 scripts 里的脚本）。不是链接、没有"知道了"：挪回来之前一直记不到 #}

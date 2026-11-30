@@ -11,6 +11,8 @@
 - 老玩家：数据还在 C 盘旧的默认位置时自动搬到程序旁边；自动搬失败过、程序旁边已有数据时不自动搬
 - 用源码运行：安装版搬过家后，跟着 C 盘的指路文件找到新位置
 - 设置页：用源码运行时不能改（写出原因）；"下一步"检查后显示结果；搬的时候不让改别的
+- 程序文件夹写不进去（如解压到 Program Files，2026-12-01）：真的去掉一个临时文件夹的写入权限试；总览页最上面醒目地提示、
+  写出那个文件夹，没有"知道了"；能写、用源码运行时不提示
 全部用临时文件夹，不碰正式数据。
 
 运行：python tests/test_data_move.py
@@ -18,6 +20,7 @@
 
 import shutil
 import sqlite3
+import subprocess
 import tempfile
 import time
 from pathlib import Path
@@ -385,11 +388,50 @@ def panel_checks():
     return out
 
 
+def program_dir_checks():
+    out = {}
+    writable = fresh("w/D/Evo")
+    out["程序文件夹能写：不提示"] = paths.program_dir_unwritable(writable, frozen=True) is None
+    locked = fresh("w/Program Files/Evo")
+    everyone = "*S-1-1-0"  # 所有人（包括自己）：不许在这个文件夹里建文件，试完再去掉（自己是这个临时文件夹的主人，改得回来）
+    denied = subprocess.run(["icacls", str(locked), "/deny", f"{everyone}:(WD)"], capture_output=True).returncode == 0
+    try:
+        found = paths.program_dir_unwritable(locked, frozen=True)
+        source = paths.program_dir_unwritable(locked, frozen=False)
+    finally:
+        subprocess.run(["icacls", str(locked), "/remove:d", everyone], capture_output=True)
+    out[f"程序文件夹写不进去（真的去掉了写入权限：{denied}）：返回那个文件夹；用源码运行时不提示"] = (
+        denied and found == locked and source is None)
+
+    panel_app.app.config["DB"] = str(_TEMP / "panel-program-dir.db")
+    storage.connect(panel_app.app.config["DB"]).close()
+    client = panel_app.app.test_client()
+    try:
+        panel_app._program_dir_check[:] = [Path(r"C:\Program Files\Evo")]
+        page = client.get("/").get_data(as_text=True)
+        start = page.find("data-program-dir")
+        bar = page[start:page.find("</div>\n</div>", start)]
+        panel_app._program_dir_check[:] = [None]
+        fine = client.get("/").get_data(as_text=True)
+    finally:
+        panel_app._program_dir_check.clear()
+    out["写不进去：总览页最上面醒目地提示（用户写的话、写出文件夹），没有对局时也显示，没有\"知道了\""] = (
+        'role="alert" data-program-dir>' in page
+        and "Evo 放在了需要管理员权限的文件夹里，因此录像和一键更新等功能无法正常使用。" in bar
+        and r"C:\Program Files\Evo</span> 需要管理员权限才能写入" in bar and "例如你电脑的D盘或E盘" in bar
+        and start < page.find("data-game-screen") and start < page.find("还没有任何对局")
+        and "知道了" not in bar and "<button" not in bar)
+    out["能写：总览页没有这一条；用源码运行时真的去试也是能写"] = (
+        "data-program-dir" not in fine and panel_app.unwritable_program_dir() is None)
+    panel_app._program_dir_check.clear()
+    return out
+
+
 def main():
     print("数据文件夹（放在哪里、搬家）")
     checks = {}
     for part in (resolve_checks, pointer_checks, check_checks, move_checks, after_start_checks, flow_checks, auto_checks,
-                 relaunch_checks, source_run_checks, panel_checks):
+                 relaunch_checks, source_run_checks, panel_checks, program_dir_checks):
         checks.update(part())
     return report(checks)
 
