@@ -320,6 +320,26 @@ def restore():
     return _ok(text)
 
 
+@bp.post("/account/merge")
+def merge():
+    """"从云端恢复"弹窗的"合并进来"（2026-12-01 用户要的）：那一份里这台电脑没有的局加进来，已有的不动（cloud_backup.merge）。"""
+    if not _restoring.acquire(blocking=False):
+        return _fail(AccountError("正在合并，等一下"))
+    try:
+        done = cloud_backup.merge(request.form.get("device", ""), request.form.get("day", ""))
+    except AccountError as e:
+        return _fail(e)
+    except Exception as e:  # noqa: BLE001
+        return _fail(AccountError(f"没合并成（{e}）"))
+    finally:
+        _restoring.release()
+    also = "".join(f"、{n} {what}" for n, what in ((done["lobby"], "次大厅段位"), (done["seasons"], "条赛季数据")) if n)
+    text = (f"已合并：加进来 {done['matches']} 局{also}；这台电脑原来有的没动。合并前的数据库另存在 {done['saved']}"
+            if done["matches"] or done["lobby"] or done["seasons"] else "这份备份里的局这台电脑都有了，没有要加的")
+    flash(text, "ok")
+    return _ok(text)
+
+
 # ---------- 游戏账号 ----------
 
 @bp.post("/account/default-view")

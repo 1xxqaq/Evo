@@ -1,7 +1,7 @@
 """云备份（2026-12-01，账户系统第一版，见 claude/todo.md"账户系统（Evo 账户）"）：登录了 Evo 账户（account.py），
 就把整个数据库压缩以后传到账户服务器（server/account/worker.js），换电脑、重装以后能拿回来。没登录一个请求都不发。
 
-- 第一版是"整个数据库备份、换电脑时恢复"（用户点头的计划）。两台电脑同时在打、互相合并战绩以后再做
+- 第一版是"整个数据库备份、换电脑时恢复"（用户点头的计划）。两台电脑自动来回同步（一局一局同步）不做（用户 12-01 说没兴趣）
 - 什么时候传：托盘程序启动 2 分钟（开机自启 5 分钟）后看一次，之后每 30 分钟看一次；登录了、Apex 没开着、
   离上次传超过 EVERY_HOURS 小时、数据库又变了才传。账户页点"立即备份"时马上传。一次一般几百 KB
 - 传什么：一个 tar.gz，里面是 evo.db（SQLite 自己的备份功能复制的，正在写也不会复制到写了一半的）和 extras.json
@@ -11,6 +11,9 @@
 - 恢复（账户页"从云端恢复…"）：下载 → 解开 → 核对（SQLite 打得开、完整性检查通过、有对局表）→ 先把这台电脑现在的数据库
   另存一份（evo.db.bak-restore-时间）→ 用 SQLite 的备份功能把下载的那份整个写进现在的数据库（不换文件，托盘和窗口开着的连接照样能用）
   → 放回展示名。Apex 开着时不能恢复（记录程序可能正在写）
+- 合并（2026-12-01 用户要的，账户页恢复弹窗的"合并进来"）：那一份里这台电脑没有的局加进来（开始、结束时间和玩家名一样算
+  同一局），这台电脑已有的不动，同一局两边不一样时以这台电脑为准；回大厅读到的段位、赛季数据也加没有的；游戏名归账号
+  合在一起。合并前另存 evo.db.bak-merge-时间，合完重新跑一遍大厅校准。见 merge()
 
 用法：python code/cloud_backup.py   → 打印这时候备份会传什么（不联网）
 """
@@ -231,6 +234,156 @@ def restore(device, day, db_path=DB_PATH):
     _put_extras(extras, db_path)
     app_settings.set_value(LAST_KEY, None)  # 下次照常传一份这台电脑的
     return {"matches": matches, "saved": saved}
+
+
+# ---------- 合并（2026-12-01 用户要的：同一个账户在几台电脑上各有一份时，可以选合并进来） ----------
+
+CHILD_TABLES = ("teammates", "readings", "weapon_holds")  # 跟着局走的表（有 match_id 列）；别的表（老测试版的行进路线）不合并
+
+
+def _match_key(row):
+    """认"同一局"：开始、结束的时间和玩家名一样。同一局不会两台电脑都记；只有恢复过、两边都留着同一段历史时才会重复。"""
+    return (row["started_at"] or "", row["ended_at"] or "", row["player_name"] or "")
+
+
+def _columns(conn, schema, table):
+    return [r[1] for r in conn.execute(f"PRAGMA {schema}.table_info({table})")]
+
+
+def _copy_row(conn, table, row, columns, overrides=None):
+    values = {c: row[c] for c in columns}
+    values.update(overrides or {})
+    names = list(values)
+    cursor = conn.execute(f"INSERT INTO {table} ({', '.join(names)}) VALUES ({', '.join('?' * len(names))})",
+                          [values[n] for n in names])
+    return cursor.lastrowid
+
+
+def _merge_names(conn):
+    """游戏名归账号（player_names）合在一起，返回 {云端那份的账号编号: 这台电脑的账号编号}。
+    云端账号里有一个名字这台电脑也有（不管空格、战队标签、1 / l / I）：整个账号并到这台电脑的那个账号下；
+    都没有：在这台电脑上新开一个账号，确认没确认照云端的。两边分法不一样时以这台电脑为准（不改这台电脑已有的名字）。"""
+    live = {r["name_key"]: (r["account_id"], r["confirmed"]) for r in conn.execute("SELECT * FROM main.player_names")}
+    by_match = {}
+    for key, value in live.items():
+        by_match.setdefault(storage.name_match_key(key), value)
+    groups = {}
+    for r in conn.execute("SELECT * FROM src.player_names ORDER BY account_id"):
+        groups.setdefault(r["account_id"], []).append(r)
+    mapping = {}
+    next_id = conn.execute("SELECT COALESCE(MAX(account_id), 0) + 1 FROM main.player_names").fetchone()[0]
+    for src_id, rows in groups.items():
+        home = next((live[r["name_key"]] for r in rows if r["name_key"] in live), None) \
+            or next((by_match[storage.name_match_key(r["name_key"])] for r in rows
+                     if storage.name_match_key(r["name_key"]) in by_match), None)
+        if home is None:
+            home = (next_id, max(r["confirmed"] for r in rows))
+            next_id += 1
+        mapping[src_id] = home[0]
+        for r in rows:
+            if r["name_key"] not in live:
+                conn.execute("INSERT INTO main.player_names (name_key, account_id, confirmed) VALUES (?, ?, ?)",
+                             (r["name_key"], home[0], home[1]))
+                live[r["name_key"]] = home
+                by_match.setdefault(storage.name_match_key(r["name_key"]), home)
+    return mapping
+
+
+def _merge_tables(conn):
+    """把 src 里这台电脑没有的局（连同队友、读数、武器）、大厅读数、赛季数据加进 main。返回各加了几条。"""
+    counts = {"matches": 0, "lobby": 0, "seasons": 0}
+    match_cols = [c for c in _columns(conn, "src", "matches") if c in _columns(conn, "main", "matches") and c != "match_id"]
+    have = {_match_key(r) for r in conn.execute("SELECT started_at, ended_at, player_name FROM main.matches")}
+    children = {t: [c for c in _columns(conn, "src", t) if c in _columns(conn, "main", t)] for t in CHILD_TABLES
+                if _columns(conn, "src", t)}
+    for row in conn.execute("SELECT * FROM src.matches ORDER BY COALESCE(ended_at, started_at), match_id").fetchall():
+        if _match_key(row) in have:
+            continue  # 这台电脑已经有这一局：以这台电脑为准，不动
+        have.add(_match_key(row))
+        new_id = _copy_row(conn, "main.matches", row, match_cols)
+        counts["matches"] += 1
+        for table, cols in children.items():
+            for child in conn.execute(f"SELECT * FROM src.{table} WHERE match_id = ?", (row["match_id"],)).fetchall():
+                _copy_row(conn, f"main.{table}", child, [c for c in cols if c != "match_id"], {"match_id": new_id})
+    lobby_cols = [c for c in _columns(conn, "src", "lobby_readings")
+                  if c in _columns(conn, "main", "lobby_readings") and c != "reading_id"]
+    seen = {(r["read_at"], r["player_name"] or "") for r in conn.execute("SELECT read_at, player_name FROM main.lobby_readings")}
+    for row in conn.execute("SELECT * FROM src.lobby_readings ORDER BY read_at").fetchall():
+        if (row["read_at"], row["player_name"] or "") not in seen:
+            seen.add((row["read_at"], row["player_name"] or ""))
+            _copy_row(conn, "main.lobby_readings", row, lobby_cols)
+            counts["lobby"] += 1
+    if _columns(conn, "src", "season_stats"):
+        season_cols = [c for c in _columns(conn, "src", "season_stats")
+                       if c in _columns(conn, "main", "season_stats") and c != "stat_id"]
+        seen = {(r["player_name"], r["season"], r["kind"], r["status"])
+                for r in conn.execute("SELECT player_name, season, kind, status FROM main.season_stats")}
+        for row in conn.execute("SELECT * FROM src.season_stats ORDER BY read_at").fetchall():
+            key = (row["player_name"], row["season"], row["kind"], row["status"])
+            if key not in seen:  # 同一个账号、同一个赛季、同一种：以这台电脑为准
+                seen.add(key)
+                _copy_row(conn, "main.season_stats", row, season_cols)
+                counts["seasons"] += 1
+    return counts
+
+
+def _merge_display_names(extras, mapping, db_path):
+    """云端那份的展示名：这台电脑上对应的账号还没有展示名时才用（以这台电脑为准）。"""
+    names = extras.get("display_names")
+    if not isinstance(names, dict):
+        return
+    everything = app_settings.get(DISPLAY_NAMES_KEY, {})
+    everything = dict(everything) if isinstance(everything, dict) else {}
+    mine = dict(everything.get(db_path.name) or {})
+    for src_id, name in names.items():
+        target = mapping.get(int(src_id)) if str(src_id).isdigit() else None
+        if target is not None and isinstance(name, str) and name and str(target) not in mine:
+            mine[str(target)] = name
+    everything[db_path.name] = mine
+    app_settings.set_value(DISPLAY_NAMES_KEY, everything)
+
+
+def merge(device, day, db_path=DB_PATH):
+    """把云端的一份备份合并进这台电脑（用户 12-01 定的）：那一份里这台电脑没有的局加进来（连同队友、读数、武器），
+    回大厅读到的段位、赛季数据也加没有的；这台电脑已有的不动，同一局两边不一样时以这台电脑为准。游戏名归账号合在一起
+    （_merge_names），展示名只补这台电脑没有的。合并前先另存这台电脑的数据库（evo.db.bak-merge-时间）。
+    合完按合在一起的时间线重新跑一遍大厅校准。返回 {"matches", "lobby", "seasons": 各加了几条, "saved"}。出错抛 AccountError，
+    这台电脑的数据库不动（合并在一个事务里，出错整个撤回）。"""
+    if game_detect.game_running():
+        raise AccountError("Apex 开着的时候不能合并，关掉游戏再试")
+    data = account.call("GET", "/v1/backup?" + urllib.parse.urlencode({"device": device, "day": day}),
+                        raw=True, timeout=UPLOAD_TIMEOUT)
+    with tempfile.TemporaryDirectory(prefix="evo-merge-") as folder:
+        db_file, extras = _unpack(data, folder)
+        _check(db_file)
+        storage.connect(db_file).close()  # 老版本 Evo 的备份：先升级到现在的表结构，列才对得上
+        conn = storage.connect(db_path)
+        try:
+            saved = db_path.with_name(f"{db_path.name}.bak-merge-{datetime.now():%Y%m%d-%H%M%S}")
+            storage.backup_db(conn, saved)
+            conn.execute("ATTACH DATABASE ? AS src", (str(db_file),))
+            try:
+                conn.execute("BEGIN")
+                mapping = _merge_names(conn)
+                counts = _merge_tables(conn)
+                conn.commit()
+            except Exception:
+                conn.rollback()
+                raise
+            finally:
+                conn.execute("DETACH DATABASE src")
+            storage.sync_names(conn)
+            import calibration  # 合在一起的时间线：照打开面板时那样核对一遍（以前读错的大厅读数、缺的 RP、缺的段位）
+
+            calibration.drop_misreads(conn)
+            calibration.fix_rps(conn)
+            calibration.fill_ranks(conn)
+            conn.commit()
+        finally:
+            conn.close()
+    _merge_display_names(extras, mapping, db_path)
+    app_settings.set_value(LAST_KEY, None)  # 下次照常传一份合并以后的
+    return {**counts, "saved": saved}
 
 
 if __name__ == "__main__":

@@ -396,14 +396,142 @@ def panel_checks():
     return out
 
 
+def _game(conn, name, day, damage, started="20:00:00", ended="20:20:00"):
+    return storage.insert_match(conn, {"started_at": f"{day} {started}", "ended_at": f"{day} {ended}", "player_name": name,
+                                       "mode": "ranked", "map": "世界边缘", "legend": "恶灵", "placement": 2, "kills": 3,
+                                       "damage": damage, "rp_delta": 40, "rank_tier": "钻石", "rank_division": "II",
+                                       "rank_progress": 300, "needs_review": 0})
+
+
+def _wipe(conn):
+    for table in ("matches", "teammates", "readings", "weapon_holds", "lobby_readings", "season_stats", "player_names"):
+        conn.execute(f"DELETE FROM {table}")
+    conn.commit()
+
+
+def _season(conn, name, season, games):
+    conn.execute("INSERT INTO season_stats (player_name, season, kind, games, read_at, status) VALUES (?, ?, 'all', ?, ?, 'saved')",
+                 (name, season, games, "2026-11-20 10:00:00"))
+    conn.commit()
+
+
+def _upload(path, device, day, me):
+    data, info = cloud_backup.make_archive(path)
+    Server.backups[(me["id"], device, day)] = (data, {"X-Evo-Device": device, "X-Evo-Label": "other", "X-Evo-Matches": str(info["matches"]),
+                                                      "X-Evo-Last": info["last"], "X-Evo-Version": "0.7.8", "X-Evo-Schema": "9",
+                                                      "Content-Type": "application/gzip"})
+
+
+def merge_checks():
+    """合并（cloud_backup.merge、账户页"合并进来"）：另一台电脑的那一份里这台电脑没有的局加进来，已有的不动。"""
+    import panel_app
+
+    out = {}
+    db = storage.DB_PATH
+    other = db.with_name("other_pc.db")
+    # 这台电脑：主号 3 局（第 2 局另一台也有、第 3 局另一台的伤害不一样），1 次大厅，1 条赛季
+    conn = storage.connect(db)
+    _wipe(conn)
+    _game(conn, "Main", "2026-11-20", 1000)
+    _game(conn, "Main", "2026-11-21", 2000)
+    _game(conn, "Main", "2026-11-22", 3000)
+    storage.save_lobby(conn, {"read_at": "2026-11-21 21:00:00", "player_name": "Main", "rank_tier": "钻石", "rank_division": "II",
+                              "rank_progress": 300, "score": 10300})
+    _season(conn, "Main", 31, 50)
+    storage.sync_names(conn)
+    conn.close()
+    app_settings.set_value(cloud_backup.DISPLAY_NAMES_KEY, {db.name: {"1": "我的主号"}, other.name: {"1": "别的叫法", "2": "小号"}})
+    # 另一台电脑：第 2 局一样、第 3 局伤害不一样、新的第 4 局（带队友、读数、武器）、小号的第 5 局；大厅一次重复一次新的；赛季一条重复一条新的
+    o = storage.connect(other)
+    _wipe(o)
+    _game(o, "Main", "2026-11-21", 2000)
+    _game(o, "Main", "2026-11-22", 9999)
+    fourth = _game(o, "Main", "2026-11-25", 4000)
+    storage.save_teammates(o, fourth, [{"slot": "left", "name": "队友甲", "player_id": "012", "legend": "命脉", "kills": 1},
+                                       {"slot": "right", "name": "队友乙", "player_id": "345", "legend": "直布罗陀"}])
+    storage.save_readings(o, fourth, "总结页", {"damage": 4000, "kills": 3}, "2026-11-25 20:20:00")
+    storage.save_weapon_holds(o, fourth, [("r301", 0, 120.5)])
+    _game(o, "Alt", "2026-11-26", 500, "21:00:00", "21:20:00")
+    storage.save_lobby(o, {"read_at": "2026-11-21 21:00:00", "player_name": "Main", "rank_tier": "钻石", "rank_division": "II",
+                           "rank_progress": 300, "score": 10300})
+    storage.save_lobby(o, {"read_at": "2026-11-25 21:00:00", "player_name": "Main", "rank_tier": "钻石", "rank_division": "II",
+                           "rank_progress": 340, "score": 10340})
+    _season(o, "Main", 31, 70)
+    _season(o, "Main", 30, 200)
+    storage.sync_names(o)
+    storage.answer_name(o, "Alt")  # 另一台电脑上小号是单独一个已确认的账号
+    o.close()
+
+    Server.codes["me@qq.com"] = "123456"
+    me = account.login("me@qq.com", "123456")
+    device = "c" * 32
+    _upload(other, device, "2026-11-30", me)
+
+    with mock.patch.object(game_detect, "game_running", return_value=True):
+        out["Apex 开着：不能合并"] = _raises(lambda: cloud_backup.merge(device, "2026-11-30"), "Apex 开着的时候不能合并，关掉游戏再试")
+    with mock.patch.object(game_detect, "game_running", return_value=False):
+        done = cloud_backup.merge(device, "2026-11-30")
+    conn = storage.connect(db)
+    rows = {r["started_at"][:10]: r for r in conn.execute("SELECT * FROM matches")}
+    out["合并：加进来 2 局（第 4、5 局），重复的第 2 局不加；大厅加 1 次、赛季加 1 条（重复的不加）"] = (
+        (done["matches"], done["lobby"], done["seasons"]) == (2, 1, 1) and len(rows) == 5
+        and conn.execute("SELECT COUNT(*) FROM lobby_readings").fetchone()[0] == 2
+        and conn.execute("SELECT COUNT(*) FROM season_stats").fetchone()[0] == 2)
+    out["同一局两边不一样：以这台电脑为准（第 3 局伤害还是 3000）"] = rows["2026-11-22"]["damage"] == 3000
+    new_id = rows["2026-11-25"]["match_id"]
+    out["第 4 局的队友、读数、武器跟着搬过来，挂在新的局号上"] = (
+        conn.execute("SELECT COUNT(*) FROM teammates WHERE match_id = ?", (new_id,)).fetchone()[0] == 2
+        and conn.execute("SELECT COUNT(*) FROM readings WHERE match_id = ?", (new_id,)).fetchone()[0] == 2
+        and conn.execute("SELECT weapon FROM weapon_holds WHERE match_id = ?", (new_id,)).fetchone()[0] == "r301")
+    names = {r["name_key"]: (r["account_id"], r["confirmed"]) for r in conn.execute("SELECT * FROM player_names")}
+    out["游戏名归账号合在一起：小号是单独一个已确认的账号"] = (
+        set(names) == {"Main", "Alt"} and names["Alt"][0] != names["Main"][0] and names["Alt"][1] == 1)
+    shown = app_settings.get(cloud_backup.DISPLAY_NAMES_KEY)[db.name]
+    out["展示名：这台电脑有的不改（我的主号），没有的补上（小号）"] = (
+        shown.get(str(names["Main"][0])) == "我的主号" and shown.get(str(names["Alt"][0])) == "小号")
+    out["合并前另存了这台电脑的数据库（里面是原来那 3 局）"] = done["saved"].exists() and count(done["saved"]) == 3
+    conn.close()
+    with mock.patch.object(game_detect, "game_running", return_value=False):
+        again = cloud_backup.merge(device, "2026-11-30")
+    out["同一份再合并一次：什么都不加"] = (again["matches"], again["lobby"], again["seasons"]) == (0, 0, 0) and count(db) == 5
+
+    # 两台电脑的时钟差几分钟：另一台记的局和这台的时间挨着、交叉，合并照样不出错、不丢局
+    o = storage.connect(other)
+    _wipe(o)
+    _game(o, "Main", "2026-11-22", 777, "20:15:00", "20:35:00")  # 和这台电脑第 3 局（20:00–20:20）时间交叉
+    storage.save_lobby(o, {"read_at": "2026-11-22 20:18:00", "player_name": "Main", "rank_tier": "钻石", "rank_division": "II",
+                           "rank_progress": 380, "score": 10380})
+    storage.sync_names(o)
+    o.close()
+    _upload(other, device, "2026-12-01", me)
+    with mock.patch.object(game_detect, "game_running", return_value=False):
+        skew = cloud_backup.merge(device, "2026-12-01")
+    out["时钟差几分钟、两边的局时间交叉：照样合并（加 1 局），不丢局，大厅校准照常跑完"] = (
+        skew["matches"] == 1 and count(db) == 6)
+
+    panel_app.app.config.update(DB=db, TESTING=True)
+    client = panel_app.app.test_client()
+    token = panel_app.app.config["TOKEN"]
+    with mock.patch.object(game_detect, "game_running", return_value=False):
+        reply = client.post("/account/merge", data={"token": token, "device": device, "day": "2026-11-30"},
+                            headers={"X-Evo-Fetch": "1"}).get_json()
+    page = client.get("/account").get_data(as_text=True)
+    out["账户页\"合并进来\"：都有了时说没有要加的；恢复弹窗里两个按钮"] = (
+        reply["ok"] and "没有要加的" in reply["text"] and 'id="merge-ok"' in page and 'id="restore-ok"' in page
+        and "合并进来" in page and "整份换成这份" in page)
+    account.logout()
+    other.unlink(missing_ok=True)
+    return out
+
+
 def main():
-    print("Evo 账户和云备份（登录、钥匙失效、改昵称、换邮箱、退出、注销、备份、没变不传、恢复、坏的备份、账户页、侧边栏的账户块）")
+    print("Evo 账户和云备份（登录、钥匙失效、改昵称、换邮箱、退出、注销、备份、没变不传、恢复、坏的备份、合并、账户页、侧边栏的账户块）")
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     url = account.ACCOUNT_URL
     account.ACCOUNT_URL = f"http://127.0.0.1:{server.server_address[1]}"  # 绝不连到真正的账户服务器
     try:
-        checks = {**account_checks(), **backup_checks(), **panel_checks()}
+        checks = {**account_checks(), **backup_checks(), **panel_checks(), **merge_checks()}
     finally:
         account.ACCOUNT_URL = url
         server.shutdown()

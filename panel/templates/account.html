@@ -326,16 +326,22 @@
   </div>
 </dialog>
 
-{# 从云端恢复：列出这个账户每台电脑的备份（新的在前），选一份恢复。恢复前先另存这台电脑现在的数据库 #}
+{# 从云端恢复：列出这个账户每台电脑的备份（新的在前），选一份，再选"合并进来"（2026-12-01 用户要的，默认）或"整份换成这份"。
+   两种都先另存这台电脑现在的数据库。"本地为准"就是不恢复（关掉弹窗） #}
 <dialog class="dialog" id="restore-dialog" aria-labelledby="h-restore">
   <div class="dialog-body">
     <h2 id="h-restore" tabindex="-1">从云端恢复</h2>
-    <p class="setting-desc" id="restore-note">恢复会换掉这台电脑现在的 <span class="num">{{ total }}</span> 局战绩；换之前 Evo 先把现在的数据库另存一份。</p>
+    <ul class="restore-ways">
+      <li><strong>合并进来</strong>：把这份里这台电脑没有的局加进来，这台电脑现在的 <span class="num">{{ total }}</span> 局都不动（同一局两边不一样时以这台电脑为准）</li>
+      <li><strong>整份换成这份</strong>：换掉这台电脑现在的 <span class="num">{{ total }}</span> 局</li>
+    </ul>
+    <p class="setting-desc">两种都会先把这台电脑现在的数据库另存一份。</p>
     <ul class="restore-list" id="restore-list" role="radiogroup" aria-labelledby="h-restore"></ul>
     <div class="setting-desc acct-status" id="restore-status" role="status" aria-live="polite">正在问云端…</div>
     <div class="dialog-actions">
       <button type="button" class="btn" data-close>取消</button>
-      <button type="button" class="btn btn-primary" id="restore-ok" disabled>恢复</button>
+      <button type="button" class="btn" id="restore-ok" data-way="replace" disabled>整份换成这份</button>
+      <button type="button" class="btn btn-primary" id="merge-ok" data-way="merge" disabled>合并进来</button>
     </div>
   </div>
 </dialog>
@@ -455,10 +461,11 @@
     var restoreOpen = document.getElementById("restore-open"), restoreDialog = dialog("restore-dialog", restoreOpen);
     if (restoreOpen) {
       var list = document.getElementById("restore-list"), restoreOk = document.getElementById("restore-ok");
-      var restoreStatus = document.getElementById("restore-status");
+      var mergeOk = document.getElementById("merge-ok"), restoreStatus = document.getElementById("restore-status");
+      function ready(on) { restoreOk.disabled = !on; mergeOk.disabled = !on; }
       restoreOpen.addEventListener("click", function () {
         list.textContent = "";
-        restoreOk.disabled = true;
+        ready(false);
         say(restoreStatus, "正在问云端…");
         restoreDialog.showModal();
         document.getElementById("h-restore").focus();
@@ -467,7 +474,7 @@
           .then(function (d) {
             if (!d.ok) { say(restoreStatus, d.text, true); return; }
             if (!d.backups.length) { say(restoreStatus, "云端还没有备份：在有战绩的电脑上登录、点\"立即备份\""); return; }
-            say(restoreStatus, "选一份恢复");
+            say(restoreStatus, "选一份，再选合并进来还是整份换成它");
             d.backups.forEach(function (b, i) {
               var li = document.createElement("li"), label = document.createElement("label");
               label.className = "restore-item";
@@ -475,7 +482,7 @@
               input.type = "radio";
               input.name = "restore";
               input.value = b.device + "|" + b.day;
-              input.addEventListener("change", function () { restoreOk.disabled = false; });
+              input.addEventListener("change", function () { ready(true); });
               var main = document.createElement("span");
               main.className = "restore-main";
               var title = document.createElement("span");
@@ -492,20 +499,27 @@
               label.appendChild(main);
               li.appendChild(label);
               list.appendChild(li);
-              if (i === 0) { input.checked = true; restoreOk.disabled = false; }
+              if (i === 0) { input.checked = true; ready(true); }
             });
           });
       });
-      restoreOk.addEventListener("click", function () {
-        var picked = list.querySelector("input:checked");
-        if (!picked) return;
-        var parts = picked.value.split("|");
-        busy(restoreOk, true, "正在恢复…");
-        say(restoreStatus, "正在下载、核对、恢复…");
-        post("{{ url_for('account.restore') }}", { device: parts[0], day: parts[1] }).then(function (d) {
-          if (d.ok) { location.reload(); return; }
-          busy(restoreOk, false);
-          say(restoreStatus, d.text, true);
+      // 合并进来（cloud_backup.merge）/ 整份换成这份（cloud_backup.restore）：换掉本机已有的战绩之前再确认一次
+      [mergeOk, restoreOk].forEach(function (btn) {
+        btn.addEventListener("click", function () {
+          var picked = list.querySelector("input:checked");
+          if (!picked) return;
+          var merging = btn.dataset.way === "merge", total = {{ total|tojson }};
+          if (!merging && total > 0 && !confirm("整份换成这份备份吗？这台电脑现在的 " + total + " 局会被换掉（换之前先另存一份）。")) return;
+          var parts = picked.value.split("|"), other = merging ? restoreOk : mergeOk;
+          other.disabled = true;
+          busy(btn, true, merging ? "正在合并…" : "正在恢复…");
+          say(restoreStatus, merging ? "正在下载、核对、合并…" : "正在下载、核对、恢复…");
+          post(merging ? "{{ url_for('account.merge') }}" : "{{ url_for('account.restore') }}", { device: parts[0], day: parts[1] }).then(function (d) {
+            if (d.ok) { location.reload(); return; }
+            busy(btn, false);
+            other.disabled = false;
+            say(restoreStatus, d.text, true);
+          });
         });
       });
     }
