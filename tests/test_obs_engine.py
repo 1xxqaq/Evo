@@ -163,6 +163,16 @@ def unit_checks(tmp):
         env["https_proxy"] == env["http_proxy"] == env["all_proxy"] == obs_engine.NO_NETWORK_PROXY
         and "HTTPS_PROXY" not in env and env["EVO_OBS_PIPE"] == "evo-obs-test" and env["PATH"] == "x"
         and "EVO_OBS_PIPE" not in obs_engine.launch_env(None, {"EVO_OBS_PIPE": "old"}))
+    game = obs_engine.launch_env("p", {"EVO_OBS_GAME_WINDOW": "1"}, game_window=0x1A2B)
+    out["启动 OBS 时把游戏窗口告诉控制插件（前台被拿走时 OBS 自己还给它）；没有游戏窗口就不带，旧的不带进去"] = (
+        game["EVO_OBS_GAME_WINDOW"] == str(0x1A2B)
+        and "EVO_OBS_GAME_WINDOW" not in obs_engine.launch_env("p", {"EVO_OBS_GAME_WINDOW": "1"}))
+    said = [obs_engine.focus_text(s) for s in (
+        {"fg_taken": 0}, {"fg_taken": 1, "fg_returned": 1}, {"fg_taken": 2, "fg_returned": 1, "fg_failed": 3},
+        {"fg_taken": 1, "fg_failed": 4}, {})]
+    out[f"日志：控制插件说前台被 OBS 拿走了才写，写清楚还回去没有（{said}）"] = (
+        said[0] is None and said[4] is None and "还给了游戏（1 次）" in said[1] and "拿走了前台（1 次）" in said[1]
+        and "还给了游戏 1 次，还有 3 次没还成" in said[2] and "没还成（4 次）" in said[3])
     return out
 
 
@@ -471,6 +481,9 @@ def real_checks(tmp):
     windows = obs_engine.windows_of(proc.pid, visible_only=True)
     mains = [h for h in obs_engine.windows_of(proc.pid) if obs_engine._title(h).startswith("OBS ")]
     tool = [bool(obs_engine._user32.GetWindowLongPtrW(h, obs_engine.GWL_EXSTYLE) & obs_engine.WS_EX_TOOLWINDOW) for h in mains]
+    focus = rec._ask("status")
+    calm = [(bool(obs_engine._user32.GetWindowLongPtrW(h, obs_engine.GWL_EXSTYLE) & 0x08000000),  # WS_EX_NOACTIVATE
+             bool(obs_engine._user32.IsWindowEnabled(h))) for h in mains]
     time.sleep(0.5)
     rec.mark("knocked")
     away = outside_connections(proc.pid)
@@ -498,6 +511,9 @@ def real_checks(tmp):
         f" OBS Audio Handler、都是默认）"] = (
         titles == ["混音", "电脑上所有的声音", "麦克风"] and ["(default)" in a for a in audio] == [True, False, False])
     out[f"开始录时内置 OBS 藏着的主窗口已经设成工具窗口（任务栏上没有它、不会一直闪，#26；{tool}）"] = tool == [True]
+    out[f"控制插件在 OBS 加载完时把主窗口设成不接受激活、禁用（要不到前台，2026-12-01 用户碰到 Apex 被切到后台；"
+        f"{calm}），status 里报着拿走前台的次数（{ {k: focus.get(k) for k in ('fg_taken', 'fg_returned', 'noactivate')} }）"] = (
+        calm == [(True, False)] and focus.get("noactivate") is True and "fg_taken" in focus and "fg_returned" in focus)
     want = obs_engine.adapter_for(obs_engine.monitor_of(None))
     out[f"内置 OBS 用的是接着主显示器的那块显卡（Evo 挑的 {want}，OBS 日志里 {rec.gpu}），开录日志、.json 里写着"] = (
         want[1] is not None and rec.gpu == want[1].strip() and any(f"显卡 {rec.gpu}" in line for line in logs)

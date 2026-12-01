@@ -53,6 +53,7 @@ PROBE_SECONDS = 25  # 探编码器时等 OBS 启动好最多等多久
 CAPTURE_CHECK_SECONDS = 3  # 开始录以后等窗口采集出画面最多等多久，等不到换成显示器采集
 QUIT_SECONDS = 5  # 结束 OBS 以后等它退出最多等多久
 PIPE_ENV = "EVO_OBS_PIPE"  # 控制插件的命名管道的名字（tools/obs_evo_control.c 读这个环境变量）
+GAME_WINDOW_ENV = "EVO_OBS_GAME_WINDOW"  # 内置 OBS 拿走前台时控制插件把前台还给这个窗口（句柄的十进制数，2026-12-01）
 LOCK_SECONDS = 60  # 等别的进程用完 OBS 的设置文件最多等多久
 CALM_SECONDS = 8  # 启动内置 OBS 以后这么久里看着它：别在任务栏上闪、别抢游戏的前台（calm_obs_windows，反馈版 #26）
 CALM_STEP = 0.05
@@ -547,17 +548,36 @@ def make_plan(rules, options, encoder, capture, rec_dir):
 
 # ---------- 启动、关掉 OBS ----------
 
-def launch_env(pipe=None, environ=None):
-    """启动内置 OBS 用的环境变量：Evo 的照抄，代理换成不通的（不联网），带上控制插件的管道名（没有就不带）。"""
+def launch_env(pipe=None, environ=None, game_window=None):
+    """启动内置 OBS 用的环境变量：Evo 的照抄，代理换成不通的（不联网），带上控制插件的管道名（没有就不带）、
+    前台被 OBS 拿走时还给哪个窗口（game_window，多半是游戏；没有就不带）。"""
     environ = environ if environ is not None else os.environ
-    env = {k: v for k, v in environ.items() if k != PIPE_ENV and k.lower() not in PROXY_VARS}
+    env = {k: v for k, v in environ.items() if k not in (PIPE_ENV, GAME_WINDOW_ENV) and k.lower() not in PROXY_VARS}
     env.update({"http_proxy": NO_NETWORK_PROXY, "https_proxy": NO_NETWORK_PROXY, "all_proxy": NO_NETWORK_PROXY})
     if pipe:
         env[PIPE_ENV] = pipe
+    if game_window:
+        env[GAME_WINDOW_ENV] = str(int(game_window))
     return env
 
 
-def launch(obs_dir, pipe=None):
+def focus_text(status):
+    """控制插件说的"前台被 OBS 拿走了几次、还回去几次"→ 日志里的一句；没被拿走过返回 None（2026-12-01，用户打游戏时
+    碰到 Apex 像被切到后台：tools/obs_evo_control.c 在 OBS 里面看着前台，在它手里就还给游戏）。"""
+    taken = int(status.get("fg_taken") or 0)
+    if not taken:
+        return None
+    returned, failed = int(status.get("fg_returned") or 0), int(status.get("fg_failed") or 0)
+    if returned and not failed:
+        how = f"OBS 自己马上还给了游戏（{returned} 次）"
+    elif returned:
+        how = f"OBS 自己还给了游戏 {returned} 次，还有 {failed} 次没还成"
+    else:
+        how = f"没还成（{failed} 次）" if failed else "没有游戏窗口可还"
+    return f"录像：内置 OBS 启动时拿走了前台（{taken} 次），{how}"
+
+
+def launch(obs_dir, pipe=None, game_window=None):
     """隐藏启动精简版 OBS（没有窗口：托盘图标关着、启动时让 Windows 藏起来，2026-11-30 实测）。pipe：控制插件开的命名管道
     的名字（不给就不开，探编码器时）。优先级"正常"（记录程序是"低于正常"，子进程默认跟着低，会掉帧）；
     放进作业对象：Evo 崩了、被结束，OBS 也跟着退。"""
@@ -565,7 +585,7 @@ def launch(obs_dir, pipe=None):
     info = subprocess.STARTUPINFO()
     info.dwFlags |= subprocess.STARTF_USESHOWWINDOW
     info.wShowWindow = 0  # SW_HIDE
-    env = launch_env(pipe)
+    env = launch_env(pipe, game_window=game_window)
     proc = subprocess.Popen([str(exe), "--portable", "--multi", "--disable-updater", "--disable-shutdown-check",
                              "--disable-missing-files-check", "--profile", PROFILE, "--collection", COLLECTION],
                             cwd=str(exe.parent), startupinfo=info, creationflags=CREATE_NEW_PROCESS_GROUP | NORMAL_PRIORITY_CLASS,
@@ -728,6 +748,7 @@ class EmbeddedRecording(obs_control.ObsRecording):
         self.rec_dir = self.out_dir / TEMP_DIR_NAME
         self.find_pid_name = find_pid_name or _process_name
         self.calm, self.calmed = None, {}  # 看着内置 OBS 别闪任务栏、别抢前台的线程和它的结果（calm_obs_windows）
+        self.focus_said = 0  # 控制插件说的前台被拿走的次数，日志里已经说到第几次（_note_focus）
         self.gpu = None  # OBS 用的显卡（它日志里的 "Loading up D3D11 on adapter …"）
 
     # ---------- 开始 ----------
@@ -753,11 +774,13 @@ class EmbeddedRecording(obs_control.ObsRecording):
         self.pipe = f"evo-obs-{os.getpid()}-{secrets.token_hex(8)}"
         logs = config_dir(self.obs_dir) / "logs"
         front = _user32.GetForegroundWindow()  # 多半是游戏：内置 OBS 抢走前台时还给它（calm_obs_windows）
+        game = recorder.find_window(apex_pid) if apex_pid else None
+        game = game or (front if front and _owner_pid(front) != os.getpid() else None)  # 控制插件在 OBS 里面还前台用
         with config_lock(self.obs_dir):  # 写设置到 OBS 开始录（读完了设置）之间不让设置页同时启动它
             write_config(self.obs_dir, self.plan)
             before = set(logs.glob("*.txt")) if logs.exists() else set()
             try:
-                self.proc = launch(self.obs_dir, self.pipe)
+                self.proc = launch(self.obs_dir, self.pipe, game_window=game)
             except OSError as e:
                 raise recorder.RecordingUnavailable(f"内置 OBS 打不开（{e.strerror or e}）") from None
             proc = self.proc
@@ -777,6 +800,16 @@ class EmbeddedRecording(obs_control.ObsRecording):
         if self.capture_mode == "window":
             self._check_window()
         self.log(self.start_text(self.plan["fps"]))
+        self._note_focus(status)
+
+    def _note_focus(self, status):
+        """控制插件说前台被 OBS 拿走了（比上次说的多），日志里写一句：拿走几次、OBS 自己还回去没有。"""
+        taken = int((status or {}).get("fg_taken") or 0)
+        if taken > self.focus_said:
+            self.focus_said = taken
+            text = focus_text(status)
+            if text:
+                self.log(text)
 
     def _ask(self, command, timeout=2.0):
         return pipe_request(self.pipe, command, timeout)
@@ -889,6 +922,7 @@ class EmbeddedRecording(obs_control.ObsRecording):
             quit_obs(self.proc)  # 卡住了、崩了在等人点提示：结束它（提示框跟着没了，不挡游戏）
         else:
             why = "内置 OBS 自己停了"
+            self._note_focus(status)
         if not status.get("active"):
             self.lost = True
             self.lost_path = Path(status["path"]) if status.get("path") else self._newest_file()

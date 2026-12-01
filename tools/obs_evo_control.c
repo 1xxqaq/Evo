@@ -15,6 +15,17 @@
      level <源的名字>   → {"peak":…}：这个源现在的音量峰值（0–1，第一次问时给它装上 OBS 的音量表；设置页"测试麦克风"用）
    只调 OBS 给插件用的函数（obs.dll、obs-frontend-api.dll 导出的，运行时用 GetProcAddress 找），不改 OBS 本身。
 
+   别抢游戏的前台（2026-12-01，用户打游戏时碰到的：内置 OBS 一启动，Apex 像被切到后台，没声音、帧数很低）：OBS 加载完
+   就让它藏着的主窗口要前台（OBSBasic::OBSInit 最后 activateWindow()），Windows 有时会给。Evo 那边去还前台没用（Evo 不是
+   前台程序，这台电脑的前台锁几乎无限长，会被拒绝），所以在 OBS 里面做：
+     1. 加载完那一刻（FINISHED_LOADING，就在 activateWindow() 前面、同一个线程）把主窗口设成不接受激活（WS_EX_NOACTIVATE）、
+        工具窗口（任务栏上没有它）、禁用（EnableWindow FALSE），让它要不到前台
+     2. 加载完以后 WATCH_MS 毫秒里每 50 毫秒看一眼：前台在 OBS 手里（它就是前台程序，Windows 允许它把前台给别人）就还给
+        Evo 告诉它的游戏窗口（环境变量 EVO_OBS_GAME_WINDOW，窗口句柄的十进制数）；每秒让主窗口别在任务栏上闪一次
+     3. status 的回答里带上 fg_taken（前台被 OBS 拿走了几次）、fg_returned（还回去了几次）、fg_failed（没还成几次）、
+        noactivate（第 1 步做了没有），Evo 写进日志
+   不模拟任何按键、鼠标（原则 1），只调 Windows 管窗口的函数。
+
    编法（obs_lite.py 自动做）：gcc -shared -O2 -s -static -o obs_evo_control.dll obs_evo_control.c（MSYS2 的 ucrt64） */
 #include <windows.h>
 #include <stdbool.h>
@@ -57,6 +68,13 @@ static void *meter;
 static char meter_source[256];
 static volatile float meter_db = -1000.0f;
 
+static void *(*f_main_window_handle)(void);
+static HWND main_window;            /* OBS 的主窗口（藏着的） */
+static HWND game_window;            /* 前台被拿走时还给它（EVO_OBS_GAME_WINDOW），没给就是 NULL */
+static HANDLE watch_thread;
+static volatile LONG fg_taken, fg_returned, fg_failed, noactivate;
+#define WATCH_MS 20000
+
 static void *module;
 static wchar_t pipe_name[256];
 static HANDLE server_thread;
@@ -72,6 +90,58 @@ static double now_unix(void)
 	return (double)(t - 116444736000000000ULL) / 1e7;
 }
 
+/* 第 1 步：主窗口不接受激活、不上任务栏、禁用（在 OBS 的界面线程里调，马上生效） */
+static void calm_main_window(void)
+{
+	if (!f_main_window_handle)
+		return;
+	main_window = (HWND)f_main_window_handle();
+	if (!main_window || !IsWindow(main_window))
+		return;
+	LONG_PTR ex = GetWindowLongPtrW(main_window, GWL_EXSTYLE);
+	SetWindowLongPtrW(main_window, GWL_EXSTYLE, (ex | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW) & ~(LONG_PTR)WS_EX_APPWINDOW);
+	EnableWindow(main_window, FALSE);
+	InterlockedExchange(&noactivate, 1);
+}
+
+static bool ours(HWND hwnd)
+{
+	DWORD pid = 0;
+	GetWindowThreadProcessId(hwnd, &pid);
+	return pid == GetCurrentProcessId();
+}
+
+/* 第 2 步：看着前台，在 OBS 手里就还给游戏；每秒让主窗口别闪 */
+static DWORD WINAPI watch(LPVOID param)
+{
+	(void)param;
+	bool held = false;
+	for (int ms = 0; ms < WATCH_MS && !stopping; ms += 50) {
+		HWND front = GetForegroundWindow();
+		if (front && ours(front)) {
+			if (!held)
+				InterlockedIncrement(&fg_taken);
+			held = true;
+			if (game_window && IsWindow(game_window)) {
+				if (SetForegroundWindow(game_window)) {
+					InterlockedIncrement(&fg_returned);
+					held = false;
+				} else {
+					InterlockedIncrement(&fg_failed);
+				}
+			}
+		} else {
+			held = false;
+		}
+		if (main_window && ms % 1000 == 0) {
+			FLASHWINFO fi = {sizeof(fi), main_window, FLASHW_STOP, 0, 0};
+			FlashWindowEx(&fi);
+		}
+		Sleep(50);
+	}
+	return 0;
+}
+
 static void on_event(int event, void *data)
 {
 	(void)data;
@@ -81,6 +151,9 @@ static void on_event(int event, void *data)
 	} else if (event == EVENT_RECORDING_STOPPED) {
 		stopped_at = now_unix();
 	} else if (event == EVENT_FINISHED_LOADING) {
+		calm_main_window();  /* 紧接着 OBS 就要 activateWindow()：先让主窗口要不到前台 */
+		if (!watch_thread)
+			watch_thread = CreateThread(NULL, 0, watch, NULL, 0, NULL);
 		InterlockedExchange(&ready, 1);
 	}
 }
@@ -161,8 +234,10 @@ static void handle(char *cmd, char *out, size_t cap)
 			return;
 		}
 		char *path = f_get_last_recording ? f_get_last_recording() : NULL;
-		snprintf(out, cap, "{\"ready\":true,\"active\":%s,\"started_at\":%.6f,\"stopped_at\":%.6f,\"path\":",
-			 f_recording_active() ? "true" : "false", started_at, stopped_at);
+		snprintf(out, cap, "{\"ready\":true,\"active\":%s,\"started_at\":%.6f,\"stopped_at\":%.6f,"
+			 "\"fg_taken\":%ld,\"fg_returned\":%ld,\"fg_failed\":%ld,\"noactivate\":%s,\"path\":",
+			 f_recording_active() ? "true" : "false", started_at, stopped_at, fg_taken, fg_returned, fg_failed,
+			 noactivate ? "true" : "false");
 		if (path) {
 			json_str(out, cap, path);
 			f_bfree(path);
@@ -281,6 +356,7 @@ __declspec(dllexport) bool obs_module_load(void)
 	FIND(f_get_last_recording, fe, "obs_frontend_get_last_recording");
 	FIND(f_add_event_callback, fe, "obs_frontend_add_event_callback");
 	FIND(f_remove_event_callback, fe, "obs_frontend_remove_event_callback");
+	FIND(f_main_window_handle, fe, "obs_frontend_get_main_window_handle");
 	FIND(f_bfree, obs, "bfree");
 	FIND(f_blog, obs, "blog");
 	FIND(f_get_source_by_name, obs, "obs_get_source_by_name");
@@ -301,6 +377,10 @@ __declspec(dllexport) bool obs_module_load(void)
 	    !f_volmeter_attach_source || !f_volmeter_add_callback || !f_volmeter_remove_callback || !f_volmeter_destroy)
 		return false;
 	_snwprintf(pipe_name, 256, L"\\\\.\\pipe\\%s", name);
+	wchar_t game[32];
+	DWORD g = GetEnvironmentVariableW(L"EVO_OBS_GAME_WINDOW", game, 32);
+	if (g > 0 && g < 32)
+		game_window = (HWND)(uintptr_t)_wcstoui64(game, NULL, 10);
 	f_add_event_callback(on_event, NULL);
 	server_thread = CreateThread(NULL, 0, serve, NULL, 0, NULL);
 	if (f_blog)
@@ -318,6 +398,10 @@ __declspec(dllexport) void obs_module_unload(void)
 		CloseHandle(wake);
 	WaitForSingleObject(server_thread, 1000);
 	CloseHandle(server_thread);
+	if (watch_thread) {
+		WaitForSingleObject(watch_thread, 200);
+		CloseHandle(watch_thread);
+	}
 	if (f_remove_event_callback)
 		f_remove_event_callback(on_event, NULL);
 	if (meter) {
