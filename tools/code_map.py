@@ -12,7 +12,7 @@ python tools/code_map.py --check   只检查地图是不是最新的、每个文
 
 怎么分组写在下面的 SECTIONS 里。code/ 和 tools/ 的新文件要自己加进去（没加的检查不通过，地图里列在"还没分组"）；
 tests/、config/、panel/templates/ 按文件夹自动列出。只列 git 记着的文件和还没提交的新文件
-（.gitignore 里的不列：小程序的文件、截图、数据）。
+（.gitignore 里的不列：miniprogram/、截图、数据）。
 """
 
 import ast
@@ -85,11 +85,11 @@ SECTIONS = [
     ("测试工具（给玩家的 Evo测试工具.exe）", None, [
         "code/evo_tester.py", "code/tester_window.py", "code/tester_capture.py", "code/tester_info.py",
         "code/tester_projects.py", "code/tester_answers.py"]),
+    ("小程序", "Evo 里的云同步（页面 `_cloud.html` 在上面的模板里，测试在下面的测试里）", [
+        "code/cloud_sync.py", "code/panel_cloud.py", "code/cloud_relay.py"]),
     # 只在本机、不进 git 的文件（.gitignore 里）扫不到，固定写一段
-    ("小程序", None, "只在本机、不进 git（见 docs/小程序.md）：`miniprogram/`，和 Evo 里绑定、上传战绩的 "
-                     "`code/cloud_sync.py`、`code/panel_cloud.py`、`panel/templates/_cloud.html`、"
-                     "`tests/test_cloud_sync.py`、`tools/cloud_ping.py`；国内备用线路 `code/cloud_relay.py`、`tests/test_cloud_relay.py`"
-                     "（evotracker.cn 连不上时经派圈助手的云环境取公开文件）"),
+    ("小程序", "只在本机", "小程序本身在公开仓库 Evo-Apex/paiquan-miniprogram。这里只在本机、不进 git（见 docs/小程序.md）："
+                       "`miniprogram/`（本机的副本、预览工具）、`docs/小程序.md`、`tools/cloud_ping.py`"),
     ("开发用的脚本（tools/）", "打包、安装、发布", [
         "tools/build.py", "tools/evo.spec", "tools/build_ffmpeg.py", "tools/obs_lite.py", "tools/obs_stub.c", "tools/obs_evo_control.c", "tools/install.py", "tools/release.py", "tools/publish.py",
         "tools/installer.py", "tools/evo.iss",

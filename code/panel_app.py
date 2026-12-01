@@ -57,8 +57,8 @@ import telemetry
 import update_check
 import updater
 import paths
-try:  # 设置页"微信小程序"一栏。小程序的文件只在开发者电脑上，不上传 GitHub、小程序上线前不打进安装包
-    import panel_cloud  # （2026-10-24 用户决定）：没有就不显示这一栏
+try:  # 设置页"微信小程序"一栏。打包时可以去掉它（tools/evo.spec 的 WITH_CLOUD，小程序上线前的 0.4.x 就是这样）
+    import panel_cloud  # ：没有就不显示这一栏
 except ImportError:
     panel_cloud = None
 from paths import CAPTURES_DIR, CONFIG_DIR, PANEL_DIR, data_absolute

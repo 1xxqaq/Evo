@@ -16,7 +16,7 @@ Evo：一个轻量、开源的 Apex Legends 战绩记录器，面向 PC 玩家�
 | 改页面 | [docs/面板.md](docs/面板.md) |
 | 打包、安装、发布、改托盘或窗口 | [docs/底座.md](docs/底座.md) |
 | 做小程序、云同步（`miniprogram/`、Evo 上传战绩） | [docs/小程序.md](docs/小程序.md) |
-| 做「派圈助手」（和合作者一起做的小程序，集成 Evo；2026-10-26 起） | 仓库在 **`E:\paiquan-miniprogram`**（私有共享仓库 `AugustHuangMX/paiquan-miniprogram`，用户是拥有者）：先读那个仓库里的 `AGENTS.md`（合作者写的，不是本仓库这份）、`AI-CONTEXT.md`、`PRODUCT.md`（合作者的规矩：中英双语、深浅主题、不编数据、600 条测试）。合作者给了用户很大的自由度：**首页（地图页）和「我的」页由用户全权负责，结构也可以改；所有页面都可以滑动**（2026-10-27，原来的"一屏出结论"取消了），怎么改问用户、不用等合作者；他 `AGENTS.md` 的 8 条红线照守。在 Evo 这个窗口里直接改那个文件夹，不另开窗口。在开发者工具里看效果、截图：照 `miniprogram/paiquan-preview/README.md` 做（只在本机；用我们的 AppID 和测试云环境复制一份，不碰他的项目和云环境） |
+| 做「派圈助手」（和合作者一起做的小程序，集成 Evo；2026-10-26 起） | 仓库在 **`E:\paiquan-miniprogram`**（公开仓库 `Evo-Apex/paiquan-miniprogram`，用户是管理员；原来是私有的 `AugustHuangMX/paiquan-miniprogram`）：先读那个仓库里的 `AGENTS.md`（合作者写的，不是本仓库这份）、`AI-CONTEXT.md`、`PRODUCT.md`（合作者的规矩：中英双语、深浅主题、不编数据、600 条测试）。合作者给了用户很大的自由度：**首页（地图页）和「我的」页由用户全权负责，结构也可以改；所有页面都可以滑动**（2026-10-27，原来的"一屏出结论"取消了），怎么改问用户、不用等合作者；他 `AGENTS.md` 的 8 条红线照守。在 Evo 这个窗口里直接改那个文件夹，不另开窗口。在开发者工具里看效果、截图：照 `miniprogram/paiquan-preview/README.md` 做（只在本机；用我们的 AppID 和测试云环境复制一份，不碰他的项目和云环境） |
 | 做录像（整局录像、进度条上的事件；2026-11-20 起） | [docs/录像.md](docs/录像.md)（定下来的做法、分步）；实测数据在 [docs/录屏实测.md](docs/录屏实测.md) |
 | 审 PR（学弟 wzxlll33、其他网友提的） | [docs/PR_review.md](docs/PR_review.md)：每次都照它做 |
 | 给新版本做宣传图（新功能配图） | [release/做图流程.md](release/做图流程.md)：每次都照它做（`python tools/feature_cards.py`），风格不要自己改 |
@@ -122,4 +122,8 @@ RP：游戏里没有单一的"总 RP"，只有"段位 + 段内进度"。**总分
 - 新增依赖前先说明理由和对内存 / 体积的影响
 - 不要删除或覆盖我的截图样本
 - 不提交到仓库：`captures/`（测试截图）、`data/`、数据库文件、`site/`；小程序的 AppSecret、云开发的密钥（也不写进 Evo）；别的玩家的名字和 ID（队友的测试答案只在本机：`tests/replay_20261016_teammates.csv`、`tests/in_match_teammates.json`）
-- **微信小程序的内容不上传 Evo 的 GitHub 仓库**（2026-10-24 用户决定；2026-10-26 调整：和合作者一起做的小程序「派圈助手」在私有共享仓库 `AugustHuangMX/paiquan-miniprogram` 里，集成 Evo 的代码放那里没问题）：`miniprogram/`、`docs/小程序.md`，以及 Evo 里绑定、上传战绩的 `code/cloud_sync.py`、`code/panel_cloud.py`、`panel/templates/_cloud.html`、`tests/test_cloud_sync.py`、`tools/cloud_ping.py`（都写在 `.gitignore` 里，只在本机；画二维码的 `code/qr.py` 2026-11-17 起公开：看直播页的 B站扫码登录也用它；之前的提交在本机分支 `local/miniprogram-history`，不推送）。GitHub 上的 Evo 没有这些文件也要能运行（找不到就不显示那一栏、不同步）；0.4.0–0.4.3 的安装包里没有它们，派圈助手 2026-10-29 过审发布后 0.5.0 起打进去（`tools/evo.spec` 的 `WITH_CLOUD = True`）。别的文档里写到小程序照常上传。推送前先查 `git log origin/main..main -- <这些路径>` 为空
+- **小程序和 Evo 里的云同步代码放在哪**（2026-10-24 用户决定小程序不上传 Evo 的 GitHub；2026-12-01 用户改了：派圈助手的仓库已经公开，代码签名又要在 GitHub 上从源码打包）：
+  - 小程序「派圈助手」（页面、云函数）在公开仓库 `Evo-Apex/paiquan-miniprogram` 里，集成 Evo 的小程序代码放那里
+  - Evo 里打进安装包的云同步代码**在 Evo 仓库里、照常提交**：绑定、上传战绩的 `code/cloud_sync.py`、`code/panel_cloud.py`、`panel/templates/_cloud.html`，国内备用线路 `code/cloud_relay.py`，和测试 `tests/test_cloud_sync.py`、`tests/test_cloud_relay.py`（以前只在本机，之前的提交在本机分支 `local/miniprogram-history`，那个分支照旧不推送）
+  - 还是只在本机、不进 Evo 仓库的：`miniprogram/`（本机的副本、预览工具 `paiquan-preview`、项目配置）、`docs/小程序.md`、`tools/cloud_ping.py`（都写在 `.gitignore` 里）。推送前先查 `git log origin/main..main -- miniprogram docs/小程序.md tools/cloud_ping.py` 为空
+  - 小程序的 AppSecret、云开发的密钥照旧不进任何仓库（见上一条）

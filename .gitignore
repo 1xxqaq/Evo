@@ -65,17 +65,12 @@ desktop.ini
 tests/in_match_teammates.json
 
 # ===== 微信小程序：只在本机，不上传 GitHub（2026-10-24 用户决定；原来的提交在本机分支 local/miniprogram-history）=====
-# 小程序本身（页面、云函数）和 Evo 里绑定、上传战绩的部分。GitHub 上的 Evo 没有这些文件也能运行（不显示那一栏、不同步）
+# 小程序本身在公开的派圈助手仓库 Evo-Apex/paiquan-miniprogram；这里的 miniprogram/ 是本机的副本和预览工具。
+# Evo 里打进安装包的云同步代码（cloud_sync.py、panel_cloud.py、cloud_relay.py、_cloud.html 和它们的测试）
+# 2026-12-01 起进 git（用户决定：代码签名要在 GitHub 上从源码打包，安装包里的代码都要公开）
 miniprogram/
 docs/小程序.md
-code/cloud_sync.py
-code/panel_cloud.py
-panel/templates/_cloud.html
-tests/test_cloud_sync.py
 tools/cloud_ping.py
-# 国内备用线路（2026-11-19）：evotracker.cn 连不上时经派圈助手的云环境取公开文件，用云同步的匿名登录，所以也只在本机
-code/cloud_relay.py
-tests/test_cloud_relay.py
 # 宣传片（onetake 做的，见 release/宣传片/分镜.md）：用到 onetake 的 motion.js（PolyForm Noncommercial 许可，不能放进 AGPL 的仓库），视频文件也很大，只留在本机
 release/宣传片/
 # 第二支宣传片（Evo × 派圈助手，2026-11-08）：同上，onetake 做的，只留在本机

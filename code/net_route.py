@@ -5,7 +5,7 @@
    全体玩家、赛事数据都用它：describe(e) → "连接被重置"；labeled(url, e) → "dl.evotracker.cn：连接被重置"
 2. 国内备用线路的入口：有的国内网络按域名拦了 evotracker.cn，公告、赛程、地图轮换、全体玩家都取不到。
    get(name, primary, official) 先照旧连 evotracker.cn，连不上再经派圈助手的云环境取同一个文件（cloud_relay.py）。
-   cloud_relay.py 和云同步一样只在开发者电脑上、不上传 GitHub：GitHub 上的 Evo 没有它，就只连 evotracker.cn，别的照旧。
+   打包时去掉了 cloud_relay.py（tools/evo.spec 的 WITH_CLOUD），就只连 evotracker.cn，别的照旧。
    official 是 False（测试、预览把地址换成了别的）时也只连那个地址，绝不走备用线路
 
 primary() 的规矩：从 evotracker.cn 取，返回内容（bytes）；连不上（重置、超时、查不到地址、证书不对、服务器 5xx）

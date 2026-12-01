@@ -1,0 +1,245 @@
+{# 微信小程序（云同步 cloud_sync.py，路由 panel_cloud.py，方案见 docs/小程序.md）：绑定以后每局战绩同步到云端，
+   在微信小程序里看。没绑定：说明 + "绑定微信"（对话框里显示二维码，5 分钟内有效，每 2 秒问一次绑定好了没有；
+   绑好后问绑定前记录的局要不要也传，2026-10-24 用户决定要问）。绑定了：绑定时间、上次同步、"立即同步"、"解绑…"
+   （确认一次，云端的数据一起删：2026-11-11 用户决定，原来"只解绑、云端留着"的数据手机上看不到也删不掉）。
+   看演示数据时不能绑定 #}
+{% set cloud = cloud_view() %}
+<section class="card settings-card" id="cloud" aria-labelledby="h-cloud">
+  <h2 id="h-cloud">微信小程序</h2>
+  {% if not cloud.bound %}
+  <div class="setting">
+    <div class="setting-text">
+      <div class="setting-name">在手机上看战绩</div>
+      <div class="setting-desc">绑定后，即可在微信小程序「{{ cloud.mini_name }}」上随时查看并且分享自己的战绩</div>
+      {% if cloud.demo %}<div class="setting-desc">现在看的是演示数据，不能绑定</div>{% endif %}
+    </div>
+    <div class="setting-actions">
+      <button type="button" class="btn btn-primary" id="cloud-bind-btn" aria-haspopup="dialog" {{ 'disabled' if cloud.demo }}>绑定微信</button>
+    </div>
+  </div>
+  {% else %}
+  <div class="setting">
+    <div class="setting-text">
+      <div class="setting-name">已绑定微信<span class="cloud-on" aria-hidden="true"></span></div>
+      <div class="setting-desc">绑定于 {{ cloud.bound_text }}。每局结束后自动同步，在小程序「{{ cloud.mini_name }}」里查看</div>
+      {% if cloud.last_text %}<div class="setting-desc{{ ' update-error' if cloud.last_failed }}">{{ cloud.last_text }}</div>{% endif %}
+    </div>
+    <div class="setting-actions">
+      <form method="post" action="{{ url_for('cloud.sync_now') }}">
+        <input type="hidden" name="token" value="{{ token }}">
+        <button type="submit" class="btn">立即同步</button>
+      </form>
+      <button type="button" class="btn btn-danger" id="cloud-unbind-btn" aria-haspopup="dialog">解绑…</button>
+    </div>
+  </div>
+  {% if cloud.old is none and cloud.old_count %}
+  {# 绑定时关掉了对话框、没回答：在这里接着问 #}
+  <div class="setting">
+    <div class="setting-text">
+      <div class="setting-name">绑定前记录的 <span class="num">{{ cloud.old_count }}</span> 局要不要也传上去？</div>
+      <div class="setting-desc">回答之前只传绑定以后的对局</div>
+    </div>
+    <div class="setting-actions">
+      <form method="post" action="{{ url_for('cloud.old') }}">
+        <input type="hidden" name="token" value="{{ token }}">
+        <input type="hidden" name="upload" value="0">
+        <button type="submit" class="btn">只传以后的</button>
+      </form>
+      <form method="post" action="{{ url_for('cloud.old') }}">
+        <input type="hidden" name="token" value="{{ token }}">
+        <input type="hidden" name="upload" value="1">
+        <button type="submit" class="btn">也传上去</button>
+      </form>
+    </div>
+  </div>
+  {% endif %}
+  {% endif %}
+</section>
+
+{% if not cloud.bound and not cloud.demo %}
+<dialog class="dialog cloud-dialog" id="cloud-bind-dialog" aria-labelledby="h-cloud-bind">
+  <div class="cloud-body">
+    <h2 id="h-cloud-bind" tabindex="-1">用微信扫码绑定</h2>
+    <div data-step="qr">
+      <div class="cloud-qr" id="cloud-qr"><span class="cloud-qr-wait">正在生成二维码…</span></div>
+      {# 怎么扫：领到小程序码时用微信扫一扫（直接打开小程序的绑定页）；码池空了用 Evo 自己画的二维码，要在小程序里扫 #}
+      <ol class="cloud-howto" data-howto="wxcode" hidden>
+        <li>打开微信，点右上角的"+"→"扫一扫"</li>
+        <li>扫上面的小程序码，在打开的页面里点"绑定"</li>
+      </ol>
+      <ol class="cloud-howto" data-howto="qr" hidden>
+        <li>在微信里打开小程序「{{ cloud.mini_name }}」</li>
+        <li>在"我的"里点"扫码绑定"，扫上面的二维码</li>
+      </ol>
+      <p class="cloud-wait" id="cloud-wait" hidden><span class="cloud-pulse" aria-hidden="true"></span>
+        <span>等待扫码 · <span class="num" id="cloud-countdown">5:00</span> 内有效</span></p>
+      <p class="cloud-error" id="cloud-error" hidden></p>
+    </div>
+    <div data-step="expired" hidden>
+      <p class="dialog-desc">二维码过期了（5 分钟内有效）。点"重新获取"换一个。</p>
+    </div>
+    <div data-step="old" hidden>
+      <p class="cloud-ok">绑定成功</p>
+      <p class="dialog-desc">绑定前记录的 <span class="num" id="cloud-old-count"></span> 局要不要也传上去？回答之前只传绑定以后的对局，以后也可以在这一栏回答。</p>
+    </div>
+    <div data-step="done" hidden>
+      <p class="cloud-ok">绑定成功</p>
+      <p class="dialog-desc">之后每局结束后会自动同步，在小程序「{{ cloud.mini_name }}」里就能看到。</p>
+    </div>
+    <p class="sr-only" role="status" aria-atomic="true" id="cloud-status"></p>
+    <div class="dialog-actions">
+      <button type="button" class="btn-text" data-cloud-close>取消</button>
+      <button type="button" class="btn" data-cloud-action="retry" hidden>重新获取</button>
+      <button type="button" class="btn" data-cloud-action="old-no" hidden>只传以后的</button>
+      <button type="button" class="btn" data-cloud-action="old-yes" hidden>也传上去</button>
+      <button type="button" class="btn btn-primary" data-cloud-action="done" hidden>好的</button>
+    </div>
+  </div>
+</dialog>
+{% endif %}
+
+{% if cloud.bound %}
+<dialog class="dialog" id="cloud-unbind-dialog" aria-labelledby="h-cloud-unbind" aria-describedby="cloud-unbind-desc">
+  <form method="post" action="{{ url_for('cloud.unbind') }}">
+    <input type="hidden" name="token" value="{{ token }}">
+    <h2 id="h-cloud-unbind" tabindex="-1" autofocus>解绑微信？</h2>
+    <p id="cloud-unbind-desc" class="dialog-desc">解绑后 Evo 不再上传战绩，这台电脑已经传到云端的战绩会一起删掉，不能恢复。电脑上的战绩不受影响，重新绑定时可以再传上去。</p>
+    <div class="dialog-actions">
+      <button type="button" class="btn-text" data-cloud-close>取消</button>
+      <button type="submit" class="btn btn-danger">解绑</button>
+    </div>
+  </form>
+</dialog>
+{% endif %}
+
+<script>
+  (function () {
+    var token = "{{ token }}", headers = { "X-Evo-Fetch": "1" };
+    function post(url, fields) {
+      var body = new FormData();
+      body.append("token", token);
+      Object.keys(fields || {}).forEach(function (k) { body.append(k, fields[k]); });
+      return fetch(url, { method: "POST", body: body, headers: headers }).then(function (r) {
+        if (!r.ok) throw new Error();
+        return r.json();
+      });
+    }
+
+    var unbindBtn = document.getElementById("cloud-unbind-btn");
+    if (unbindBtn) {
+      // 打开设置页时问一次云端：在手机上解绑了，就重新打开页面，这一栏显示"没绑定"
+      post("{{ url_for('cloud.refresh') }}").then(function (s) { if (s.bound === false) location.reload(); }).catch(function () {});
+      var unbindDialog = document.getElementById("cloud-unbind-dialog");
+      unbindBtn.addEventListener("click", function () { unbindDialog.showModal(); });
+      unbindDialog.querySelector("[data-cloud-close]").addEventListener("click", function () { unbindDialog.close(); });
+    }
+
+    var bindBtn = document.getElementById("cloud-bind-btn");
+    var dialog = document.getElementById("cloud-bind-dialog");
+    if (!bindBtn || !dialog) return;
+    var qrBox = document.getElementById("cloud-qr"), wait = document.getElementById("cloud-wait");
+    var countdown = document.getElementById("cloud-countdown"), error = document.getElementById("cloud-error");
+    var status = document.getElementById("cloud-status"), closeBtn = dialog.querySelector("[data-cloud-close]");
+    var pollTimer = null, tickTimer = null, endAt = 0, bound = false, run = 0;
+
+    function say(text) { status.textContent = text; }
+    function step(name, actions) {
+      dialog.querySelectorAll("[data-step]").forEach(function (el) { el.hidden = el.dataset.step !== name; });
+      dialog.querySelectorAll("[data-cloud-action]").forEach(function (el) {
+        el.hidden = (actions || []).indexOf(el.dataset.cloudAction) < 0;
+      });
+      closeBtn.textContent = name === "qr" || name === "expired" ? "取消" : "以后再说";
+      closeBtn.hidden = name === "done";
+    }
+    function stop() { clearTimeout(pollTimer); clearInterval(tickTimer); run += 1; }
+    function fail(message) { error.textContent = message; error.hidden = false; }
+
+    function tick() {
+      var left = Math.max(0, Math.round((endAt - Date.now()) / 1000));
+      countdown.textContent = Math.floor(left / 60) + ":" + String(left % 60).padStart(2, "0");
+      if (left === 0) {
+        stop();
+        step("expired", ["retry"]);
+        say("二维码过期了，可以重新获取");
+      }
+    }
+    function poll(mine) {
+      pollTimer = setTimeout(function () {
+        post("{{ url_for('cloud.check') }}").then(function (s) {
+          if (mine !== run) return;
+          if (!s.ok) { fail(s.error + "，正在重试…"); return poll(mine); }
+          error.hidden = true;
+          if (!s.bound) return poll(mine);
+          stop();
+          bound = true;
+          if (s.old_count) {
+            document.getElementById("cloud-old-count").textContent = s.old_count;
+            step("old", ["old-no", "old-yes"]);
+            say("绑定成功。绑定前记录的 " + s.old_count + " 局要不要也传上去？");
+          } else {
+            step("done", ["done"]);
+            say("绑定成功");
+          }
+        }).catch(function () {
+          if (mine !== run) return;
+          fail("连不上 Evo，正在重试…");
+          poll(mine);
+        });
+      }, 2000);
+    }
+    function start() {
+      stop();
+      var mine = run;
+      step("qr", []);
+      qrBox.innerHTML = '<span class="cloud-qr-wait">正在生成二维码…</span>';
+      wait.hidden = true;
+      error.hidden = true;
+      post("{{ url_for('cloud.bind') }}").then(function (s) {
+        if (mine !== run) return;
+        if (!s.ok) {
+          qrBox.innerHTML = '<span class="cloud-qr-wait">没有生成二维码</span>';
+          fail(s.error);
+          step("qr", ["retry"]);
+          return;
+        }
+        if (s.image) {
+          qrBox.innerHTML = '<img src="data:image/png;base64,' + s.image + '" alt="小程序码，用微信扫一扫">';
+        } else {
+          qrBox.innerHTML = s.svg;
+        }
+        dialog.querySelectorAll("[data-howto]").forEach(function (el) {
+          el.hidden = el.dataset.howto !== (s.image ? "wxcode" : "qr");
+        });
+        endAt = Date.now() + s.expires_in * 1000;
+        wait.hidden = false;
+        tick();
+        tickTimer = setInterval(tick, 1000);
+        say(s.image ? "小程序码已生成，5 分钟内有效。用微信扫一扫" : "二维码已生成，5 分钟内有效。在小程序里点扫码绑定");
+        poll(mine);
+      }).catch(function () {
+        if (mine !== run) return;
+        qrBox.innerHTML = '<span class="cloud-qr-wait">没有生成二维码</span>';
+        fail("连不上 Evo，请稍后再试");
+        step("qr", ["retry"]);
+      });
+    }
+    function answer(upload) {
+      post("{{ url_for('cloud.old') }}", { upload: upload ? "1" : "0" }).finally(function () { location.reload(); });
+    }
+
+    bindBtn.addEventListener("click", function () {
+      dialog.showModal();
+      document.getElementById("h-cloud-bind").focus();
+      start();
+    });
+    dialog.addEventListener("close", function () {
+      stop();
+      if (bound) location.reload();  // 绑定成功：重新打开页面，这一栏显示"已绑定"
+    });
+    closeBtn.addEventListener("click", function () { dialog.close(); });
+    dialog.querySelector('[data-cloud-action="retry"]').addEventListener("click", start);
+    dialog.querySelector('[data-cloud-action="old-no"]').addEventListener("click", function () { answer(false); });
+    dialog.querySelector('[data-cloud-action="old-yes"]').addEventListener("click", function () { answer(true); });
+    dialog.querySelector('[data-cloud-action="done"]').addEventListener("click", function () { dialog.close(); });
+  })();
+</script>
