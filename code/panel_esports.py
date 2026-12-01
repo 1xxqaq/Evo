@@ -55,7 +55,9 @@ import follow_alerts
 import follows
 import game_detect
 import live_status
+import map_rotation
 import qr
+import scrims_data
 import watch_bilibili
 import watch_douyin
 import watch_douyu
@@ -83,6 +85,11 @@ SLOTS = ("0", "1", "2", "3")  # 多屏同看：页面上最多 4 格，每格一
 _playing = {}  # 格子 → 正在中转的那一路（每格一次只播一路：这一格开新的一路就停掉它上一路）
 _chats = {}    # 格子 → 正在转的那一路抖音弹幕（同上，每格一次只转一路）
 _playing_lock = threading.Lock()
+# 训练赛积分（/esports/scrims，2026-12-01，和 APEX DATA TOOLBOX · 薄荷佬合作）
+SCRIMS_LIVE = 75 * 60  # 秒：最新的一场最后一局开始以后这么久以内算"进行中"（他的文件里没有状态这一项，先按时间猜，见 todo.md）
+SCRIMS_STALE = 3600  # 秒：统计服务器这么久没从他网站上问成功，写"更新异常"
+SCRIMS_POWERED_URL = "https://bohedata.site"  # 页面最底下的署名点了打开的（他要求至少一个能点到官网的入口）
+EVENT_CODE_RE = re.compile(r"\s+[0-9a-f]{6}$")  # "INTL LAN cb8203" 末尾的编号（好读的名字等他给）
 log = logging.getLogger("evo")
 _status = {"at": 0.0, "found": {}}  # 上次查到的：{选手 id: live_status 的结果}
 _status_lock = threading.Lock()  # 同时打开两次页面时只查一次
@@ -239,6 +246,106 @@ def page():
         streamers=[{**member(s, s.get("team", "")), "watch": url_for("esports.streamers", p=s["id"])}
                    for s in esports_data.streamers(data)],
         follow=follow_config(data))
+
+
+# ---------- 训练赛积分（电竞页的子页，2026-12-01，和 APEX DATA TOOLBOX · 薄荷佬合作）----------
+
+def team_key(name):
+    """队名对队徽用：只留字母和数字、不分大小写（"Team Liquid" 和 "TEAM LIQUID" 算一支）。"""
+    return re.sub(r"[^0-9a-z]", "", (name or "").casefold())
+
+
+def place_class(place):
+    """一局的名次怎么上色：冠军 p1（红）、第 2–3 p2（紫），和战绩页的名次一样；第 4–10 mid（正常的字）；其余 low（淡一级）。"""
+    return "p1" if place == 1 else "p2" if place <= 3 else "mid" if place <= 10 else "low"
+
+
+def span_text(seconds):
+    """多久："45 分钟" / "9 小时" / "3 天"。"""
+    minutes = max(1, int(seconds // 60))
+    if minutes < 60:
+        return f"{minutes} 分钟"
+    hours = minutes // 60
+    return f"{hours} 小时" if hours < 48 else f"{hours // 24} 天"
+
+
+def _place_tip(n, map_name, result):
+    """鼠标停在一局的名次上写的（读屏软件也念它）："第 2 局 · 世界尽头：第 1 名，13 杀，25 分"。"""
+    parts = [f"第 {result['placement']} 名"]
+    if result["kills"] is not None:
+        parts.append(f"{result['kills']} 杀")
+    if result["points"] is not None:
+        parts.append(f"{result['points']} 分")
+    return f"第 {n} 局" + (f" · {map_name}" if map_name else "") + "：" + "，".join(parts)
+
+
+def scrims_view(got, logos, selected, now):
+    """训练赛积分页要显示的。got：scrims_data.get() 的；logos：{team_key(队名): 队徽地址}（电竞页赛程文件里的队徽）；
+    selected：选的是哪一场（网址里的 e，没有、找不到就看最新的一场）；now：电脑现在的时间（带时区）。
+    返回 {"off", "error", "fresh": 是不是这次下载的, "fetched_text": 下载的时间, "stale_for": 服务器多久没更新（不到一小时是 None）,
+    "events": 上面一排卡片, "board": 选的那一场, "cols": 每一局（第几局、地图、开始时间）, "rows": 积分榜每一行, "updated": 他更新的时间}。
+    进行中 / 已结束：文件里没有状态，最新的一场最后一局开始后 SCRIMS_LIVE 以内算进行中；服务器太久没更新时最新的那一场写"更新异常"。"""
+    out = {"off": got["off"], "error": got["error"], "fresh": got["ok"], "fetched_text": None, "stale_for": None,
+           "events": [], "board": None, "cols": [], "rows": [], "updated": None, "powered_url": SCRIMS_POWERED_URL}
+    feed = got["feed"]
+    if got["off"] or not feed:
+        return out
+    if got["fetched"]:
+        fetched = datetime.fromtimestamp(got["fetched"]).astimezone()
+        out["fetched_text"] = f"{day_text(fetched, now)} {fetched:%H:%M}"
+    stale = got["lag"] is not None and got["lag"] > SCRIMS_STALE
+    if stale:
+        out["stale_for"] = span_text(got["lag"])
+    newest = feed["events"][0]
+    chosen = next((e for e in feed["events"] if e["id"] == selected), newest)
+    for e in feed["events"]:
+        last = datetime.fromtimestamp(e["last"]).astimezone() if e["last"] else None
+        live = e is newest and not stale and last is not None and 0 <= now.timestamp() - e["last"] < SCRIMS_LIVE
+        out["events"].append({
+            "id": e["id"], "name": EVENT_CODE_RE.sub("", e["name"]) or e["name"],
+            "day": day_text(last, now) if last else "", "weekday": f"周{WEEKDAYS[last.weekday()]}" if last else "",
+            "games": len(e["games"]) or e["games_count"], "on": e is chosen, "live": live,
+            "state": "stale" if stale and e is newest else ("live" if live else "ended")})
+    out["board"] = next(card for card in out["events"] if card["on"])
+    by_team = {}  # 队 → {第几局: 那一局的成绩}（有编号按编号对，没有按队名）
+    for g in chosen["games"]:
+        map_name = map_rotation.zh_map(g["map"]) if g["map"] else ""
+        start = datetime.fromtimestamp(g["start"]).astimezone() if g["start"] else None
+        out["cols"].append({"n": g["number"], "map": map_name, "time": f"{start:%H:%M}" if start else None})
+        for r in g["results"]:
+            by_team.setdefault(r["id"] or team_key(r["name"]), {})[g["number"]] = (map_name, r)
+    for s in chosen["standings"]:
+        games = by_team.get(s["id"] or team_key(s["name"]), {})
+        cells = []
+        for col in out["cols"]:
+            got_game = games.get(col["n"])
+            cells.append({"p": got_game[1]["placement"], "cls": place_class(got_game[1]["placement"]),
+                          "tip": _place_tip(col["n"], got_game[0], got_game[1])} if got_game else None)
+        out["rows"].append({"rank": s["rank"], "name": s["name"], "initial": next((ch for ch in s["name"] if ch.isalnum()), "?").upper(),
+                            "logo": logos.get(team_key(s["name"])), "points": s["total_points"], "kills": s["total_kills"],
+                            "cells": cells})
+    if feed["generated"]:
+        made = datetime.fromtimestamp(feed["generated"]).astimezone()
+        out["updated"] = f"{made:%H:%M}" if made.date() == now.date() else f"{day_text(made, now)} {made:%H:%M}"
+    return out
+
+
+@bp.route("/esports/scrims")
+def scrims():
+    """电竞页的子页「训练赛积分」（esports_scrims.html）：打开时下载一次（scrims_data.get，60 秒内不重下），
+    不在后台定时下载。网址里的 e 选看哪一场。队徽用电竞页赛程文件里存着的（不为它另外下载）。"""
+    now = datetime.now().astimezone()
+    got = scrims_data.get()
+    if got["error"]:
+        log.info("训练赛积分：没下载到（%s）%s", got["error"], "，先用上次存下的" if got["feed"] else "")
+    saved = esports_data.cached()
+    data = saved["data"] if saved else None
+    logos = {}
+    for name in (data or {}).get("teams") or {}:
+        url = esports_data.logo_url(data, name)
+        if url:
+            logos[team_key(name)] = url
+    return render_template("esports_scrims.html", **scrims_view(got, logos, request.args.get("e", ""), now))
 
 
 @bp.get("/esports/live")

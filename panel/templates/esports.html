@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% from "_esports_follow.html" import star, follow_dialog %}
+{% from "_esports_nav.html" import esports_nav %}
 {% block title %}电竞 · Evo{% endblock %}
 
 {# "电竞"页面（panel_esports.py，2026-11-17 用户定的；0.6.0、0.6.1 里叫"赛事"）：正在进行（卡片）、主播（名单里开直播的选手）、即将开始、最近结束（一行一场）。
@@ -28,6 +29,10 @@
 {% endmacro %}
 
 {% block content %}
+{# 左边一栏子页（赛事和直播 / 训练赛积分，_esports_nav.html），下面的内容都在右边那一列 #}
+<div class="es-layout">
+{{ esports_nav('live') }}
+<div class="es-main">
 {% if not loaded %}
 <section class="card empty-card" role="status">
   <p class="es-empty-title">赛事信息没有读到</p>
@@ -166,6 +171,8 @@
 
 <p class="es-foot">赛事、队伍和每位选手的直播间由 Evo 统一维护。</p>
 {% endif %}
+</div>
+</div>
 {% endblock %}
 
 {% block scripts %}

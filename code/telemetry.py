@@ -104,7 +104,7 @@ KEY = re.compile(r"[a-z][a-z_]{0,23}")  # 页面名、平台名的写法（服�
 # Evo 窗口里的页面：网址对应的 Flask 端点 → 发出去的页面名（不在这里的页面不记）
 PAGES = {"overview": "overview", "matches": "matches", "recordings.page": "recordings", "recordings.watch": "recording_play",
          "stats": "stats", "seasons.page": "seasons", "esports.page": "esports", "esports.watch": "esports_watch",
-         "esports.streamers": "streamers", "feedback.page": "feedback", "settings": "settings"}
+         "esports.streamers": "streamers", "esports.scrims": "esports_scrims", "feedback.page": "feedback", "settings": "settings"}
 LANG_LINE = re.compile(r"游戏语言：(.+?)（(?:从|设置页选的)")  # 记录程序认出游戏语言时写的日志（screens.GameScreens）
 LOG_TAIL = 512 * 1024  # 找游戏语言时只读日志最后这么多字节
 _daily_lock = threading.Lock()  # 面板报页面时长（每分钟）和发送时删掉收下的日子可能同时来

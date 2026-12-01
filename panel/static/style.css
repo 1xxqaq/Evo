@@ -1394,7 +1394,7 @@ table.stats-table { width: 100%; border-collapse: collapse; }
 .es-fav-notify .switch { min-height: 32px; }
 .es-fav-sub { margin: 4px 0 0; font-size: 13px; font-weight: 600; color: var(--muted); }
 .es-fav > div:not(.es-section-head):not([hidden]) { display: flex; flex-direction: column; gap: 8px; }
-.es-fav > [hidden], #es-fav-msg[hidden] { display: none; }
+.es-fav[hidden], .es-fav > [hidden], #es-fav-msg[hidden] { display: none; }  /* .es-fav 自己也要：.es-section 的 display 会盖过 hidden（没关注任何人时整块不显示） */
 .es-fav-hint { margin: 0; font-size: 13px; color: var(--muted); }
 .es-fav-idle { margin: 0; padding: 0; list-style: none; display: flex; flex-wrap: wrap; gap: 8px; }
 .es-fav-chip { display: inline-flex; align-items: center; gap: 8px; height: 36px; padding: 0 2px 0 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--card); font-size: 13px; }
@@ -1444,6 +1444,85 @@ table.stats-table { width: 100%; border-collapse: collapse; }
 @media (prefers-reduced-motion: reduce) { .es-st { transition: none; } }
 .es-empty-title { margin: 0 0 6px; font-size: 16px; font-weight: 600; color: var(--text); }
 .es-empty-title + .small { margin: 0; }
+
+/* 电竞页左边一栏子页（2026-12-01 用户要的："像设置那样，在侧边栏右侧再生成子项"）：赛事和直播 / 训练赛积分。
+   样子和设置页的分类栏一样（共用 .settings-nav：没有图标、选中的有底色和左边一道红、滚动时停在上面；内容区窄了变成上面一排胶囊） */
+.es-layout { display: grid; grid-template-columns: 132px minmax(0, 1fr); grid-template-areas: "nav main"; gap: 20px; align-items: start; }
+.es-main { grid-area: main; display: flex; flex-direction: column; gap: 20px; min-width: 0; }  /* 和 .page 一样的间距：原来的内容照旧 */
+@container page (max-width: 679px) { .es-layout { grid-template-columns: minmax(0, 1fr); grid-template-areas: "nav" "main"; } }
+
+/* 训练赛积分（esports_scrims.html，2026-12-01，和 APEX DATA TOOLBOX · 薄荷佬合作；样子图用户看过） */
+.sc-head h2 { margin: 0; font-size: 16px; font-weight: 600; }
+.sc-source { margin: 4px 0 0; font-size: 13px; color: var(--muted); }
+/* 选一场：一排卡片，窄了横着滚 */
+.sc-events { display: flex; gap: 8px; margin: 0; padding: 0 0 2px; list-style: none; overflow-x: auto; scrollbar-width: thin; }
+.sc-event { display: flex; flex-direction: column; gap: 2px; min-width: 148px; padding: 10px 14px; border: 1px solid var(--border); border-radius: 6px;
+  background: var(--card); color: var(--muted); transition: border-color 0.15s, background-color 0.15s; }
+.sc-event:hover { border-color: var(--muted); }
+.sc-event:focus-visible { outline: 2px solid var(--p3-bg); outline-offset: 2px; }
+.sc-event.on { border-color: var(--text); color: var(--text); background: var(--nav-on-bg); }
+.sc-event-top { display: flex; align-items: center; gap: 6px; font-weight: 600; color: var(--text); white-space: nowrap; }
+.sc-event-sub { font-size: 12px; white-space: nowrap; }
+/* 积分榜 */
+.sc-board { padding: 0; overflow: hidden; }
+.sc-board-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; padding: 18px 24px 14px; }
+.sc-board-head h3 { margin: 0; font-size: 20px; font-weight: 700; overflow-wrap: anywhere; }
+.sc-board-sub { font-size: 13px; color: var(--muted); }
+.sc-status { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.sc-warn-tag { display: inline-flex; align-items: center; height: 22px; padding: 0 8px; border-radius: 4px; font-size: 12px; font-weight: 600;
+  color: var(--warn-text); background: var(--warn-bg); border: 1px solid var(--warn-border); }
+.sc-scroll { position: relative; overflow-x: auto; --sc-team-w: 260px; }  /* relative：表里读屏用的隐藏字不撑出页面 */
+@container page (max-width: 760px) { .sc-scroll { --sc-team-w: 170px; } }
+.sc-scroll:focus-visible { outline: 2px solid var(--p3-bg); outline-offset: -2px; }
+.sc-table { width: 100%; border-collapse: collapse; font-size: 14px; }
+.sc-table th, .sc-table td { padding: 0 10px; height: 40px; border-top: 1px solid var(--row-border); text-align: left; white-space: nowrap; }
+.sc-table thead th { height: auto; padding-top: 10px; padding-bottom: 10px; border-top: 1px solid var(--border); font-size: 12px; font-weight: 500;
+  color: var(--muted); vertical-align: bottom; }
+.sc-table .sc-rank { width: 56px; min-width: 56px; padding-left: 24px; color: var(--muted); box-sizing: border-box; }
+.sc-table tbody .sc-rank { font-size: 15px; }
+.sc-table tr.top3 .sc-rank { color: var(--text); }
+.sc-table .sc-team { width: var(--sc-team-w); min-width: var(--sc-team-w); max-width: var(--sc-team-w); font-weight: 600; box-sizing: border-box; }
+.sc-team-in { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.sc-table .sc-num { width: 64px; text-align: right; }
+.sc-table .sc-pts { font-size: 16px; }
+.sc-table .sc-game { width: 76px; text-align: center; line-height: 1.35; }
+.sc-table thead .sc-game span { display: block; }
+.sc-map { color: var(--text); font-weight: 500; }
+.sc-table .sc-fill { width: 100%; padding: 0; }  /* 多出来的宽度放在最右边，积分离队名近一点 */
+.sc-table th:last-child, .sc-table td:last-child { padding-right: 24px; }
+/* 窄了横着滚的时候，名次、队伍、积分三列不动（只滚每一局） */
+.sc-table .sc-rank, .sc-table .sc-team, .sc-table .sc-pts-col { position: sticky; background: var(--card); z-index: 1; }
+.sc-table .sc-rank { left: 0; }
+.sc-table .sc-team { left: 56px; }
+.sc-table .sc-pts-col { left: calc(56px + var(--sc-team-w)); min-width: 64px; box-sizing: border-box; }
+.sc-scroll.scrolled .sc-pts-col { box-shadow: inset -1px 0 0 var(--border); }
+.sc-table tbody tr:hover > * { background: color-mix(in srgb, var(--nav-on-bg) 60%, var(--card)); }
+/* 每一局的名次：冠军红、第 2–3 紫（和战绩页的名次一样），第 4–10 正常字，其余淡一级；鼠标停上去写击杀和得分 */
+.sc-place { display: inline-flex; align-items: center; justify-content: center; min-width: 30px; height: 24px; padding: 0 6px; border-radius: 4px; cursor: default; }
+.sc-place.mid { color: var(--text); }
+.sc-place.low { color: var(--muted); font-weight: 500; }
+.sc-legend { display: flex; flex-wrap: wrap; gap: 6px 16px; padding: 12px 24px 14px; border-top: 1px solid var(--row-border); font-size: 12px; color: var(--muted); }
+.sc-legend span { display: inline-flex; align-items: center; gap: 6px; }
+.sc-key { display: inline-block; width: 10px; height: 10px; border-radius: 2px; }
+/* 数据来源：页面最底下居中的一枚胶囊 "Powered by APEX DATA TOOLBOX 薄荷佬"（用户要的：有设计感、不像超链接，跟在内容最后、不悬浮）。
+   薄荷绿取他网站的主色；浅色主题压深一点（白底上 5.9:1） */
+:root { --pw-mint: #A8F4E9; --pw-mint-text: #A8F4E9; }
+[data-theme="light"] { --pw-mint: #0E8F80; --pw-mint-text: #0B6F64; }
+.pw { display: flex; justify-content: center; padding: 8px 0 4px; }
+.pw-badge { display: inline-flex; align-items: center; gap: 10px; height: 40px; padding: 0 14px;
+  border: 1px solid color-mix(in srgb, var(--pw-mint) 30%, var(--border)); border-radius: 999px;
+  background: color-mix(in srgb, var(--pw-mint) 6%, var(--card)); color: var(--text);
+  box-shadow: 0 8px 24px -12px rgba(0, 0, 0, 0.5); transition: border-color 0.2s, box-shadow 0.2s; }
+.pw-badge:hover { border-color: var(--pw-mint); box-shadow: 0 8px 28px -10px color-mix(in srgb, var(--pw-mint) 45%, transparent); }
+.pw-badge:focus-visible { outline: 2px solid var(--pw-mint); outline-offset: 3px; }
+.pw-leaf { color: var(--pw-mint); flex: none; }
+.pw-by { font-size: 11px; font-weight: 600; letter-spacing: 0.16em; text-transform: uppercase; color: var(--muted); }
+.pw-name { font-family: "Chakra Petch", "Microsoft YaHei UI", sans-serif; font-size: 14px; font-weight: 700; letter-spacing: 0.06em; }
+.pw-sep { width: 1px; height: 14px; background: var(--border); }
+.pw-author { font-size: 14px; font-weight: 600; color: var(--pw-mint-text); }
+.pw-go { color: var(--muted); flex: none; transition: transform 0.2s, color 0.2s; }
+.pw-badge:hover .pw-go { color: var(--pw-mint-text); transform: translate(2px, -2px); }
+@media (prefers-reduced-motion: reduce) { .sc-event, .pw-badge, .pw-go { transition: none; } .pw-badge:hover .pw-go { transform: none; } }
 
 /* ---------- 看直播页（panel_esports.py、esports_watch.html，2026-11-17 用户定的；样子照用户给的样稿）----------
    占满整个窗口：左边播放器那一栏和右边的队伍列表各自滚动，页面本身不滚。

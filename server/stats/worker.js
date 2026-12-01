@@ -24,6 +24,9 @@
 //   和匿名统计无关（没开匿名统计的人也能用），表在 feedback.sql。见 feedback.js
 // - GET /v1/predator：猎杀线（Evo 总览页，2026-12-01 用户决定）：PC 排位第 750 名的分数和最近每天的变化。
 //   和地图轮换一样由定时任务去 Apex Legends Status 取（每 30 分钟），存进 summary 表（name = predator_v1）。见 predator.js
+// - GET /v1/scrims：训练赛积分（Evo 电竞页的子页，2026-12-01 用户决定，和 APEX DATA TOOLBOX · 薄荷佬合作）：
+//   定时任务每 3 分钟去他网站问一次 Eternal 职业训练赛积分的文件（没变不重下），存进 summary 表（name = scrims_v1）。
+//   wrangler.toml 的 SCRIMS 不是 "on" 时不取、回 {off: true}。见 scrims.js
 // 只收认识的项，格式不对的那一局不存（整份格式不对就回 400）。不存 IP 地址、不写日志、不放 Cookie；
 // 不回 CORS 头，网页里的脚本没法往这里发。
 // 数据不自动删（2026-10-22 用户决定：留着做长期统计，比如看各赛季的变化）。
@@ -35,6 +38,7 @@
 import { LOGS_PATH, receiveLogs } from "./logs.js";
 import { handleFeedback, isFeedbackPath } from "./feedback.js";
 import { PREDATOR_PATH, predator, refreshPredator } from "./predator.js";
+import { SCRIMS_PATH, refreshScrims, scrims } from "./scrims.js";
 
 const MAX_BODY = 256 * 1024;
 const MAX_MATCHES = 100;
@@ -1025,6 +1029,13 @@ export default {
         return reply({ ok: false, error: "server error" }, 500);
       }
     }
+    if (request.method === "GET" && pathname === SCRIMS_PATH) {
+      try {
+        return await scrims(env);
+      } catch (e) {
+        return reply({ ok: false, error: "server error" }, 500);
+      }
+    }
     if (pathname === LOGS_PATH) {
       try {
         return await receiveLogs(request, env);
@@ -1051,9 +1062,9 @@ export default {
   },
 
   // 定时任务（wrangler.toml 的 crons）：每小时第 7 分钟增量更新全体玩家的汇总（见 refreshSummary）；每分钟看一眼地图轮换、
-  // 猎杀线要不要重新取（predator.js；一个出错不耽误另一个）
+  // 猎杀线、训练赛积分要不要重新取（predator.js、scrims.js；一个出错不耽误别的）
   async scheduled(event, env, ctx) {
     ctx.waitUntil(event.cron === SUMMARY_CRON ? refreshSummary(env, false)
-      : Promise.allSettled([refreshMaps(env), refreshPredator(env)]));
+      : Promise.allSettled([refreshMaps(env), refreshPredator(env), refreshScrims(env)]));
   },
 };
