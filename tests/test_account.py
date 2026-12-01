@@ -524,14 +524,50 @@ def merge_checks():
     return out
 
 
+def login_prompt_checks():
+    """没登录时账户菜单里"关闭登录提示"（2026-12-01 用户要的），设置页"常规"里再打开。"""
+    import panel_account
+    import panel_app
+
+    out = {}
+    panel_app.app.config.update(DB=storage.DB_PATH, TESTING=True)
+    token = panel_app.app.config["TOKEN"]
+    client = panel_app.app.test_client()
+    side = client.get("/matches").get_data(as_text=True)
+    out["没登录：账户块写\"未登录\"，菜单里有登录提示和\"关闭登录提示\"那一行"] = (
+        account.state() is None and 'class="acct-chip-name is-out">未登录<' in side and "用邮箱登录" in side
+        and "不想看到这个窗口？" in side and ">关闭登录提示</button>（你可以随时在设置里开启）" in side)
+    off = client.post("/account/login-prompt", data={"token": token, "on": "0", "next": "/matches?mode=ranked"})
+    side = client.get("/matches").get_data(as_text=True)
+    out["点\"关闭登录提示\"：回到原来的页面；账户块不写\"未登录\"，菜单里没有登录提示"] = (
+        off.status_code == 302 and off.headers["Location"].endswith("/matches?mode=ranked")
+        and app_settings.get(panel_account.LOGIN_PROMPT_KEY) is False
+        and "未登录" not in side and "用邮箱登录" not in side and "关闭登录提示" not in side
+        and 'class="acct-chip-name">' in side and 'href="/account"' in side)
+    settings = client.get("/settings").get_data(as_text=True)
+    out["设置页\"常规\"里有\"没登录时提示登录\"，现在是关着的"] = (
+        'id="login-prompt-name">没登录时提示登录<' in settings
+        and 'aria-checked="false"\n                  aria-labelledby="login-prompt-name"' in settings)
+    account_page = client.get("/account").get_data(as_text=True)
+    out["关了提示，账户页照样能登录"] = 'id="login-email"' in account_page
+    bad = client.post("/account/login-prompt", data={"token": token, "on": "1", "next": "//evil.example/x"})
+    side = client.get("/").get_data(as_text=True)
+    out["在设置页打开：又提示登录；跳转只回本面板的页面"] = (
+        bad.headers["Location"].endswith("/") and "//evil" not in bad.headers["Location"]
+        and app_settings.get(panel_account.LOGIN_PROMPT_KEY) is True and "用邮箱登录" in side)
+    out["没带口令不能改"] = client.post("/account/login-prompt", data={"on": "0"}).status_code == 403
+    app_settings.set_value(panel_account.LOGIN_PROMPT_KEY, None)
+    return out
+
+
 def main():
-    print("Evo 账户和云备份（登录、钥匙失效、改昵称、换邮箱、退出、注销、备份、没变不传、恢复、坏的备份、合并、账户页、侧边栏的账户块）")
+    print("Evo 账户和云备份（登录、钥匙失效、改昵称、换邮箱、退出、注销、备份、没变不传、恢复、坏的备份、合并、账户页、侧边栏的账户块、关闭登录提示）")
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     url = account.ACCOUNT_URL
     account.ACCOUNT_URL = f"http://127.0.0.1:{server.server_address[1]}"  # 绝不连到真正的账户服务器
     try:
-        checks = {**account_checks(), **backup_checks(), **panel_checks(), **merge_checks()}
+        checks = {**account_checks(), **backup_checks(), **panel_checks(), **merge_checks(), **login_prompt_checks()}
     finally:
         account.ACCOUNT_URL = url
         server.shutdown()
