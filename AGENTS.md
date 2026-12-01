@@ -16,6 +16,7 @@ Evo：一个轻量、开源的 Apex Legends 战绩记录器，面向 PC 玩家�
 | 改页面 | [docs/面板.md](docs/面板.md) |
 | 打包、安装、发布、改托盘或窗口 | [docs/底座.md](docs/底座.md) |
 | 做小程序、云同步（`miniprogram/`、Evo 上传战绩） | [docs/小程序.md](docs/小程序.md) |
+| 做 Evo 账户、云备份（邮箱登录、`account.py`、`cloud_backup.py`、`server/account/`、账户页；2026-12-01 起） | [docs/底座.md](docs/底座.md)「Evo 账户和云备份」（后台、上线顺序）、[docs/面板.md](docs/面板.md)「账户页和侧边栏的账户块」（界面） |
 | 做「派圈助手」（和合作者一起做的小程序，集成 Evo；2026-10-26 起） | 仓库在 **`E:\paiquan-miniprogram`**（公开仓库 `Evo-Apex/paiquan-miniprogram`，用户是管理员；原来是私有的 `AugustHuangMX/paiquan-miniprogram`）：先读那个仓库里的 `AGENTS.md`（合作者写的，不是本仓库这份）、`AI-CONTEXT.md`、`PRODUCT.md`（合作者的规矩：中英双语、深浅主题、不编数据、600 条测试）。合作者给了用户很大的自由度：**首页（地图页）和「我的」页由用户全权负责，结构也可以改；所有页面都可以滑动**（2026-10-27，原来的"一屏出结论"取消了），怎么改问用户、不用等合作者；他 `AGENTS.md` 的 8 条红线照守。在 Evo 这个窗口里直接改那个文件夹，不另开窗口。在开发者工具里看效果、截图：照 `miniprogram/paiquan-preview/README.md` 做（只在本机；用我们的 AppID 和测试云环境复制一份，不碰他的项目和云环境） |
 | 做录像（整局录像、进度条上的事件；2026-11-20 起） | [docs/录像.md](docs/录像.md)（定下来的做法、分步）；实测数据在 [docs/录屏实测.md](docs/录屏实测.md) |
 | 审 PR（学弟 wzxlll33、其他网友提的） | [docs/PR_review.md](docs/PR_review.md)：每次都照它做 |
