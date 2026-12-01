@@ -54,6 +54,8 @@ CAPTURE_CHECK_SECONDS = 3  # 开始录以后等窗口采集出画面最多等多
 QUIT_SECONDS = 5  # 结束 OBS 以后等它退出最多等多久
 PIPE_ENV = "EVO_OBS_PIPE"  # 控制插件的命名管道的名字（tools/obs_evo_control.c 读这个环境变量）
 LOCK_SECONDS = 60  # 等别的进程用完 OBS 的设置文件最多等多久
+CALM_SECONDS = 8  # 启动内置 OBS 以后这么久里看着它：别在任务栏上闪、别抢游戏的前台（calm_obs_windows，反馈版 #26）
+CALM_STEP = 0.05
 LEFTOVER_SUFFIX = "_未完成"  # Evo 崩了、OBS 录到一半的文件转成 MP4 时名字后面加的（和 Evo 自己录时拼回来的一样）
 # OBS 的 N 卡插件编译用的 NVENC 版本 → 要的最低驱动（NVIDIA 的 Video Codec SDK 说明）。OBS 33.0.1 是 13.0：驱动 570 以上
 # （2026-11-30 查的；Evo 自己的精简版 ffmpeg 当初特意用 12.1 的头文件，531.61 就行）
@@ -521,6 +523,69 @@ def windows_of(pid, visible_only=False):
     return found
 
 
+class FLASHWINFO(ctypes.Structure):
+    _fields_ = [("cbSize", wt.UINT), ("hwnd", wt.HWND), ("dwFlags", wt.DWORD), ("uCount", wt.UINT), ("dwTimeout", wt.DWORD)]
+
+
+FLASHW_STOP, GWL_EXSTYLE, WS_EX_TOOLWINDOW, WS_EX_APPWINDOW = 0, -20, 0x80, 0x40000
+_user32.GetWindowLongPtrW.restype = ctypes.c_ssize_t
+_user32.GetWindowLongPtrW.argtypes = [wt.HWND, ctypes.c_int]
+_user32.SetWindowLongPtrW.restype = ctypes.c_ssize_t
+_user32.SetWindowLongPtrW.argtypes = [wt.HWND, ctypes.c_int, ctypes.c_ssize_t]
+
+
+def _title(hwnd):
+    buf = ctypes.create_unicode_buffer(256)
+    _user32.GetWindowTextW(hwnd, buf, 256)
+    return buf.value
+
+
+def _owner_pid(hwnd):
+    owner = wt.DWORD()
+    _user32.GetWindowThreadProcessId(hwnd, ctypes.byref(owner))
+    return owner.value
+
+
+def _make_tool_window(hwnd):
+    """设成工具窗口（WS_EX_TOOLWINDOW）、去掉"放上任务栏"（WS_EX_APPWINDOW）：任务栏上不放它。"""
+    ex = _user32.GetWindowLongPtrW(hwnd, GWL_EXSTYLE)
+    _user32.SetWindowLongPtrW(hwnd, GWL_EXSTYLE, (ex | WS_EX_TOOLWINDOW) & ~WS_EX_APPWINDOW)
+
+
+def calm_obs_windows(pid, before, seconds=CALM_SECONDS, step=CALM_STEP, alive=lambda: True):
+    """内置 OBS 启动收尾时会让它藏着的主窗口要前台（2026-12-01 实测：OBS 日志"Switched to scene"以后约 0.1 秒；
+    托盘图标开着、启动时缩到托盘也一样）。玩家正在打游戏时 Windows 不给，改成在任务栏上闪它（外壳通知 HSHELL_FLASH
+    每秒一次），任务栏为了显示它会盖在无边框全屏的游戏上（反馈版 #26"开启录制之后底下任务栏一直存在"）；一阵没动
+    键鼠时 Windows 给了，游戏就没了前台。这几秒里（每 step 秒看一次）：
+    - 它的主窗口（标题"OBS "开头的）一出现就设成工具窗口（WS_EX_TOOLWINDOW）：任务栏上没有它，实测只闪一下就不再闪
+    - 每秒让它别闪一次（FlashWindowEx FLASHW_STOP；每叫一次任务栏刷新一下，所以不叫得太勤）
+    - 前台被它拿走了，还给原来那个窗口 before（多半是游戏；只是把前台还回去，不碰游戏、不模拟按键）
+    返回 {"tool": 设了几个工具窗口, "stopped": 让它停了几次, "restored": 还回去几次}。"""
+    out = {"tool": 0, "stopped": 0, "restored": 0}
+    done, next_stop = set(), 0.0
+    end = time.monotonic() + seconds
+    while time.monotonic() < end and alive():
+        mains = [h for h in windows_of(pid) if _title(h).startswith("OBS ")]
+        for hwnd in mains:
+            if hwnd not in done:  # 跨进程改样式要等 OBS 处理完消息才返回（它加载时主线程忙）：放到别的线程里，不耽误下面的
+                done.add(hwnd)
+                out["tool"] += 1
+                threading.Thread(target=_make_tool_window, args=(hwnd,), name="内置 OBS 主窗口不上任务栏",
+                                 daemon=True).start()
+        if mains and time.monotonic() >= next_stop:
+            next_stop = time.monotonic() + 1.0
+            for hwnd in mains:
+                info = FLASHWINFO(ctypes.sizeof(FLASHWINFO), hwnd, FLASHW_STOP, 0, 0)
+                _user32.FlashWindowEx(ctypes.byref(info))
+                out["stopped"] += 1
+        front = _user32.GetForegroundWindow()
+        if before and front and front != before and _owner_pid(front) == pid and _user32.IsWindow(before):
+            if _user32.SetForegroundWindow(before):
+                out["restored"] += 1
+        time.sleep(step)
+    return out
+
+
 def quit_obs(proc, wait=QUIT_SECONDS):
     """关掉 OBS：结束它的进程。只在不录的时候关（录好的文件已经写完）：给隐藏的 OBS 发"关闭窗口"它不理
     （2026-11-30 实测：5 秒也不退），正在录时它还会把主窗口亮出来问"确定退出吗"；启动参数 --disable-shutdown-check
@@ -553,6 +618,7 @@ class EmbeddedRecording(obs_control.ObsRecording):
         self.capture_mode = None
         self.rec_dir = self.out_dir / TEMP_DIR_NAME
         self.find_pid_name = find_pid_name or _process_name
+        self.calm, self.calmed = None, {}  # 看着内置 OBS 别闪任务栏、别抢前台的线程和它的结果（calm_obs_windows）
 
     # ---------- 开始 ----------
 
@@ -576,6 +642,7 @@ class EmbeddedRecording(obs_control.ObsRecording):
         self.encoder, self.capture_mode = encoder, capture["mode"]
         self.pipe = f"evo-obs-{os.getpid()}-{secrets.token_hex(8)}"
         logs = config_dir(self.obs_dir) / "logs"
+        front = _user32.GetForegroundWindow()  # 多半是游戏：内置 OBS 抢走前台时还给它（calm_obs_windows）
         with config_lock(self.obs_dir):  # 写设置到 OBS 开始录（读完了设置）之间不让设置页同时启动它
             write_config(self.obs_dir, self.plan)
             before = set(logs.glob("*.txt")) if logs.exists() else set()
@@ -583,6 +650,10 @@ class EmbeddedRecording(obs_control.ObsRecording):
                 self.proc = launch(self.obs_dir, self.pipe)
             except OSError as e:
                 raise recorder.RecordingUnavailable(f"内置 OBS 打不开（{e.strerror or e}）") from None
+            proc = self.proc
+            self.calm = threading.Thread(target=lambda: self.calmed.update(calm_obs_windows(
+                proc.pid, front, alive=lambda: proc.poll() is None)), name="内置 OBS 别闪任务栏", daemon=True)
+            self.calm.start()
             try:
                 status = self._begin()
             except recorder.RecordingUnavailable:

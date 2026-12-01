@@ -28,6 +28,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -383,6 +384,57 @@ def outside_connections(pid):
     return [a for a in addrs if not a.startswith(("127.0.0.1", "[::1]", "0.0.0.0", "[::]", "*"))]
 
 
+HIDDEN_WINDOWS = r"""
+import ctypes, ctypes.wintypes as wt, sys, time
+u = ctypes.windll.user32
+u.CreateWindowExW.restype = wt.HWND
+u.CreateWindowExW.argtypes = [wt.DWORD, wt.LPCWSTR, wt.LPCWSTR, wt.DWORD, ctypes.c_int, ctypes.c_int, ctypes.c_int,
+                              ctypes.c_int, wt.HWND, wt.HMENU, wt.HINSTANCE, wt.LPVOID]
+a = u.CreateWindowExW(0x40000, "STATIC", "OBS 33.0.1 - 便携模式 - 配置文件: Evo - 场景: Evo", 0x00CF0000, 0, 0, 300, 200,
+                      None, None, None, None)
+b = u.CreateWindowExW(0x40000, "STATIC", "别的窗口", 0x00CF0000, 0, 0, 300, 200, None, None, None, None)
+print(a, b, flush=True)
+msg = wt.MSG()
+end = time.monotonic() + 20
+while time.monotonic() < end:  # 像 OBS（Qt）一样处理窗口消息；argv[1] 是 busy 时不处理（像 OBS 加载时主线程忙）
+    while sys.argv[1] != "busy" and u.PeekMessageW(ctypes.byref(msg), None, 0, 0, 1):
+        u.DispatchMessageW(ctypes.byref(msg))
+    time.sleep(0.01)
+"""
+
+
+def calm_checks():
+    """内置 OBS 启动收尾时让它藏着的主窗口要前台（反馈版 #26）：玩家在打游戏时 Windows 改成在任务栏上闪它，任务栏一直盖在
+    无边框全屏的游戏上。calm_obs_windows 把它的主窗口设成工具窗口（任务栏上没有它）、让它别闪。用一个进程开两个藏着的窗口
+    （一个标题像 OBS 的主窗口）试：只动像 OBS 主窗口的那个。"""
+    base = getattr(sys, "_base_executable", sys.executable)
+    child = subprocess.Popen([base, "-c", HIDDEN_WINDOWS, "pump"], stdout=subprocess.PIPE, text=True)
+    busy = subprocess.Popen([base, "-c", HIDDEN_WINDOWS, "busy"], stdout=subprocess.PIPE, text=True)
+    try:
+        main_win, other = (int(v) for v in child.stdout.readline().split())
+        busy.stdout.readline()
+        result = obs_engine.calm_obs_windows(child.pid, None, seconds=1.2)
+        time.sleep(0.2)
+        ex_main = obs_engine._user32.GetWindowLongPtrW(main_win, obs_engine.GWL_EXSTYLE)
+        ex_other = obs_engine._user32.GetWindowLongPtrW(other, obs_engine.GWL_EXSTYLE)
+        quick = time.monotonic()
+        obs_engine.calm_obs_windows(child.pid, None, seconds=5, alive=lambda: False)
+        quick = time.monotonic() - quick
+        stuck = time.monotonic()
+        on_busy = obs_engine.calm_obs_windows(busy.pid, None, seconds=1.2)
+        stuck = time.monotonic() - stuck
+    finally:
+        child.kill()
+        busy.kill()
+    tool = obs_engine.WS_EX_TOOLWINDOW
+    return {f"任务栏别闪（#26）：像 OBS 主窗口的那个设成工具窗口、去掉'放上任务栏'，每秒让它别闪（{result}）；别的窗口不动；"
+            f"OBS 退出了马上不看（{quick:.2f} 秒）；OBS 主线程忙着不处理消息时也不卡住（{stuck:.2f} 秒，{on_busy}）": (
+                result["tool"] == 1 and 1 <= result["stopped"] <= 2 and result["restored"] == 0
+                and ex_main & tool and not ex_main & obs_engine.WS_EX_APPWINDOW
+                and not ex_other & tool and ex_other & obs_engine.WS_EX_APPWINDOW and quick < 0.5
+                and stuck < 2.5 and on_busy["tool"] == 1)}
+
+
 def real_checks(tmp):
     out = {}
     obs_dir = obs_engine.find_dir()
@@ -405,6 +457,8 @@ def real_checks(tmp):
     rec.start(None)
     proc = rec.proc
     windows = obs_engine.windows_of(proc.pid, visible_only=True)
+    mains = [h for h in obs_engine.windows_of(proc.pid) if obs_engine._title(h).startswith("OBS ")]
+    tool = [bool(obs_engine._user32.GetWindowLongPtrW(h, obs_engine.GWL_EXSTYLE) & obs_engine.WS_EX_TOOLWINDOW) for h in mains]
     time.sleep(0.5)
     rec.mark("knocked")
     away = outside_connections(proc.pid)
@@ -429,6 +483,7 @@ def real_checks(tmp):
     out[f"MP4 里三条音轨写着名字（{titles}），只有第 1 条是默认（{['default' in a for a in audio]}；OBS 录的原来每条都叫"
         f" OBS Audio Handler、都是默认）"] = (
         titles == ["混音", "电脑上所有的声音", "麦克风"] and ["(default)" in a for a in audio] == [True, False, False])
+    out[f"开始录时内置 OBS 藏着的主窗口已经设成工具窗口（任务栏上没有它、不会一直闪，#26；{tool}）"] = tool == [True]
     out[f"全程看不到 OBS（窗口 {windows}）；内置 OBS 不连外网（{away or '没有'}）；录完 OBS 关了、临时文件夹清空、没有崩溃报告"] = (
         windows == [] and away == [] and proc.poll() is not None
         and not list((out_dir / obs_engine.TEMP_DIR_NAME).glob("*"))
@@ -463,6 +518,7 @@ def main():
         checks.update(pipe_checks())
         checks.update(match_checks(tmp))
         checks.update(lock_checks(tmp))
+        checks.update(calm_checks())
         checks.update(packaging_checks(tmp))
         checks.update(real_checks(tmp))
         shutil.rmtree(tmp, ignore_errors=True)
