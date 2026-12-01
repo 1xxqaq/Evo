@@ -457,6 +457,21 @@ def calm_checks():
                 and stuck < 2.5 and on_busy["tool"] == 1)}
 
 
+def hook_free_checks():
+    """精简版 OBS 里没有"游戏采集"（注入游戏）用的文件（2026-12-01 用户定的，R-01 审核；tools/obs_lite.py 的 DROP_HOOK）：
+    graphics-hook、inject-helper、get-graphics-offsets、Vulkan 层的清单。BUILD.txt 里写着去掉了。没有 dist/obs 就跳过。"""
+    obs_dir = obs_engine.find_dir()
+    if obs_dir is None:
+        return {}
+    patterns = ("graphics-hook*", "inject-helper*", "get-graphics-offsets*", "obs-vulkan*")
+    found = sorted(str(p.relative_to(obs_dir)) for pattern in patterns for p in obs_dir.rglob(pattern)
+                   if "config" not in p.relative_to(obs_dir).parts)
+    build = (obs_dir / "BUILD.txt").read_text(encoding="utf-8") if (obs_dir / "BUILD.txt").is_file() else ""
+    return {f"精简版 OBS 里没有游戏采集（注入游戏）用的文件（{found or '没有'}），BUILD.txt 写着去掉了，win-capture 本身还在": (
+        found == [] and "游戏采集" in build and "graphics-hook64.dll" in build
+        and (obs_dir / "core" / "win-capture" / "win-capture.dll").is_file())}
+
+
 def real_checks(tmp):
     out = {}
     obs_dir = obs_engine.find_dir()
@@ -553,6 +568,7 @@ def main():
         checks.update(match_checks(tmp))
         checks.update(lock_checks(tmp))
         checks.update(calm_checks())
+        checks.update(hook_free_checks())
         checks.update(packaging_checks(tmp))
         checks.update(real_checks(tmp))
         shutil.rmtree(tmp, ignore_errors=True)

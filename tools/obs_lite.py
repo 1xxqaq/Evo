@@ -4,7 +4,10 @@ Evo 的"Evo"录制策略改用一份内置的 OBS 录（obs_engine.py）：站�
 都是 OBS 的。玩家不用另外装 OBS，也看不到它（隐藏启动，见 obs_engine）。只在开发电脑上用。
 1. 从装好的 OBS（默认：这台电脑上找到的那一份，obs_control.find_exe；Steam 版、安装版都行）复制一份，
    去掉录像用不到的：内置浏览器（361 MB，录游戏用不到）、调试文件（.pdb）、采集卡、VLC、VST、脚本、WebRTC、
-   NVIDIA 特效滤镜、图片和文字源、摄像头（DROP_PLUGINS）。2026-11-30 实测：549 MB → 101 MB，压缩以后 40 MB
+   NVIDIA 特效滤镜、图片和文字源、摄像头（DROP_PLUGINS）。2026-11-30 实测：549 MB → 101 MB，压缩以后 40 MB。
+   还去掉"游戏采集"（注入游戏）专用的文件（DROP_HOOK，2026-12-01 用户定的，R-01 审核）：win-capture 里的 graphics-hook、
+   inject-helper、get-graphics-offsets、Vulkan 层的清单。Evo 只用窗口采集、显示器采集（原则 1），从文件上保证内置 OBS
+   不可能注入游戏，也不会往玩家电脑的 C:\\ProgramData\\obs-studio-hook 放钩子文件；做完自检没有这些文件（HOOK_PATTERNS）
 2. OBS 33 的 obs.dll 写死了一份核心插件名单，名单上的插件文件少一个就整批都不加载（tools/obs_stub.c 里写了原委）：
    去掉的插件换成空壳（obs_stub.c 用 MSYS2 的 gcc 编，9.7 KB），OBS 找得到、初始化失败、跳过。
    OBS 自带的控制接口 obs-websocket 也不要（它监听所有网卡，Windows 会弹防火墙窗口），那个位置放 Evo 自己的小插件
@@ -54,6 +57,13 @@ KEEP = ["win-capture", "win-wasapi", "obs-ffmpeg", "obs-nvenc", "obs-qsv11", "ob
 DROP_DATA = {"obs-scripting"}
 DROP_BIN = {"lua51.dll", "obs-scripting.dll", "datachannel.dll"}  # 脚本、WebRTC 用的
 DROP_TOP = {"scripts"}  # Steam 版自己的安装脚本
+# "游戏采集"（往游戏里注入钩子）专用的文件，在 core/win-capture/data 里（2026-12-01 用户定的，R-01 审核：反作弊管的是
+# 游戏进程，风险本来就低；删掉是为了从文件上保证内置 OBS 不注入游戏、不往 C:\ProgramData\obs-studio-hook 放钩子文件）。
+# win-capture.dll 照样加载：窗口采集、显示器采集不用它们；游戏采集只是用不了（Evo 从来不建）。compatibility.json 留着
+# （窗口采集也读它，是哪些游戏抓不到的提示）
+DROP_HOOK = {"graphics-hook32.dll", "graphics-hook64.dll", "inject-helper32.exe", "inject-helper64.exe",
+             "get-graphics-offsets32.exe", "get-graphics-offsets64.exe", "obs-vulkan32.json", "obs-vulkan64.json"}
+HOOK_PATTERNS = ("graphics-hook*", "inject-helper*", "get-graphics-offsets*", "obs-vulkan*")  # 做完以后 dist/obs 里不能有
 
 
 def source_dir(given):
@@ -146,6 +156,8 @@ def make(src, out=OUT):
             drop |= DROP_DATA & set(entries)
         elif folder == src / "bin" / "64bit":
             drop |= {e for e in entries if e in DROP_BIN or e.lower().startswith(("obspython", "_obspython"))}
+        elif folder == src / "core" / "win-capture" / "data":
+            drop |= DROP_HOOK & set(entries)
         return drop
 
     if out.exists():
@@ -170,6 +182,9 @@ def make(src, out=OUT):
     absent = [n for n in KEEP if not (out / "core" / n / f"{n}.dll").is_file()]
     if fake or absent:
         raise SystemExit(f"录像要的插件不对：没有 {absent}，是空壳 {fake}")
+    hooks = sorted(str(p.relative_to(out)) for pattern in HOOK_PATTERNS for p in out.rglob(pattern))
+    if hooks:
+        raise SystemExit(f"精简版里还有游戏采集（注入游戏）用的文件：{hooks}（OBS 换了版本、挪了位置？加进 DROP_HOOK）")
     unknown = sorted(set(names) - DROP_PLUGINS - set(KEEP))
     version = file_version(exe) or "?"
     (out / "BUILD.txt").write_text(f"""Evo 内置录像用的精简版 OBS Studio（tools/obs_lite.py 在 {date.today()} 做的）
@@ -180,6 +195,9 @@ OBS Studio 是 GPL-2.0 或更新版本（许可证全文在 data/obs-studio/lice
 
 改动（只删文件、不改 OBS 的程序）：
 - 去掉了调试文件（.pdb）、内置浏览器（Chromium）、脚本（Lua / Python）、Steam 的安装脚本
+- 去掉了"游戏采集"（往游戏里注入钩子）专用的文件：core/win-capture/data 里的
+  {', '.join(sorted(DROP_HOOK))}
+  （Evo 只用窗口采集和显示器采集，不注入游戏；也不会往 C:\\ProgramData\\obs-studio-hook 放钩子文件）
 - 这些插件换成了空壳（core/<名字>/<名字>.dll，源码 tools/obs_stub.c，Evo 仓库 https://github.com/Evo-Apex/Evo）：
   {', '.join(stubbed)}
 - 控制接口 obs-websocket 换成了 Evo 的控制插件（core/{CONTROL_SLOT}/{CONTROL_SLOT}.dll，源码 tools/obs_evo_control.c）：
