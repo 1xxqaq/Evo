@@ -14,8 +14,6 @@ import json
 import threading
 from datetime import date, datetime, timedelta
 
-import cv2
-import numpy as np
 from flask import Blueprint, abort, flash, jsonify, redirect, render_template, request, send_file, url_for
 
 import account
@@ -249,6 +247,9 @@ def upload_photo():
         return _fail(AccountError("没选图片"))
     if len(data) > MAX_PHOTO:
         return _fail(AccountError("图片太大了（最大 8 MB）"))
+    import cv2  # 用到时才加载：面板平时不加载识别用的库（轻量，tests/test_light.py 查这个）
+    import numpy as np
+
     image = cv2.imdecode(np.frombuffer(data, np.uint8), cv2.IMREAD_COLOR)
     if image is None:
         return _fail(AccountError("读不出这张图片（支持 PNG、JPG、BMP、WEBP）"))
