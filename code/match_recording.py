@@ -2,7 +2,10 @@
 
 记录程序每截一张调用一次 update(画面, in_match, 时刻)，停止记录时调用 close()。
 设置（settings.json）的 recording_enabled 默认关：只在可能是新的一局开始时看一眼，关着时什么都不做，记录程序和以前一样。
-- 开始：看到开局画面，或第一次看到自己的界面（Evo 中途才打开、开局画面没认出来的也录上；靶场没有开局画面，也先录着）
+- 开始：看到开局画面，或第一次看到自己的界面（Evo 中途才打开、开局画面没认出来的也录上；靶场没有开局画面，也先录着）。
+  设置页"从哪里开始录"（recorder.start_point，2026-12-01 用户要的）：跳伞时（默认）看到开局画面不开录、记下时刻，认出左下角
+  你的传奇才开录（不录选传奇那一段）；开局画面以后 drop_fallback_seconds 秒（2 分钟）还没认出来就照样开录，日志里说一句；
+  选传奇时就是以前那样，看到开局画面就开录
 - 靶场不留（2026-11-30 用户定的，玩家反馈"不要录靶场"）：这一段既没看到开局画面、也没看到结算画面（和战绩一样的规则，
   见 in_match._hand_over）就当作靶场，录完不拼 MP4、直接删掉（用 OBS 录的连 OBS 那边的文件一起删）。
   靶场里直接排进了一局（没回大厅，看到开局画面）：靶场那段到此为止（删掉），这一局重新开录
@@ -165,6 +168,8 @@ class MatchRecorder:
         self.hud = None  # 读击杀数用（InMatchWatcher 的 hud，停止记录时还要用）
         self.keep_only = None  # 这一局的录制模式是"只录高光"时：勾了哪些事件、前后几秒（highlights.choices）
         self.genuine = False  # 正在录的这一段看到过开局画面或结算画面（是正式的一局）；都没看到的多半是靶场，录完不留
+        self.banner_at = None  # 录制起点是"跳伞时"：这一局看到开局画面的时刻（等认出左下角再开录，到时候没认出就兜底开录）
+        self.fallback = False  # 这一次开录是兜底的（开局画面以后很久没认出左下角）
         self._load_pending()
         settings = self.settings()
         if settings.get(SETTING, False) and obs_control.strategy(settings) == "obs":
@@ -236,10 +241,24 @@ class MatchRecorder:
         if self.covered is BANNER and (screen == "lobby" or screen in END_SCREENS or in_match.done):
             # 横幅试过、这一局没看到自己的界面就结束了：下一局的横幅再试。结算画面也算（反馈版 #15：一直认不出自己界面的
             # 玩家 in_match.done 不会变，打完不回大厅直接排下一局，以前只认大厅，第二局起一局都不录）
-            self.covered = None
+            self.covered, self.banner_at = None, None
         if screen == "match_start":
-            return self.covered is not BANNER and (in_match.started is None or in_match.started != self.covered)
+            fresh = self.covered is not BANNER and (in_match.started is None or in_match.started != self.covered)
+            if fresh and recorder.start_point(self.settings()) == "drop":
+                # 跳伞时才开录：记下这一局的开局画面（covered 记成 BANNER，横幅还在屏幕上的那几秒不再看设置），
+                # 等认出左下角你的传奇（下面最后一行），或者到时候兜底
+                self.covered, self.banner_at = BANNER, self.clock()
+                return False
+            return fresh
+        if (self.banner_at is not None and screen is None and not in_match.done
+                and self.clock() - self.banner_at >= self._fallback_seconds()):
+            self.banner_at, self.fallback = None, True  # 开局画面以后很久没认出左下角：照样开录（只试这一次）
+            return True
         return in_match.pending and in_match.active and in_match.started != self.covered
+
+    def _fallback_seconds(self):
+        self.rules = self.rules or recorder.load_rules()
+        return float(self.rules.get("drop_fallback_seconds", 120))
 
     def _say_once(self, text):
         if text not in self.said:
@@ -263,6 +282,7 @@ class MatchRecorder:
 
     def _start(self, in_match):
         settings = self.settings()
+        fallback, self.fallback, self.banner_at = self.fallback, False, None
         # 这一局试过了：开局画面时还不知道是哪一局（BANNER），看到自己的界面以后在 _follow 里换成 InMatchWatcher.started
         self.covered = BANNER if in_match.started is None else in_match.started
         if not settings.get(SETTING, False):
@@ -293,6 +313,8 @@ class MatchRecorder:
         # 只录高光：这一局结束、击杀读完以后剪（勾哪些事件、前后几秒也按开录时的设置）
         self.keep_only = highlights.choices(settings, self.rules) if highlights.mode(settings) == "highlights" else None
         self.next_poll = self.clock() + POLL_SECONDS
+        if fallback:
+            self.log(f"录像：开局画面以后 {self._fallback_seconds():.0f} 秒还没认出左下角你的传奇，先开始录了（设置里选的是跳伞时开始录）")
         if not self.recovered and ffmpeg:  # 上次 Evo 崩了没拼完的：这次第一次开录时在后台拼好
             self.recovered = True
             self._background(lambda: self.engine.recover_leftovers(ffmpeg, out_dir, log=self.log, before=cutoff),

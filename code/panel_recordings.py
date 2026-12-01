@@ -111,6 +111,9 @@ MIC_CHECK = None  # 测试用：换掉测试麦克风（默认 obs_engine.MicChe
 FAMILY_NAMES = {"nvenc": "NVIDIA", "amf": "AMD", "qsv": "Intel"}
 MATCH_MINUTES = 20  # 估一局多大时按多少分钟算（打满一局约 20 分钟）
 LIMIT_RANGE = (1, 10000)  # 硬盘上限能填多少（GB）
+START_NAMES = {"drop": "跳伞时", "select": "选传奇时"}  # 从哪里开始录（2026-12-01 用户要的，默认跳伞时；recorder.START_POINTS）
+START_DESCS = {"drop": "认出左下角你的传奇时开始录，不录选传奇那一段；认不出时，开局 2 分钟后照样开始录",
+               "select": "看到开局画面就开始录，选传奇那一段也录进去"}
 MODE_NAMES = {"full": "整局录像", "highlights": "只录高光"}  # 录制模式（2026-11-21 用户定的，默认整局）
 STRATEGY_NAMES = {"evo": "Evo", "obs": "OBS"}  # 录制策略（2026-11-29 用户定的）：Evo 自己录 / 用玩家自己的 OBS 录
 HIGHLIGHT_NAMES = {"knocked": "自己倒地"}  # 设置页"高光包括"里和事件名不一样的（倒地 → 自己倒地，免得以为是击倒对手）
@@ -747,6 +750,8 @@ def settings_view():
         "enabled": enabled, "blocked": blocked,
         # 录制策略（2026-11-29）：选 OBS 时画质、声音、麦克风那几项不显示（OBS 里设置），下面写 OBS 连没连上
         "strategy": strategy, "strategies": [{"value": k, "name": STRATEGY_NAMES.get(k, k)} for k in obs_control.STRATEGIES],
+        "start": recorder.start_point(settings), "start_desc": START_DESCS[recorder.start_point(settings)],
+        "starts": [{"value": k, "name": START_NAMES.get(k, k)} for k in recorder.START_POINTS],
         "obs": obs_control.describe(obs_conf, settings=settings) if strategy == "obs" else None,
         "obs_read": obs_conf is not None,
         "encoder": f"{family_name(encoder)} 显卡" if encoder else None,
@@ -870,6 +875,16 @@ def save_strategy():
         return _done("strategy", "已更改为使用自己的 OBS 软件录制：画质、声音和其他参数请直接在 OBS 里设置", reload=True)
     # 改回 Evo 只写"已保存"（和别的设置改了就存一样）：原来那句"已更改为使用 Evo 自研方案录制"2026-11-30 用户去掉了（里面是内置 OBS 了）
     return _done("strategy", "已保存", reload=True)
+
+
+@bp.post("/settings/recording/start")
+def save_start():
+    """从哪里开始录：跳伞时（默认）/ 选传奇时（2026-12-01 用户要的）。设置页改了就存，从下一局开始生效；下面那行说明跟着换。"""
+    value = request.form.get("start")
+    if value not in recorder.START_POINTS:
+        return _done("start", "没保存：选项不对，刷新一下页面再试", error=True)
+    app_settings.set_value(recorder.START_KEY, value)
+    return _done("start", "已保存，从下一局开始生效", reload=True)
 
 
 @bp.post("/settings/recording/obs/read")

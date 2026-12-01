@@ -82,6 +82,17 @@ class Options:
 
 
 AUDIO_SOURCES = ("game", "system")
+# 从哪里开始录（设置页，2026-12-01 用户要的）：drop = 跳伞时（默认）：认出左下角你的传奇才开录，不录选传奇那一段；
+# select = 选传奇时：看到开局画面就开录（以前一直是这样）。记录程序（match_recording）照这个开录，设置页（panel_recordings）显示、保存
+START_KEY = "recording_start"
+START_POINTS = ("drop", "select")
+
+
+def start_point(settings):
+    """设置里的录制起点（drop / select），没设过、不认得的是 drop。"""
+    value = settings.get(START_KEY)
+    return value if value in START_POINTS else START_POINTS[0]
+
 MIC_VOLUME = (0, 200, 5)  # 麦克风音量滑块：最小、最大、一格（%）
 TRACK_TITLES = {"mix": "混音", "game": "游戏", "system": "电脑上所有的声音", "mic": "麦克风"}  # MP4 里每条音轨的名字
 

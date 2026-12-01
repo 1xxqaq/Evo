@@ -70,6 +70,21 @@
   {% endif %}
 
   {% if rec.enabled %}
+  {# 从哪里开始录（2026-12-01 用户要的，默认跳伞时；panel_recordings.save_start、recorder.start_point）：改了就存，下面一行说明跟着选的换 #}
+  <form method="post" action="{{ url_for('recordings.save_start') }}" class="setting rec-group" id="rec-start-form" data-autosave>
+    <input type="hidden" name="token" value="{{ token }}">
+    <div class="setting-text">
+      <label class="setting-name" for="rec-start">从哪里开始录</label>
+      <div class="setting-desc" id="rec-start-desc">{{ rec.start_desc }}</div>
+      {{ note(rec, "start") }}
+      <div class="setting-desc autosave-status" id="rec-start-status" data-autosave-status role="status" aria-live="polite"></div>
+    </div>
+    <select id="rec-start" name="start" aria-describedby="rec-start-desc">
+      {% for one in rec.starts %}<option value="{{ one.value }}" {{ 'selected' if one.value == rec.start }}>{{ one.name }}</option>{% endfor %}
+    </select>
+    <noscript><button type="submit" class="btn">保存</button></noscript>
+  </form>
+
   {# 剪高光（2026-11-21 用户定的，照 Outplayed 的设置页；panel_recordings.save_highlights、highlights.py）：录制模式、高光包括哪些事件
      （带录像页那套图标的复选框）、折叠的"高级选项"里每种事件前后录几秒（两个滑块夹着事件的图标，往外拖是录得多，用户要的滑块）。
      一起保存；录像页的"保存高光"也按这里的切 #}

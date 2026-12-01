@@ -520,6 +520,30 @@ def highlight_form(box):
     return (mode[0] if mode else None), on, {k: tuple(v) for k, v in seconds.items()}, form
 
 
+def start_point_checks(client, token):
+    """设置页"从哪里开始录"（2026-12-01 用户要的）：默认跳伞时，下面写着说明；改成选传奇时存得上、说明跟着换；
+    不认得的值不存；改了就存（X-Evo-Fetch）回 JSON。"""
+    out = {}
+    app_settings.set_value("recording_start", None)
+    box = section(client.get("/settings").get_data(as_text=True))
+    form = re.findall(r'<form[^>]*id="rec-start-form".*?</form>', box, re.S)
+    form = form[0] if form else ""
+    picked = re.findall(r'<option value="(\w+)" selected>', form)
+    out[f"录像开着时有'从哪里开始录'：跳伞时 / 选传奇时，默认跳伞时（{picked}），说明写着认出左下角才开录、认不出 2 分钟后照样录；改了就存"] = (
+        "从哪里开始录" in form and ">跳伞时<" in form and ">选传奇时<" in form and picked == ["drop"]
+        and "认出左下角你的传奇时开始录" in form and "2 分钟后照样开始录" in form and "data-autosave" in form)
+    box, said = note(client, "/settings/recording/start", {"start": "select"}, token)
+    out[f"改成选传奇时：存上了，写'从下一局开始生效'，说明换成看到开局画面就录（{said}）"] = (
+        app_settings.get("recording_start") == "select" and said == "status:已保存，从下一局开始生效"
+        and "看到开局画面就开始录" in box)
+    box, said = note(client, "/settings/recording/start", {"start": "lobby"}, token)
+    fetched = client.post("/settings/recording/start", data={"start": "drop", "token": token},
+                          headers={"X-Evo-Fetch": "1"}).get_json() or {}
+    out[f"不认得的值不存（{said}）；改了就存时回 JSON、存上跳伞时（{fetched}）"] = (
+        said.startswith("alert:没保存") and fetched.get("ok") is True and app_settings.get("recording_start") == "drop")
+    return out
+
+
 def highlight_settings_checks(client, token):
     """设置页的剪高光：录制模式、高光包括哪些事件、每种事件前后录几秒（滑块）。"""
     out = {}
@@ -815,6 +839,7 @@ def settings_checks(client, token, base):
         shutil.rmtree(elsewhere, ignore_errors=True)
 
         out.update(highlight_settings_checks(client, token))
+        out.update(start_point_checks(client, token))
 
         box, said = note(client, "/settings/recording", {"on": "0"}, token)
         out[f"关掉：只剩开关，下面写'已关闭'（2026-11-29 用户改的说法，{said}）"] = (

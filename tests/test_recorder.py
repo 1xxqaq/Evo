@@ -250,7 +250,7 @@ def match_checks(tmp):
     out["开关关着（默认）：一局开始、对局中都不录"] = FakeRecording.made == []
 
     # 开着：一整局
-    settings.update({"recording_enabled": True, "recording_size": "1080p"})
+    settings.update({"recording_enabled": True, "recording_size": "1080p", "recording_start": "select"})
     m, im = make(), FakeInMatch()
     step(m, "match_start", im)
     step(m, "match_start", im)  # 开局横幅还在
@@ -454,6 +454,52 @@ def match_checks(tmp):
     made = [rec.finished is not None for rec in FakeRecording.made]
     out[f"认不出自己界面、打完直接排下一局（不回大厅）：每一局的横幅都开录、都录完（{made}）"] = made == [True, True, True]
     m.close()
+
+    # 从哪里开始录：跳伞时（默认，2026-12-01 用户要的）——开局画面不开录，认出左下角你的传奇才开录
+    settings.pop("recording_start")
+    m, im = make(), FakeInMatch()
+    for _ in range(4):
+        step(m, "match_start", im)  # 开局画面在屏幕上好几秒（选传奇……）
+    on_banner = len(FakeRecording.made)
+    for _ in range(3):
+        step(m, None, im)  # 运输船上：左下角还没认出来
+    before_hud = len(FakeRecording.made)
+    im.started, im.active, im.state = 21, True, "存活"
+    step(m, None, im)  # 认出左下角你的传奇
+    out["跳伞时（默认）：开局画面那几秒不开录，左下角认出来之前也不开录，认出来马上开录"] = (
+        on_banner == 0 and before_hud == 0 and len(FakeRecording.made) == 1 and m.rec is FakeRecording.made[0])
+    im.done, im.active = True, False
+    step(m, "summary", im)
+    step(m, "summary", im, seconds=3.5)
+    m.close()
+
+    # 跳伞时、左下角一直认不出（像 #15 那位）：开局画面以后 2 分钟照样开录，日志里说一句；只兜底一次
+    logs.clear()
+    m, im = make(), FakeInMatch()
+    step(m, "match_start", im)
+    step(m, None, im, seconds=60)
+    early = len(FakeRecording.made)
+    step(m, None, im, seconds=61)  # 开局画面以后 121 秒
+    late = len(FakeRecording.made)
+    said = [line for line in logs if "还没认出左下角" in line]
+    out[f"跳伞时、左下角一直认不出：开局画面以后 1 分钟还不录，过了 2 分钟照样开录，日志里说一句（{said}）"] = (
+        early == 0 and late == 1 and len(said) == 1 and "120 秒" in said[0])
+    step(m, "eliminated", im)  # 认不出左下角的玩家 InMatchWatcher 的 done 不会变，只看得到淘汰画面
+    step(m, "eliminated", im, seconds=3.5)
+    step(m, "match_start", im)  # 下一局（没回大厅）：照样等左下角、到时候兜底
+    step(m, None, im, seconds=125)
+    out["兜底录完一局以后，下一局（没回大厅）照样等左下角、到时候兜底开录"] = len(FakeRecording.made) == 2
+    m.close()
+
+    # 跳伞时、录像关着：开局画面、兜底都不开录
+    settings["recording_enabled"] = False
+    m, im = make(), FakeInMatch()
+    step(m, "match_start", im)
+    step(m, None, im, seconds=130)
+    im.started, im.active = 22, True
+    step(m, None, im)
+    out["跳伞时、录像关着：开局画面、2 分钟兜底、认出左下角都不开录"] = FakeRecording.made == []
+    settings["recording_enabled"] = True
     return out
 
 
@@ -655,7 +701,7 @@ def match_highlight_checks(tmp):
     import highlights
     import match_recording
     out, logs, clock = {}, [], [0.0]
-    settings = {"recording_enabled": True, "recording_mode": "highlights"}
+    settings = {"recording_enabled": True, "recording_mode": "highlights", "recording_start": "select"}
     calls = []
 
     def fake_keep_only(ffmpeg, video, picked, log=print):
@@ -781,7 +827,7 @@ def backlog_checks(tmp):
     import match_recording
     out, logs, clock, calls = {}, [], [0.0], []
     data = tmp / "backlog"
-    settings = {"recording_enabled": True, "recording_mode": "highlights"}
+    settings = {"recording_enabled": True, "recording_mode": "highlights", "recording_start": "select"}
     base = [1920, 1080]
     roi = [1500, 60, 120, 30]  # 击杀那一行里的一小块（基准坐标）
 
