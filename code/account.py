@@ -1,0 +1,264 @@
+"""Evo 账户（2026-12-01 用户决定做账户系统，见 claude/todo.md"账户系统（Evo 账户）"）：用邮箱验证码登录 account.evotracker.cn
+（服务器在 server/account/worker.js）。账户页、侧边栏的账户块用它（panel_account.py），云备份（cloud_backup.py）用它的登录钥匙。
+不登录和以前完全一样，一个请求都不发。
+
+- 登录只用邮箱验证码，不用密码；第一次登录就是注册（用户定的，不做 Steam）
+- 登录钥匙用 Windows 自带的数据保护加密，存在数据库旁边的 account_login.bin（secret_store，和 B站登录一样）：
+  {"token", "id", "email", "nickname"}。别的电脑、别的 Windows 用户解不开，数据文件夹被拷走也用不了
+- 设备编号 account_device 存在 settings.json（第一次登录时随机生成）：服务器按它分开每台电脑的云备份
+- 电脑的名字：Windows 里的计算机名，登录、备份时带上，只用来在"从云端恢复"时分清是哪台电脑
+- 服务器说钥匙不对（在别的地方注销了、在这台电脑重新登录过）：当作退出登录，删掉本机的钥匙
+- 头像、头像颜色只存在本机（settings.json，用户定的：不上传云端），见 panel_account.py；昵称存在服务器上，换电脑也跟着走
+
+测试时把 ACCOUNT_URL 换成本机的测试地址（环境变量 EVO_ACCOUNT_URL）：tests/test_account.py。
+用法：python code/account.py   → 打印现在登录了没有（不联网）
+"""
+
+import json
+import os
+import platform
+import secrets
+import threading
+import urllib.error
+import urllib.request
+
+import app_settings
+import net_route
+import secret_store
+import storage
+from paths import DB_PATH
+
+ACCOUNT_URL = os.environ.get("EVO_ACCOUNT_URL", "https://account.evotracker.cn").rstrip("/")
+STORE = DB_PATH.parent / "account_login.bin"
+DEVICE_KEY = "account_device"
+TIMEOUT = 15
+MAX_REPLY = 64 * 1024
+NICK_MAX = 16
+
+# 服务器回的出错代号 → 给玩家看的话（server/account/worker.js）
+ERRORS = {
+    "bad_email": "邮箱格式不对",
+    "too_often": "太频繁了，过一会儿再试",
+    "send_failed": "验证码没发出去，过一会儿再试",
+    "busy": "今天发的验证码太多了，晚点再试",
+    "no_code": "先点\"发送验证码\"",
+    "expired": "验证码过期了，重新发一个",
+    "bad_code": "验证码不对",
+    "too_many_tries": "输错太多次，这个验证码作废了，重新发一个",
+    "bad_request": "请求的格式不对",
+    "signed_out": "登录已失效，请重新登录",
+    "bad_nickname": "昵称不能是空的",
+    "nickname_too_long": f"昵称最多 {NICK_MAX} 个字",
+    "same_email": "这就是现在的邮箱",
+    "email_taken": "这个邮箱已经是别的 Evo 账户了",
+    "too_big": "备份太大，传不上去",
+    "not_found": "云端没有这份备份",
+}
+
+
+class AccountError(Exception):
+    """登录、改账户、备份时出的错。str() 是给玩家看的一句话；code 是服务器的代号（连不上时是 None）。"""
+
+    def __init__(self, text, code=None, **extra):
+        super().__init__(text)
+        self.code = code
+        self.extra = extra
+
+
+_cache = {"mtime": None, "data": None}
+_lock = threading.Lock()
+
+
+def _load():
+    """本机存的登录信息（解密一次后按文件修改时间记在内存里：每打开一页都要看，不用每次都解密）。没登录返回 None。"""
+    try:
+        mtime = STORE.stat().st_mtime_ns
+    except OSError:
+        _cache.update(mtime=None, data=None)
+        return None
+    if _cache["mtime"] != mtime:
+        found = secret_store.load(STORE)
+        ok = isinstance(found, dict) and isinstance(found.get("token"), str) and isinstance(found.get("id"), str)
+        _cache.update(mtime=mtime, data=found if ok else None)
+    return _cache["data"]
+
+
+def _save(data):
+    with _lock:
+        secret_store.save(STORE, data)
+    _cache.update(mtime=None, data=None)
+
+
+def forget():
+    """删掉本机的登录信息（退出登录、钥匙失效、注销以后）。"""
+    with _lock:
+        secret_store.forget(STORE)
+    _cache.update(mtime=None, data=None)
+
+
+def state():
+    """现在登录的账户：{"id", "email", "nickname"}；没登录是 None。不联网。"""
+    data = _load()
+    if data is None:
+        return None
+    return {"id": data["id"], "email": data.get("email", ""), "nickname": data.get("nickname", "")}
+
+
+def token():
+    data = _load()
+    return data["token"] if data else None
+
+
+def mask(email):
+    """邮箱中间打码：12345678@qq.com → 1***@qq.com（页面上显示用；只有一个字的不打码）。"""
+    local, at, domain = (email or "").partition("@")
+    if not at:
+        return email or ""
+    return (local[0] + "***" if len(local) > 1 else local) + "@" + domain
+
+
+def device_id():
+    """这台电脑的设备编号（32 位十六进制），第一次用到时随机生成、存在 settings.json。"""
+    value = app_settings.get(DEVICE_KEY)
+    if isinstance(value, str) and len(value) == 32 and all(c in "0123456789abcdef" for c in value):
+        return value
+    value = secrets.token_hex(16)
+    app_settings.set_value(DEVICE_KEY, value)
+    return value
+
+
+def device_label():
+    """电脑的名字（Windows 里的计算机名），最多 40 个字。"""
+    return (platform.node() or "电脑")[:40]
+
+
+def _error(reply, status=None):
+    code = reply.get("error") if isinstance(reply, dict) else None
+    text = ERRORS.get(code) or (f"服务器拒绝了（{status}）" if status else "服务器的回答格式不对")
+    if code == "too_often" and reply.get("wait"):
+        text = f"太频繁了，{int(reply['wait'])} 秒后再试"
+    if code == "bad_code" and reply.get("left") is not None:
+        text = f"验证码不对，还能再试 {int(reply['left'])} 次"
+    return AccountError(text, code=code, **{k: v for k, v in reply.items() if k not in ("ok", "error")})
+
+
+def call(method, path, body=None, data=None, headers=None, raw=False, timeout=TIMEOUT, signed=True):
+    """调账户服务器。body 是 JSON（字典），data 是原样的字节（上传备份）；raw=True 时返回回答的字节（下载备份）。
+    signed：带上登录钥匙。服务器说钥匙不对（401）时删掉本机的登录信息。出错抛 AccountError。"""
+    head = {"Accept": "application/json", "User-Agent": f"Evo/{storage.APP_VERSION}", **(headers or {})}
+    if body is not None:
+        data = json.dumps(body, ensure_ascii=False).encode("utf-8")
+        head["Content-Type"] = "application/json"
+    if signed:
+        key = token()
+        if key is None:
+            raise AccountError("还没登录", code="signed_out")
+        head["Authorization"] = f"Bearer {key}"
+    request = urllib.request.Request(ACCOUNT_URL + path, data=data, method=method, headers=head)
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            content = response.read() if raw else response.read(MAX_REPLY)
+    except urllib.error.HTTPError as e:
+        try:
+            reply = json.loads(e.read(MAX_REPLY).decode("utf-8"))
+        except (OSError, ValueError):
+            reply = {}
+        if e.code == 401 and signed:
+            forget()
+        raise _error(reply, e.code) from e
+    except OSError as e:
+        raise AccountError(f"连不上账户服务器（{net_route.describe(e)}）") from e
+    if raw:
+        return content
+    try:
+        reply = json.loads(content.decode("utf-8"))
+    except ValueError as e:
+        raise AccountError("服务器的回答格式不对") from e
+    if not isinstance(reply, dict) or not reply.get("ok"):
+        raise _error(reply if isinstance(reply, dict) else {})
+    return reply
+
+
+def _remember(account, key=None):
+    data = _load() or {}
+    _save({**data, "token": key or data.get("token"), "id": account["id"], "email": account.get("email", ""),
+           "nickname": account.get("nickname", "")})
+
+
+# ---------- 登录、退出 ----------
+
+def send_code(email):
+    """给邮箱发登录验证码。返回再过几秒能重新发。"""
+    reply = call("POST", "/v1/code", {"email": (email or "").strip()}, signed=False)
+    return int(reply.get("wait") or 60)
+
+
+def login(email, code, nickname=None):
+    """核对验证码，登录（第一次就是注册：nickname 是建议的昵称）。返回账户 {"id", "email", "nickname"}。"""
+    reply = call("POST", "/v1/login", {"email": (email or "").strip(), "code": (code or "").strip(),
+                                       "device": device_id(), "label": device_label(), "nickname": nickname or ""},
+                 signed=False)
+    _remember(reply["account"], reply["token"])
+    return state()
+
+
+def refresh():
+    """向服务器核对一次（账户页打开时在后台调）：昵称、邮箱在别的电脑上改过的，这里跟着变。
+    钥匙失效时本机退出登录、返回 None；连不上时照旧用本机记着的。"""
+    if token() is None:
+        return None
+    try:
+        reply = call("GET", "/v1/me")
+    except AccountError as e:
+        if e.code == "signed_out":
+            return None
+        return state()
+    _remember(reply["account"])
+    return state()
+
+
+def logout():
+    """这台电脑退出登录：服务器上这把钥匙作废（连不上也照样退出，钥匙留在服务器上也没人拿得到）。"""
+    try:
+        call("POST", "/v1/logout")
+    except AccountError:
+        pass
+    forget()
+
+
+def delete_account():
+    """注销：服务器上删掉账户、所有登录钥匙、所有云备份，然后本机退出登录。返回删了几份备份。出错抛 AccountError（不退出）。"""
+    reply = call("POST", "/v1/delete")
+    forget()
+    return int(reply.get("backups") or 0)
+
+
+# ---------- 改账户 ----------
+
+def set_nickname(nickname):
+    nickname = " ".join((nickname or "").split())
+    if not nickname:
+        raise AccountError(ERRORS["bad_nickname"], code="bad_nickname")
+    if len(nickname) > NICK_MAX:
+        raise AccountError(ERRORS["nickname_too_long"], code="nickname_too_long")
+    _remember(call("POST", "/v1/me", {"nickname": nickname})["account"])
+    return state()
+
+
+def email_code(email):
+    """换邮箱第一步：给新邮箱发验证码。返回再过几秒能重新发。"""
+    return int(call("POST", "/v1/email/code", {"email": (email or "").strip()}).get("wait") or 60)
+
+
+def change_email(email, code):
+    _remember(call("POST", "/v1/email", {"email": (email or "").strip(), "code": (code or "").strip()})["account"])
+    return state()
+
+
+if __name__ == "__main__":
+    import sys
+
+    sys.stdout.reconfigure(encoding="utf-8")
+    now = state()
+    print(f"账户服务器：{ACCOUNT_URL}")
+    print(f"登录了：{now['nickname']}（{mask(now['email'])}）" if now else "还没登录")

@@ -830,6 +830,9 @@ def main():
                 cloud_sync = None
             if cloud_sync is not None:
                 cloud_sync.start(log, stop_update_checker, background=args.background)
+            import cloud_backup  # 登录了 Evo 账户才联网：Apex 没开时隔几个小时把数据库备份到云端（cloud_backup.py）
+
+            cloud_backup.start(log, stop_update_checker, background=args.background)
             data_move.watch_auto_move(log, stop_update_checker)  # 数据还在 C 盘旧的默认位置：Apex 没开时自动搬到程序旁边
             if not args.background:
                 panel.open(window=not args.no_window)  # 一打开 Evo 就弹出窗口，而不是只在托盘里

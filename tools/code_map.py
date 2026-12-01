@@ -57,6 +57,7 @@ SECTIONS = [
                               "code/watch_douyu.py", "code/flv_relay.py", "code/watch_douyin.py", "code/watch_bilibili.py", "code/watch_twitch.py", "code/hls_relay.py", "code/danmaku.py", "code/douyin_chat.py", "code/bili_login.py", "code/douyu_login.py", "code/login_window.py",
                               "code/secret_store.py", "code/qr.py"]),
     ("页面", "反馈版", ["code/panel_feedback.py", "code/feedback.py"]),
+    ("页面", "Evo 账户和云备份", ["code/account.py", "code/cloud_backup.py"]),
     ("页面", "模板（panel/templates/）", ["panel/templates/*.html", "panel/templates/share/*.svg"]),
     ("页面", "图片、字体", [
         ("panel/static/", "样式表 style.css、字体，图标（legends/ 传奇头像由 tools/legend_icons.py 生成、ranks/ 段位、"
@@ -80,7 +81,10 @@ SECTIONS = [
                          "liquipedia.js 问 Liquipedia、整理数据，lpsync.js 定时抓（额度、失败重试）和待确认，"
                          "overrides.js 手动修正 Liquipedia 的资料，manualpros.js Liquipedia 上没有页面的选手手动建资料，lpimport.js 从 Liquipedia 一键加进选手库，logos.js 战队队徽（队标库、挑选、上传、一键配队徽），statsroll.js 从匿名统计的数据库增量算「数据」页的数，feedback.js「反馈」页的数据（回复、改状态、藏、删、下载附带的日志），"
                          "pages.js / pages_esports.js / pages_teams.js / pages_lp.js / pages_pros.js / pages_logos.js / pages_stats.js / pages_feedback.js 页面，test.mjs 测试（node server/team/test.mjs；"
-                         "testkit、test_members、test_esports、test_lp、test_pros、test_logos、test_main、test_nostream、test_lpimport、test_tidy、test_manualpros、test_stats、test_observers、test_teams、test_feedback），wrangler.toml 部署配置")]),
+                         "testkit、test_members、test_esports、test_lp、test_pros、test_logos、test_main、test_nostream、test_lpimport、test_tidy、test_manualpros、test_stats、test_observers、test_teams、test_feedback），wrangler.toml 部署配置"),
+        ("server/account/", "Evo 账户的服务器 account.evotracker.cn（Cloudflare Worker + D1 + 不公开的 R2，2026-12-01）：worker.js 邮箱验证码登录、"
+                            "昵称、换邮箱、注销、云备份（每台电脑每天一份、留 7 份），schema.sql 建表，test.mjs 测试（node server/account/test.mjs），"
+                            "wrangler.toml 部署配置")]),
     ("录像", None, ["code/recorder.py", "code/match_recording.py", "code/highlights.py",
                   "code/obs_control.py", "code/obs_engine.py", "code/panel_recordings.py"]),
     ("测试工具（给玩家的 Evo测试工具.exe）", None, [
