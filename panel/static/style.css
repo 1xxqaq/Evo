@@ -2389,6 +2389,12 @@ button.watch-mate:focus-visible { outline: 2px solid var(--p3-bg); outline-offse
 .acct-menu-mail { margin-top: 2px; color: var(--muted); font-size: 13px; }
 .acct-menu-cta { padding: 0 10px 10px; }
 .acct-menu-cta .btn { width: 100%; justify-content: center; }
+/* 没登录时菜单里那一行小字"不想看到这个窗口？关闭登录提示（你可以随时在设置里开启）"（2026-12-01 用户要的） */
+.acct-menu-quiet { margin: 0; padding: 0 10px 10px; color: var(--muted); font-size: 12px; line-height: 1.7; }
+.acct-menu-quiet button { padding: 0; border: 0; background: none; color: var(--info-text); font: inherit; text-decoration: underline;
+  text-underline-offset: 2px; cursor: pointer; }
+.acct-menu-quiet button:hover { text-decoration-thickness: 2px; }
+.acct-menu-quiet button:focus-visible { outline: 2px solid var(--p3-bg); outline-offset: 2px; border-radius: 2px; }
 .acct-menu-sep { height: 1px; margin: 4px 6px; background: var(--row-border); }
 .acct-menu-label { padding: 8px 10px 4px; color: var(--muted); font-size: 12px; }
 .acct-menu-item { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 40px; padding: 0 10px; border: 0; border-radius: 6px;
@@ -2468,12 +2474,6 @@ button.watch-mate:focus-visible { outline: 2px solid var(--p3-bg); outline-offse
 .av-pick .avatar { width: 48px; height: 48px; font-size: 20px; box-shadow: 0 0 0 1px var(--border); transition: box-shadow 0.12s; }
 .av-pick:hover .avatar { box-shadow: 0 0 0 2px var(--muted); }
 .av-pick[aria-checked="true"] .avatar { box-shadow: 0 0 0 2px var(--card), 0 0 0 4px var(--av-fg); }
-/* 没登录时菜单里那一行小字"不想看到这个窗口？关闭登录提示（你可以随时在设置里开启）"（2026-12-01 用户要的） */
-.acct-menu-quiet { margin: 0; padding: 0 10px 10px; color: var(--muted); font-size: 12px; line-height: 1.7; }
-.acct-menu-quiet button { padding: 0; border: 0; background: none; color: var(--info-text); font: inherit; text-decoration: underline;
-  text-underline-offset: 2px; cursor: pointer; }
-.acct-menu-quiet button:hover { text-decoration-thickness: 2px; }
-.acct-menu-quiet button:focus-visible { outline: 2px solid var(--p3-bg); outline-offset: 2px; border-radius: 2px; }
 .av-pick:focus-visible { outline: 2px solid var(--p3-bg); outline-offset: 2px; }
 .av-legends .avatar { color: var(--text); background: color-mix(in srgb, var(--muted) 12%, var(--card)); }
 .av-photo-row { display: flex; align-items: center; gap: 14px; }
