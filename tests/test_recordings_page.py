@@ -1,7 +1,7 @@
 """录像页（panel_recordings.py、recordings.html、recordings_watch.html）和战绩页的"看录像"按钮。
 
 不用 ffmpeg：录像文件用几 KB 的假数据，时长写在 .json 里，缩略图用现成的 .jpg。
-- 导航：没打开录像、也没有录像时没有"录像"；打开了、或者已经有录像时有，在"战绩"后面
+- 导航："录像"常驻，在"战绩"后面（2026-12-01 起；以前没打开录像、也没有录像时没有）；没开过录像时录像页写试验阶段的提示
 - 列表：从新到旧，每张卡片有缩略图、时长、传奇、模式和地图（对上的战绩里的）、名次、击杀、伤害、事件数；
   没 .json 的（上次崩了拼回来的）标"未完成"；上面写共多大、上限；没有录像时的说明
 - 播放页：播放器不自动播放；时间轴上事件标在对应位置（时长 120 秒、60 秒处的倒地在 50%），每个是按钮、念得出名字和时刻；
@@ -923,16 +923,24 @@ def checks(extra=None):
     token = panel_app.app.config["TOKEN"]
     base = panel_recordings.folder()
 
-    # 没打开录像、也没有录像：导航里没有
+    # 没打开录像、也没有录像：导航里照样有"录像"（2026-12-01 用户要的：常驻侧边栏），录像页写试验阶段的提示
     app_settings.set_value("recording_enabled", False)
     raw = client.get("/matches").get_data(as_text=True)
-    out["没打开录像、也没有录像：导航里没有\"录像\"，战绩页不扫录像文件夹"] = (
-        "录像" not in nav_labels(raw) and panel_recordings.match_links([]) == {})
+    out["没打开录像、也没有录像：导航里照样有\"录像\"（常驻，在\"战绩\"后面），战绩页不扫录像文件夹"] = (
+        nav_labels(raw)[:3] == ["总览", "战绩", "录像"] and panel_recordings.match_links([]) == {})
+    raw = client.get("/recordings").get_data(as_text=True)
+    intro = text(re.findall(r'<div class="rec-intro">.*?</div>', raw, re.S)[0]) if 'class="rec-intro"' in raw else ""
+    want = ("录像功能当前尚处于试验性阶段，如果有录像不稳定的情况，请下载OBS软件之后在设置里选用OBS方案录制、"
+            "如果事件识别有问题，请点击反馈页进行反馈！")
+    out[f"没开过录像：录像页写试验阶段的提示（用户的原文），'在设置里选用OBS方案'链到录制策略、'反馈页'链到反馈页，"
+        f"下面'去设置里打开录像'链到录像那一栏（{intro}）"] = (
+        want in intro.replace(" ", "") and '/settings#rec-strategy-form">在设置里选用OBS方案</a>' in raw
+        and 'href="/feedback">反馈页</a>' in raw and 'href="/settings#h-video">去设置里打开录像</a>' in raw)
     app_settings.set_value("recording_enabled", True)
     raw = client.get("/recordings").get_data(as_text=True)
     out["打开了录像：导航里\"录像\"在\"战绩\"后面，选中；还没有录像时写说明"] = (
         nav_labels(raw)[:3] == ["总览", "战绩", "录像"] and 'aria-current="page"' in re.findall(
-            r'<a href="/recordings"[^>]*>', raw)[0] and "还没有录像" in raw)
+            r'<a href="/recordings"[^>]*>', raw)[0] and "还没有录像" in raw and 'class="rec-intro"' not in raw)
 
     # 两局录像：新的那局对得上战绩，旧的那局是上次崩了拼回来的（没有 .json）
     first = NOW - timedelta(hours=3)

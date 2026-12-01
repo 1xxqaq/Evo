@@ -123,7 +123,8 @@ def folder():
 
 
 def visible():
-    """导航上显示"录像"吗：设置里打开了录像，或者文件夹里已经有录像。"""
+    """用过录像吗：设置里打开了录像，或者文件夹里已经有录像。没用过时战绩页不扫录像文件夹（match_links）。
+    以前导航上的"录像"也看它，2026-12-01 起录像页常驻侧边栏（panel_app.nav_items）。"""
     return bool(app_settings.get("recording_enabled")) or any(_videos(folder()))
 
 

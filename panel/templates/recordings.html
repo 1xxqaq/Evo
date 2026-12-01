@@ -5,7 +5,9 @@
 {# "录像"页（panel_recordings.py，2026-11-20 用户要求）：整局录像的列表，点开在 recordings_watch.html 里放。
    一局一张卡片（panel_recordings.groups）：有高光片段的写"高光 N 段"；整局删了（只录高光）的标"只有高光"，点了放第一段。
    "批量删除"（2026-11-29）：点了进入多选（.selecting），每张卡片盖上一层 label，点卡片就是勾选；底下一条写已选几局、共多大；
-   确认弹窗里点"删除"提交到 panel_recordings.delete_many（勾的每一局连同高光片段、快速剪辑一起删）。没有脚本时按钮不出来 #}
+   确认弹窗里点"删除"提交到 panel_recordings.delete_many（勾的每一局连同高光片段、快速剪辑一起删）。没有脚本时按钮不出来
+   录像页常驻侧边栏（2026-12-01 用户要的）：没开过录像（没打开、也没有录像）时写试验阶段的提示，那句话是用户的原文
+   （"事件识别"是用户改定的），"在设置里选用OBS方案"链到设置页的录制策略、"反馈页"链到反馈页，下面一个"去设置里打开录像" #}
 
 {% block content %}
 <section class="card list-card rec-list" id="rec-list" aria-labelledby="h-rec">
@@ -26,7 +28,13 @@
     {% if enabled %}
     <p>还没有录像。打完一局，这里就会出现这一局从开局到结束的录像。</p>
     {% else %}
-    <p>录像没有打开。</p>
+    <div class="rec-intro">
+      <p class="rec-intro-title">录像还没有打开</p>
+      <p class="rec-intro-text">录像功能当前尚处于试验性阶段，如果有录像不稳定的情况，请下载OBS软件之后<a class="text-link"
+        href="{{ url_for('settings') }}#rec-strategy-form">在设置里选用OBS方案</a>录制、如果事件识别有问题，请点击<a class="text-link"
+        href="{{ url_for('feedback.page') }}">反馈页</a>进行反馈！</p>
+      <a class="btn btn-primary" href="{{ url_for('settings') }}#h-video">去设置里打开录像</a>
+    </div>
     {% endif %}
   </div>
   {% else %}

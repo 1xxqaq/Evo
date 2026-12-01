@@ -1750,6 +1750,11 @@ button.watch-mate:focus-visible { outline: 2px solid var(--p3-bg); outline-offse
 /* ---------- 录像页（recordings.html、recordings_watch.html；panel_recordings.py，2026-11-20） ---------- */
 .rec-head-side { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
 .rec-empty p { margin: 0; }
+/* 没开过录像时的试验阶段提示（2026-12-01 用户要的）：标题、一段说明（正文颜色，不用灰字，读得清）、主按钮，居中 */
+.rec-intro { display: flex; flex-direction: column; align-items: center; gap: 12px; }
+.rec-intro-title { color: var(--text); font-size: 16px; font-weight: 600; }
+.rec-intro-text { max-width: 36em; color: var(--text); line-height: 1.7; word-break: keep-all; overflow-wrap: anywhere; }  /* 只在标点处换行，别把"之后"拆开；太窄时照样能断 */
+.rec-intro .btn { margin-top: 4px; }
 /* 列表：一格一个录像，按内容区的宽度排（窄了两列、一列） */
 .rec-grid { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 16px; }
 .rec-card { height: 100%; display: flex; flex-direction: column; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; background: var(--card); }

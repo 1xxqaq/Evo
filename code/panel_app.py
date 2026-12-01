@@ -311,8 +311,9 @@ def security_checks():
 
 
 def nav_items():
-    """侧边栏的导航：录像页只在设置里打开了录像、或者已经有录像时显示（panel_recordings.visible；内测中，没打开的玩家看不到）。"""
-    return tuple(item for item in NAV if item[0] != "recordings.page" or panel_recordings.visible())
+    """侧边栏的导航。录像页常驻（2026-12-01 用户要的；以前只在设置里打开了录像、或者已经有录像时才显示）：
+    没开过录像的玩家点进去看到试验阶段的提示（recordings.html）。"""
+    return NAV
 
 
 @app.context_processor
