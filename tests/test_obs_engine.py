@@ -125,12 +125,24 @@ def unit_checks(tmp):
     out["原画面：画布是窗口的大小（凑成双数）；电脑上所有的声音用桌面音频，一条音轨"] = (
         native["canvas"] == (2560, 1440) and native["audio_tracks"] == ["system"] and native["tracks"] == 1
         and [s["kind"] for s in native["sources"]][-1] == "wasapi_output_capture" and native["sources"][-1]["mixers"] == 1)
+    # 游戏不是 16:9（反馈版 #6、#23，2026-12-01 用户定的）：画布按这一档的高度、宽度跟着游戏的比例，没有黑边
+    shapes = {(2560, 1600): (1728, 1080), (1440, 1080): (1440, 1080), (3440, 1440): (2580, 1080), (1920, 1079): (1920, 1080)}
+    got = {s: obs_engine.make_plan(rules, opts, "obs_nvenc_h264_tex", {**window, "size": s}, tmp / "rec")["canvas"] for s in shapes}
+    narrow = obs_engine.make_plan(rules, opts, "obs_nvenc_h264_tex", {**window, "size": (1440, 1080)}, tmp / "rec")
+    out[f"画布跟着游戏的比例（1080p 档）：16:10 → 1728×1080、4:3 → 1440×1080、21:9 → 2580×1080，差一点点的照旧 1920×1080（{got}）；"
+        f"码率按画布算"] = (got == shapes and narrow["bitrate"] == recorder.bitrate(rules, 1440, 1080, 60, "h264", "standard"))
     silent = obs_engine.make_plan(rules, recorder.Options(audio=False), "obs_nvenc_h264_tex",
                                   {"mode": "monitor", "spec": None, "size": (1920, 1200), "monitor_id": "MON"}, tmp / "rec")
     out["不录声音、录整个屏幕：只有显示器采集（亮着），没有声音源"] = (
         [s["kind"] for s in silent["sources"]] == ["monitor_capture"] and silent["sources"][0].get("visible", True)
         and silent["audio_tracks"] == [] and silent["tracks"] == 1)
 
+    obs_engine.write_config(fake, {**plan, "adapter": 2})
+    with_gpu = (obs_engine.config_dir(fake) / "user.ini").read_text(encoding="utf-8")
+    found = [(0, "核显", [111]), (1, "N 卡", [222, 333])]
+    out["用哪块显卡（#4、#10）：找接着游戏那块显示器的显卡，写进 user.ini 的 [Video] AdapterIdx；找不到不写（让 OBS 自己定）"] = (
+        obs_engine.adapter_for(333, found) == (1, "N 卡") and obs_engine.adapter_for(999, found) == (None, None)
+        and obs_engine.adapter_for(None, found) == (None, None) and "[Video]\nAdapterIdx=2" in with_gpu)
     obs_engine.write_config(fake, plan)
     conf = obs_engine.config_dir(fake)
     ini = (conf / "basic" / "profiles" / "Evo" / "basic.ini").read_text(encoding="utf-8")
@@ -143,7 +155,7 @@ def unit_checks(tmp):
         "BaseCX=1920" in ini and "OutputCY=1080" in ini and "FPSInt=60" in ini and "RecEncoder=obs_nvenc_h264_tex" in ini
         and f"RecFilePath={rec_dir}" in ini and "RecFormat2=hybrid_mp4" in ini and "RecTracks=7" in ini
         and "Track3Name=麦克风" in ini and enc["bf"] == 3 and items[0]["bounds_type"] == 2 and items[0]["bounds"] == {"x": 1920.0, "y": 1080.0}
-        and items[1]["visible"] is False and "SysTrayEnabled=false" in user and "FirstRun=true" in user
+        and items[1]["visible"] is False and "SysTrayEnabled=false" in user and "FirstRun=true" in user and "AdapterIdx" not in user
         and not (conf / "plugin_config" / "obs-websocket").exists())
 
     env = obs_engine.launch_env("evo-obs-test", {"PATH": "x", "HTTPS_PROXY": "http://corp:8080", "EVO_OBS_PIPE": "old"})
@@ -484,6 +496,10 @@ def real_checks(tmp):
         f" OBS Audio Handler、都是默认）"] = (
         titles == ["混音", "电脑上所有的声音", "麦克风"] and ["(default)" in a for a in audio] == [True, False, False])
     out[f"开始录时内置 OBS 藏着的主窗口已经设成工具窗口（任务栏上没有它、不会一直闪，#26；{tool}）"] = tool == [True]
+    want = obs_engine.adapter_for(obs_engine.monitor_of(None))
+    out[f"内置 OBS 用的是接着主显示器的那块显卡（Evo 挑的 {want}，OBS 日志里 {rec.gpu}），开录日志、.json 里写着"] = (
+        want[1] is not None and rec.gpu == want[1].strip() and any(f"显卡 {rec.gpu}" in line for line in logs)
+        and meta.get("obs", {}).get("gpu") == rec.gpu)
     out[f"全程看不到 OBS（窗口 {windows}）；内置 OBS 不连外网（{away or '没有'}）；录完 OBS 关了、临时文件夹清空、没有崩溃报告"] = (
         windows == [] and away == [] and proc.poll() is not None
         and not list((out_dir / obs_engine.TEMP_DIR_NAME).glob("*"))

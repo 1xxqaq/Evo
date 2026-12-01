@@ -315,6 +315,100 @@ def primary_monitor():
     return None, None, None
 
 
+class DXGI_OUTPUT_DESC(ctypes.Structure):
+    _fields_ = [("DeviceName", wt.WCHAR * 32), ("DesktopCoordinates", wt.RECT), ("AttachedToDesktop", wt.BOOL),
+                ("Rotation", ctypes.c_int), ("Monitor", wt.HMONITOR)]
+
+
+class DXGI_ADAPTER_DESC1(ctypes.Structure):
+    _fields_ = [("Description", wt.WCHAR * 128), ("VendorId", wt.UINT), ("DeviceId", wt.UINT), ("SubSysId", wt.UINT),
+                ("Revision", wt.UINT), ("DedicatedVideoMemory", ctypes.c_size_t), ("DedicatedSystemMemory", ctypes.c_size_t),
+                ("SharedSystemMemory", ctypes.c_size_t), ("AdapterLuid", ctypes.c_int64), ("Flags", wt.UINT)]
+
+
+def _com(obj, index, *args, argtypes=()):
+    """调 COM 对象虚表里第 index 个函数（DXGI 的几个接口不用 comtypes 也能调）。"""
+    vtbl = ctypes.cast(obj, ctypes.POINTER(ctypes.POINTER(ctypes.c_void_p))).contents
+    return ctypes.WINFUNCTYPE(ctypes.HRESULT, ctypes.c_void_p, *argtypes)(vtbl[index])(obj, *args)
+
+
+def _release(obj):
+    if obj:
+        ctypes.WINFUNCTYPE(wt.ULONG, ctypes.c_void_p)(
+            ctypes.cast(obj, ctypes.POINTER(ctypes.POINTER(ctypes.c_void_p))).contents[2])(obj)
+
+
+def adapters():
+    """DXGI 列出来的显卡 [(编号, 名字, [接着的显示器 HMONITOR])]，顺序和 OBS 一样（CreateDXGIFactory1 + EnumAdapters1：
+    OBS 设置里的 AdapterIdx 就是这个编号；软件模拟的也在里面，编号不跳）。出错返回 []。"""
+    out = []
+    factory = ctypes.c_void_p()
+    iid = (ctypes.c_byte * 16).from_buffer_copy(uuid.UUID("770aae78-f26f-4dba-a829-253c83d1b387").bytes_le)  # IDXGIFactory1
+    try:  # 自己加载一份 dxgi：ctypes.windll.dxgi 是大家共用的，dxcam 改过它的参数类型（按值传 GUID），照那样调会崩
+        dxgi = ctypes.WinDLL("dxgi")
+        dxgi.CreateDXGIFactory1.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_void_p)]
+        dxgi.CreateDXGIFactory1.restype = ctypes.c_long
+        if dxgi.CreateDXGIFactory1(ctypes.addressof(iid), ctypes.byref(factory)) != 0 or not factory:
+            return out
+    except (OSError, AttributeError):
+        return out
+    try:
+        index = 0
+        while True:
+            adapter = ctypes.c_void_p()
+            try:  # IDXGIFactory1::EnumAdapters1（虚表第 12 个），列完了返回 DXGI_ERROR_NOT_FOUND（ctypes 抛 OSError）
+                _com(factory, 12, index, ctypes.byref(adapter), argtypes=(wt.UINT, ctypes.POINTER(ctypes.c_void_p)))
+            except OSError:
+                break
+            desc, monitors = DXGI_ADAPTER_DESC1(), []
+            try:
+                _com(adapter, 10, ctypes.byref(desc), argtypes=(ctypes.POINTER(DXGI_ADAPTER_DESC1),))  # GetDesc1
+                n = 0
+                while True:
+                    output = ctypes.c_void_p()
+                    try:  # IDXGIAdapter::EnumOutputs（第 7 个）
+                        _com(adapter, 7, n, ctypes.byref(output), argtypes=(wt.UINT, ctypes.POINTER(ctypes.c_void_p)))
+                    except OSError:
+                        break
+                    od = DXGI_OUTPUT_DESC()
+                    try:
+                        _com(output, 7, ctypes.byref(od), argtypes=(ctypes.POINTER(DXGI_OUTPUT_DESC),))  # IDXGIOutput::GetDesc
+                        monitors.append(od.Monitor)
+                    except OSError:
+                        pass
+                    finally:
+                        _release(output)
+                    n += 1
+            except OSError:
+                pass
+            finally:
+                _release(adapter)
+            out.append((index, desc.Description, monitors))
+            index += 1
+    finally:
+        _release(factory)
+    return out
+
+
+def monitor_of(hwnd=None):
+    """窗口在哪块显示器上（HMONITOR）；hwnd 是 None 时是主显示器。"""
+    if hwnd:
+        return _user32.MonitorFromWindow(wt.HWND(hwnd), 2)  # MONITOR_DEFAULTTONEAREST
+    return _user32.MonitorFromPoint(wt.POINT(0, 0), 1)  # MONITOR_DEFAULTTOPRIMARY
+
+
+def adapter_for(monitor, found=None):
+    """接着这块显示器的那块显卡 (编号, 名字)；找不到返回 (None, None)。双显卡笔记本上 OBS 默认用 0 号，常常是核显
+    （反馈版 #4、#10 那几台 DXGI 列的第一个是 AMD 核显），而游戏的显示器可能接在 N 卡上：每一帧都要跨显卡拷，N 卡编码器
+    也用不上显存直通。OBS 对笔记本的建议是录屏幕时用显示器接的那块（2026-12-01 用户同意改）。"""
+    if not monitor:
+        return None, None
+    for index, name, monitors in (found if found is not None else adapters()):
+        if monitor in monitors:
+            return index, name
+    return None, None
+
+
 # ---------- 写 OBS 的设置 ----------
 
 def probe_plan():
@@ -334,8 +428,10 @@ def write_config(obs_dir, plan):
     profile, scenes = conf / "basic" / "profiles" / PROFILE, conf / "basic" / "scenes"
     for folder in (profile, scenes):
         folder.mkdir(parents=True, exist_ok=True)
+    video = f"\n[Video]\nAdapterIdx={plan['adapter']}\n" if plan.get("adapter") is not None else ""  # 用哪块显卡（adapter_for）
     (conf / "user.ini").write_text("[General]\nFirstRun=true\nConfirmOnExit=false\n\n[BasicWindow]\n"
-                                   "SysTrayEnabled=false\nSysTrayWhenStarted=false\nPreviewEnabled=false\n", encoding="utf-8")
+                                   "SysTrayEnabled=false\nSysTrayWhenStarted=false\nPreviewEnabled=false\n" + video,
+                                   encoding="utf-8")
     (conf / "global.ini").write_text("[General]\nEnableAutoUpdates=false\nMaxLogs=5\nProcessPriority=Normal\n",
                                      encoding="utf-8")
     (cw, ch), (ow, oh) = plan["canvas"], plan["output"]
@@ -396,12 +492,25 @@ Track3Bitrate=160
     (scenes / f"{COLLECTION}.json").write_text(json.dumps(scene, ensure_ascii=False, indent=1), encoding="utf-8")
 
 
+def canvas_size(box, size):
+    """画布（= 录出来的视频）多大。设置页选的档（box，如 1080p 是 [1920, 1080]）按高度算，宽度跟着游戏画面（窗口、屏幕）
+    的比例（2026-12-01 用户定的，反馈版 #6、#23：16:10 录成 1728×1080、4:3 录成 1440×1080、21:9 的 3440×1440 录成
+    2580×1080，文件里没有黑边、画面不变形；以前一律 16:9、两边留黑边）。差不多就是这一档的比例（差不到 1%）就用这一档。
+    原画面（box 是 None）就是窗口、屏幕的大小。都凑成双数。"""
+    w, h = size
+    if not box:
+        return even(w), even(h)
+    if not w or not h or abs(w / h - box[0] / box[1]) < 0.01 * box[0] / box[1]:
+        return even(box[0]), even(box[1])
+    return even(round(box[1] * w / h)), even(box[1])
+
+
 def make_plan(rules, options, encoder, capture, rec_dir):
     """把 Evo 的设置（recorder.Options）翻译成 OBS 的：
     capture = {"mode": "window" / "monitor", "spec": 窗口的写法, "size": 窗口内容区或主显示器的 (宽, 高),
-               "monitor_id": 主显示器的编号}。返回 write_config 用的 plan（还带着给 .json 用的码率、音轨）。"""
-    box = rules["sizes"].get(options.size)
-    canvas = (even(box[0]), even(box[1])) if box else (even(capture["size"][0]), even(capture["size"][1]))
+               "monitor_id": 主显示器的编号, "adapter": 用哪块显卡（OBS 的 AdapterIdx，没有就让 OBS 自己定）}。
+    返回 write_config 用的 plan（还带着给 .json 用的码率、音轨）。"""
+    canvas = canvas_size(rules["sizes"].get(options.size), capture["size"])
     bps = recorder.bitrate(rules, *canvas, options.fps, options.codec, options.quality, options.kbps)
     display = {"kind": "monitor_capture", "name": FALLBACK, "video": True,
                "settings": {"monitor_id": capture.get("monitor_id") or "", "method": 1, "capture_cursor": False}}
@@ -430,7 +539,7 @@ def make_plan(rules, options, encoder, capture, rec_dir):
         tracks = [one[0]]
         sources.append({**one[1], "mixers": 1})
     names = {i: TRACK_NAMES.get(t, t) for i, t in enumerate(tracks, 1)}
-    return {"canvas": canvas, "output": canvas, "fps": options.fps, "encoder": encoder,
+    return {"canvas": canvas, "output": canvas, "fps": options.fps, "encoder": encoder, "adapter": capture.get("adapter"),
             "encoder_settings": encoder_settings(rules, encoder, bps / 1000), "rec_dir": rec_dir,
             "tracks": (1 << max(1, len(tracks))) - 1, "track_names": names, "sources": sources,
             "bitrate": bps, "audio_tracks": tracks}
@@ -619,6 +728,7 @@ class EmbeddedRecording(obs_control.ObsRecording):
         self.rec_dir = self.out_dir / TEMP_DIR_NAME
         self.find_pid_name = find_pid_name or _process_name
         self.calm, self.calmed = None, {}  # 看着内置 OBS 别闪任务栏、别抢前台的线程和它的结果（calm_obs_windows）
+        self.gpu = None  # OBS 用的显卡（它日志里的 "Loading up D3D11 on adapter …"）
 
     # ---------- 开始 ----------
 
@@ -693,13 +803,16 @@ class EmbeddedRecording(obs_control.ObsRecording):
         raise recorder.RecordingUnavailable(f"内置 OBS {START_SECONDS} 秒内{why}")
 
     def _version(self, logs, before):
-        """这次启动的 OBS 日志里写的版本（"33.0.1"）。"""
+        """这次启动的 OBS 日志里写的版本（"33.0.1"），顺便记下它用的显卡（self.gpu，开录日志里写）。"""
         try:
             new = sorted(set(logs.glob("*.txt")) - before)
-            m = re.search(r"OBS (\d+\.\d+\.\d+)", new[-1].read_text(encoding="utf-8", errors="replace")) if new else None
-            return m.group(1) if m else ""
+            text = new[-1].read_text(encoding="utf-8", errors="replace") if new else ""
         except OSError:
             return ""
+        gpu = re.search(r"Loading up D3D11 on adapter (.+?) \(\d+\)", text)
+        self.gpu = gpu.group(1).strip() if gpu else None
+        m = re.search(r"OBS (\d+\.\d+\.\d+)", text)
+        return m.group(1) if m else ""
 
     def _capture(self, apex_pid):
         """抓哪里：Apex 的窗口（窗口采集）；Windows 10（有黄框）、找不到窗口时录主显示器（显示器采集）。"""
@@ -712,12 +825,14 @@ class EmbeddedRecording(obs_control.ObsRecording):
             if recorder.window_capture_has_border():
                 self.log("录像：Windows 10 只抓游戏窗口时屏幕上会有一圈黄框（系统画的，关不掉），改录整个主显示器")
             elif w > 0 and h > 0:
-                return {"mode": "window", "spec": spec, "size": (w, h), "monitor_id": monitor_id}
+                return {"mode": "window", "spec": spec, "size": (w, h), "monitor_id": monitor_id,
+                        "adapter": adapter_for(monitor_of(hwnd))[0]}
             else:
                 self.log("录像：游戏窗口现在没有大小（最小化了？），改录整个主显示器")
         elif self.options.source == "window":
             self.log("录像：找不到游戏的窗口，改录整个主显示器")
-        return {"mode": "monitor", "spec": spec, "size": (mw or 1920, mh or 1080), "monitor_id": monitor_id}
+        return {"mode": "monitor", "spec": spec, "size": (mw or 1920, mh or 1080), "monitor_id": monitor_id,
+                "adapter": adapter_for(monitor_of(None))[0]}
 
     def _check_window(self):
         """窗口采集出画面了没有（源的宽度不是 0）；等不到换成显示器采集（藏着的那个），录像不要整局黑屏。"""
@@ -737,7 +852,8 @@ class EmbeddedRecording(obs_control.ObsRecording):
         where = "只抓游戏窗口" if self.capture_mode == "window" else "整个主显示器"
         bf = self.plan["encoder_settings"].get("bf")
         sounds = "和".join(TRACK_NAMES.get(t, t) for t in self.plan["audio_tracks"] if t != "mix")
-        return (f"录像：开始（内置 OBS {self.version}，{where}，{self.size[0]}×{self.size[1]} {fps:g} 帧，{self.encoder}，"
+        gpu = f"显卡 {self.gpu}，" if self.gpu else ""
+        return (f"录像：开始（内置 OBS {self.version}，{where}，{self.size[0]}×{self.size[1]} {fps:g} 帧，{self.encoder}，{gpu}"
                 f"{self.plan['bitrate'] / 1e6:.0f} Mbps，{f'B 帧 {bf}' if bf else '不开 B 帧'}{'，录' + sounds if sounds else ''}）")
 
     def meta_extra(self):
@@ -746,7 +862,7 @@ class EmbeddedRecording(obs_control.ObsRecording):
         return {"options": {"source": "window" if self.capture_mode == "window" else "desktop", "engine": "obs"},
                 "encoder": self.encoder, "b_frames": (self.plan or {}).get("encoder_settings", {}).get("bf"),
                 "bitrate": (self.plan or {}).get("bitrate"), "audio": {"tracks": tracks} if tracks else None,
-                "obs": {"embedded": True}}
+                "obs": {"embedded": True, "gpu": self.gpu}}
 
     def remux_extra(self):
         """转 MP4 时给每条音轨写上名字（混音 / 游戏 / 电脑上所有的声音 / 麦克风，和 Evo 自己录的一样），只有第 1 条是默认：
