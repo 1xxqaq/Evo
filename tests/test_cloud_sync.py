@@ -8,7 +8,8 @@
   没有变化不联网；改过的局、删掉的局、账号变了都再传；连不上、云端拒绝时不算传过，下次再传
 - 在手机上解绑（云端回 not_bound）：这边也改成没绑定，不再传；重新绑定时全部重新传
 - 令牌：登录一次用到过期；令牌失效（401）时重新登录再试一次
-- 设置页：没绑定时"绑定微信"、绑定对话框；绑定了显示时间、上次同步、"立即同步""解绑…"；没回答时在这一栏接着问；
+- 设置页：没绑定时"绑定微信"、绑定对话框（5 分钟内再打开用回同一个码；自己画的二维码提醒要在小程序里扫）；
+  绑定了显示时间、上次同步、"立即同步""解绑…"；没回答时在这一栏接着问；
   解绑时选要不要删云端的数据；看演示数据时不能绑定；没带口令被拒
 
 运行：python tests/test_cloud_sync.py
@@ -28,6 +29,7 @@ import numpy as np
 import app_settings
 import cloud_sync
 import panel_app
+import panel_cloud
 import qr
 import storage
 import telemetry
@@ -341,15 +343,26 @@ def panel_checks(conn):
         and "绑定后，即可在微信小程序「派圈助手」上随时查看并且分享自己的战绩" in section and 'id="cloud-bind-dialog"' in html)
     out["只是打开设置页：不联网"] = not Cloud.calls and Cloud.signins == 0
 
+    panel_cloud._last_bind.update(got=None, until=0.0)
     got = client.post("/cloud/bind", data={"token": token}, headers=fetch).get_json()
     out["点\"绑定微信\"：码池空了，回 Evo 自己画的二维码"] = (
         got["ok"] and got["svg"].startswith("<svg") and got["image"] is None and got["expires_in"] == 300)
+    first = got["code"]
     Cloud.image = "iVBORw0KGgoAAAANSUhEUg=="
     got = client.post("/cloud/bind", data={"token": token}, headers=fetch).get_json()
-    out["码池里有小程序码：回小程序码，不画二维码"] = got["ok"] and got["image"] == Cloud.image and got["svg"] is None
+    out["5 分钟内再打开对话框：用回同一个码，不再向云端要（反馈版 #32：每要一次就领走码池里的一张小程序码）"] = (
+        got["ok"] and got["code"] == first and 0 < got["expires_in"] <= 300
+        and [a for a, _ in Cloud.calls].count("bind_code") == 1)
+    panel_cloud._last_bind["until"] = time.time() + panel_cloud.REUSE_LEFT - 1  # 上一个快过期了
+    got = client.post("/cloud/bind", data={"token": token}, headers=fetch).get_json()
+    out["上一个码快过期了：要新的；码池里有小程序码时回小程序码，不画二维码"] = (
+        got["ok"] and got["code"] != first and got["image"] == Cloud.image and got["svg"] is None)
     Cloud.image = None
     out["绑定对话框：两种码各有一段怎么扫（用微信扫一扫 / 在小程序里扫码绑定）"] = (
         'data-howto="wxcode"' in html and "扫一扫" in html and 'data-howto="qr"' in html)
+    out["绑定对话框：自己画的二维码提醒微信的扫一扫扫不了，标题跟着码换（反馈版 #32）"] = (
+        'class="cloud-warn" data-howto="qr"' in html and "扫不了" in html and "里扫码绑定" in html
+        and "用微信扫一扫绑定" in html and "用微信扫码绑定" not in html)
     out["没绑好时问：还没绑定"] = client.post("/cloud/check", data={"token": token}, headers=fetch).get_json() == {
         "ok": True, "bound": False}
     add_match(conn, "2026-10-20 20:00:00")

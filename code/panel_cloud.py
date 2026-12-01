@@ -3,8 +3,11 @@
 页面：panel/templates/_cloud.html（settings.html 里 include）。绑定对话框用脚本：点"绑定微信"→ POST /cloud/bind 拿二维码 →
 每 2 秒 POST /cloud/check 问绑定好了没有 → 绑好后问绑定前记录的局要不要也传（POST /cloud/old）。
 "立即同步""解绑"是普通表单，提交后回到设置页的这一栏。看演示数据时不能绑定（免得把演示数据传上去）。
+绑定码 5 分钟内重新打开对话框时用回同一个（_bind_code）：云端每给一个码就从码池领走一张小程序码，领空了玩家
+拿到的是 Evo 自己画的二维码，用微信的扫一扫扫它会打开官网的网址（2026-12-01 反馈版 #32：以前那里是 404）。
 """
 
+import time
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
@@ -15,6 +18,8 @@ import storage
 
 bp = Blueprint("cloud", __name__)
 MINI_NAME = "派圈助手"  # 小程序在微信里的名字（设置页的说明里写），改名时一起改。2026-10-27 起是合作者的小程序（之前是我们自己的 EVO Tracker）
+REUSE_LEFT = 60  # 上一个绑定码还剩这么多秒以上，重新打开对话框时就用回它（剩得太少来不及扫码、点"绑定"）
+_last_bind = {"got": None, "until": 0.0}  # 上一次要到的绑定码（cloud_sync.start_bind 的结果）和它过期的时间；本进程里记着
 
 
 def _db_path():
@@ -67,13 +72,25 @@ def _back():
     return redirect(url_for("settings") + "#cloud")
 
 
+def _bind_code():
+    """要绑定码：上一个还没过期（剩 REUSE_LEFT 秒以上）就用回它，expires_in 是还剩几秒；不然向云端要一个新的。
+    玩家关掉对话框再打开、点了好几次"绑定微信"时，不再每次都从码池领走一张小程序码。"""
+    left = int(_last_bind["until"] - time.time())
+    if _last_bind["got"] is not None and left > REUSE_LEFT:
+        return {**_last_bind["got"], "expires_in": left}
+    got = cloud_sync.start_bind()
+    _last_bind.update(got=got, until=time.time() + got["expires_in"])
+    return got
+
+
 @bp.post("/cloud/bind")
 def bind():
-    """要一个绑定码，回小程序码（image，PNG 的 base64）或者 Evo 自己画的二维码（svg），见 cloud_sync.start_bind。"""
+    """要一个绑定码，回小程序码（image，PNG 的 base64）或者 Evo 自己画的二维码（svg），见 cloud_sync.start_bind。
+    5 分钟内再要，回同一个（_bind_code）。"""
     if _is_demo():
         return jsonify(ok=False, error="现在看的是演示数据，不能绑定")
     try:
-        got = cloud_sync.start_bind()
+        got = _bind_code()
     except cloud_sync.CloudError as e:
         return jsonify(ok=False, error=str(e))
     return jsonify(ok=True, image=got["image"], svg=got["svg"], code=got["code"], expires_in=got["expires_in"])
@@ -86,6 +103,8 @@ def check():
         got = cloud_sync.check_bind(_db_path())
     except cloud_sync.CloudError as e:
         return jsonify(ok=False, error=str(e))
+    if got["bound"]:
+        _last_bind.update(got=None, until=0.0)  # 用过了：解绑以后再绑定要一个新的
     if got["bound"] and not got.get("old_count"):
         cloud_sync.sync_in_background(_db_path())  # 绑定前没有要问的：马上传一次
     return jsonify(ok=True, **got)

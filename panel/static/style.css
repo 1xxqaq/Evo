@@ -917,6 +917,8 @@ table.stats-table { width: 100%; border-collapse: collapse; }
 @keyframes cloud-pulse { 0%, 100% { opacity: 0.3; } 50% { opacity: 1; } }
 @media (prefers-reduced-motion: reduce) { .cloud-pulse { animation: none; } }
 .cloud-error { margin: 0; color: var(--bad); font-size: 13px; text-align: center; }
+/* Evo 自己画的二维码：提醒要在小程序里扫（反馈版 #32：拿微信的扫一扫扫了，打开的是官网的网址） */
+.cloud-warn { margin: 0; padding: 8px 12px; border: 1px solid var(--warn-border); border-radius: 6px; background: var(--warn-bg); color: var(--warn-text); font-size: 13px; line-height: 1.6; }
 .cloud-ok { margin: 0; color: var(--good); font-size: 16px; font-weight: 600; }
 .cloud-body .dialog-desc { margin: 0; }
 

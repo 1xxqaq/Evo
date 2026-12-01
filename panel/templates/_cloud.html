@@ -59,7 +59,9 @@
 {% if not cloud.bound and not cloud.demo %}
 <dialog class="dialog cloud-dialog" id="cloud-bind-dialog" aria-labelledby="h-cloud-bind">
   <div class="cloud-body">
-    <h2 id="h-cloud-bind" tabindex="-1">用微信扫码绑定</h2>
+    {# 标题跟着码换（脚本里改）：小程序码"用微信扫一扫绑定"；Evo 自己画的二维码"在「派圈助手」里扫码绑定"。
+       2026-12-01 反馈版 #32：原来一律写"用微信扫码绑定"，玩家拿微信的扫一扫扫了自己画的二维码，打开的是官网的网址 #}
+    <h2 id="h-cloud-bind" tabindex="-1">绑定微信</h2>
     <div data-step="qr">
       <div class="cloud-qr" id="cloud-qr"><span class="cloud-qr-wait">正在生成二维码…</span></div>
       {# 怎么扫：领到小程序码时用微信扫一扫（直接打开小程序的绑定页）；码池空了用 Evo 自己画的二维码，要在小程序里扫 #}
@@ -71,6 +73,7 @@
         <li>在微信里打开小程序「{{ cloud.mini_name }}」</li>
         <li>在"我的"里点"扫码绑定"，扫上面的二维码</li>
       </ol>
+      <p class="cloud-warn" data-howto="qr" hidden>这个码要在小程序里扫，微信的"扫一扫"扫不了</p>
       <p class="cloud-wait" id="cloud-wait" hidden><span class="cloud-pulse" aria-hidden="true"></span>
         <span>等待扫码 · <span class="num" id="cloud-countdown">5:00</span> 内有效</span></p>
       <p class="cloud-error" id="cloud-error" hidden></p>
@@ -114,7 +117,7 @@
 
 <script>
   (function () {
-    var token = "{{ token }}", headers = { "X-Evo-Fetch": "1" };
+    var token = "{{ token }}", headers = { "X-Evo-Fetch": "1" }, miniName = {{ cloud.mini_name|tojson }};
     function post(url, fields) {
       var body = new FormData();
       body.append("token", token);
@@ -140,6 +143,7 @@
     var qrBox = document.getElementById("cloud-qr"), wait = document.getElementById("cloud-wait");
     var countdown = document.getElementById("cloud-countdown"), error = document.getElementById("cloud-error");
     var status = document.getElementById("cloud-status"), closeBtn = dialog.querySelector("[data-cloud-close]");
+    var title = document.getElementById("h-cloud-bind");
     var pollTimer = null, tickTimer = null, endAt = 0, bound = false, run = 0;
 
     function say(text) { status.textContent = text; }
@@ -191,6 +195,8 @@
       stop();
       var mine = run;
       step("qr", []);
+      title.textContent = "绑定微信";
+      dialog.querySelectorAll("[data-howto]").forEach(function (el) { el.hidden = true; });
       qrBox.innerHTML = '<span class="cloud-qr-wait">正在生成二维码…</span>';
       wait.hidden = true;
       error.hidden = true;
@@ -207,6 +213,7 @@
         } else {
           qrBox.innerHTML = s.svg;
         }
+        title.textContent = s.image ? "用微信扫一扫绑定" : "在「" + miniName + "」里扫码绑定";
         dialog.querySelectorAll("[data-howto]").forEach(function (el) {
           el.hidden = el.dataset.howto !== (s.image ? "wxcode" : "qr");
         });
@@ -214,7 +221,8 @@
         wait.hidden = false;
         tick();
         tickTimer = setInterval(tick, 1000);
-        say(s.image ? "小程序码已生成，5 分钟内有效。用微信扫一扫" : "二维码已生成，5 分钟内有效。在小程序里点扫码绑定");
+        say(s.image ? "小程序码已生成，5 分钟内有效。用微信扫一扫"
+          : "二维码已生成，5 分钟内有效。要在小程序「" + miniName + "」里点扫码绑定，微信的扫一扫扫不了");
         poll(mine);
       }).catch(function () {
         if (mine !== run) return;
