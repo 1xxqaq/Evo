@@ -1053,7 +1053,7 @@ def recover_leftovers(ffmpeg, out_dir, log=print, before=None):
         meta = {"version": 1, "video": out.name, "started": started.isoformat(timespec="seconds"), "match": {},
                 "first_frame": 0.0, "events": [], "outages": [], "hud_changes": [], "duration": duration,
                 "options": {"engine": "obs"}, "obs": {"embedded": True, "file": source.name, "unfinished": True}}
-        out.with_suffix(".json").write_text(json.dumps(meta, ensure_ascii=False, indent=1), encoding="utf-8")
+        recorder.write_sidecar(out, meta)
         recorder.make_thumbnail(ffmpeg, out, min(5.0, duration / 2))
         source.unlink(missing_ok=True)
         log(f"录像：上次没录完的拼好了 {out}（{duration:.0f} 秒）")

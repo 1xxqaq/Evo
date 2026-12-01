@@ -195,12 +195,64 @@ def mp4_duration(path):
         return None
 
 
+FILE_ATTRIBUTE_HIDDEN = 0x2
+INVALID_FILE_ATTRIBUTES = 0xFFFFFFFF
+try:  # 自己加载一份：ctypes.windll.kernel32 是大家共用的，别的库可能改过函数的参数类型
+    _k32 = ctypes.WinDLL("kernel32")
+    _k32.GetFileAttributesW.argtypes = [wintypes.LPCWSTR]
+    _k32.GetFileAttributesW.restype = wintypes.DWORD
+    _k32.SetFileAttributesW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD]
+    _k32.SetFileAttributesW.restype = wintypes.BOOL
+except (AttributeError, OSError):
+    _k32 = None
+
+
+def set_hidden(path, hidden=True):
+    """把文件设成隐藏（hidden=False 去掉隐藏）。录像旁边的 .json、.jpg 用（2026-12-01 用户定的，反馈版 #12："每个视频
+    都会额外生成一个图片和 .json，太影响找素材"；录像页要用，不能删，设成隐藏以后资源管理器默认看不到）。
+    文件不在、设不了返回 False。"""
+    if _k32 is None:
+        return False
+    attrs = _k32.GetFileAttributesW(str(path))
+    if attrs == INVALID_FILE_ATTRIBUTES:
+        return False
+    want = attrs | FILE_ATTRIBUTE_HIDDEN if hidden else attrs & ~FILE_ATTRIBUTE_HIDDEN
+    return want == attrs or bool(_k32.SetFileAttributesW(str(path), want))
+
+
+def is_hidden(path):
+    """文件在、而且是隐藏的。"""
+    attrs = _k32.GetFileAttributesW(str(path)) if _k32 is not None else INVALID_FILE_ATTRIBUTES
+    return attrs != INVALID_FILE_ATTRIBUTES and bool(attrs & FILE_ATTRIBUTE_HIDDEN)
+
+
+def write_sidecar(video, meta):
+    """写录像旁边同名的 .json（事件、选项……），写完设成隐藏（#12）。已经是隐藏的先去掉隐藏再写：Windows 上覆盖写
+    一个隐藏文件会被拒绝（PermissionError）。返回 .json 的路径。"""
+    path = Path(video).with_suffix(".json")
+    set_hidden(path, False)
+    path.write_text(json.dumps(meta, ensure_ascii=False, indent=1), encoding="utf-8")
+    set_hidden(path, True)
+    return path
+
+
+def hide_sidecars(videos):
+    """以前的录像旁边还没隐藏的 .json、.jpg 设成隐藏（#12：0.7.7 以前录的；录像页打开、录完一局清理时做）。"""
+    for video in videos:
+        for extra in (Path(video).with_suffix(".json"), Path(video).with_suffix(".jpg")):
+            set_hidden(extra, True)
+
+
 def make_thumbnail(ffmpeg, video, at, out=None, width=480):
-    """在录像的 at 秒处截一张小图（JPG，宽 width），存在录像旁边同名的 .jpg。成功返回路径。"""
+    """在录像的 at 秒处截一张小图（JPG，宽 width），存在录像旁边同名的 .jpg（设成隐藏，#12）。成功返回路径。"""
     out = Path(out or Path(video).with_suffix(".jpg"))
+    set_hidden(out, False)  # 已经有一张隐藏的：ffmpeg 覆盖写会被拒绝
     code, _ = run_ffmpeg(ffmpeg, ["-y", "-loglevel", "error", "-ss", f"{max(0.0, at):.2f}", "-i", str(video),
                                   "-frames:v", "1", "-vf", f"scale={width}:-2", "-q:v", "4", str(out)], timeout=60)
-    return out if code == 0 and out.exists() else None
+    if code == 0 and out.exists():
+        set_hidden(out, True)
+        return out
+    return None
 
 
 def thumbnail_time(events, duration):
@@ -237,6 +289,7 @@ def enforce_limit(out_dir, max_bytes, log=print):
     """录像文件夹超过上限时，从最旧的录像删起（MP4 和同名的 .json、.jpg 一起删），直到不超过。返回删掉的 MP4。
     玩家自己剪的（快速剪辑，kept）算进已用的空间，但不删（2026-11-26 用户定的：很可能要留着分享），只删整局和自动剪的高光。"""
     videos = sorted(video_files(out_dir), key=lambda p: p.stat().st_mtime)
+    hide_sidecars(videos)  # 以前录的旁边的 .json、.jpg 也藏起来（#12）
     total = sum(p.stat().st_size for p in videos)
     removed = []
     for video in videos:

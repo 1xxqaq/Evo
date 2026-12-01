@@ -242,6 +242,8 @@ def clip_checks(client, token, base, conn):
                                          "placement": 12, "legend": "恶灵"})
     try:
         raw = client.get("/recordings").get_data(as_text=True)
+        out["打开录像页：以前录的旁边的 .json、.jpg 设成隐藏（反馈版 #12），列表照样读得出来"] = (
+            all(recorder.is_hidden(p.with_suffix(s)) for p in (full, c1) for s in (".json", ".jpg")) and "rec-card" in raw)
         cards = [text(c) for c in re.findall(r'<article class="rec-card".*?</article>', raw, re.S)]
         mine = [c for c in cards if "排名" not in c and "#2" in c]
         out[f"列表：整局和它的高光片段是一张卡片，写着'高光 2 段'（{mine}）"] = (

@@ -259,8 +259,10 @@ def group_marks(events, duration):
 
 
 def entries():
-    """全部录像，从新到旧。"""
-    return sorted((load(v) for v in _videos(folder())), key=lambda r: r["started"], reverse=True)
+    """全部录像，从新到旧。以前录的旁边还没隐藏的 .json、.jpg 顺便藏起来（反馈版 #12，2026-12-01 用户定的）。"""
+    videos = _videos(folder())
+    recorder.hide_sidecars(videos)
+    return sorted((load(v) for v in videos), key=lambda r: r["started"], reverse=True)
 
 
 def _db():

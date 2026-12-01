@@ -107,7 +107,7 @@ def add_events(video, events):
         if not added:
             return False
     meta["events"] = sorted(meta.get("events", []) + added, key=lambda e: e["t"])
-    sidecar.write_text(json.dumps(meta, ensure_ascii=False, indent=1), encoding="utf-8")
+    recorder.write_sidecar(video, meta)  # 设成隐藏（#12）；已经隐藏的照样写得进
     return True
 
 

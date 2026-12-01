@@ -677,7 +677,7 @@ class ObsRecording:
             meta["hud_changes"] = [t for t in meta["hud_changes"] if t <= meta["duration"]]
             meta["obs"]["stopped_early"] = True
         recorder.make_thumbnail(self.ffmpeg, out, recorder.thumbnail_time(meta["events"], meta["duration"]))
-        out.with_suffix(".json").write_text(json.dumps(meta, ensure_ascii=False, indent=1), encoding="utf-8")
+        recorder.write_sidecar(out, meta)
         try:
             source.unlink()
         except OSError as e:

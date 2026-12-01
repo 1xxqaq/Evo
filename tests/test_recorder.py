@@ -730,6 +730,48 @@ def match_highlight_checks(tmp):
     return out
 
 
+def sidecar_checks(tmp, ffmpeg=None, video=None):
+    """反馈版 #12（2026-12-01 用户定的）：录像旁边的 .json、.jpg 设成隐藏文件（录像页要用，不能删）。Windows 上覆盖写一个
+    隐藏文件会被拒绝，所以写 .json 都走 recorder.write_sidecar；以前录的在清理时藏起来；隐藏的照样删得掉。
+    有 ffmpeg 和测试录像时再试缩略图：截好是隐藏的，再截一张（覆盖）照样成。"""
+    import match_recording
+    out = {}
+    base = tmp / "sidecar"
+    month = base / "2026-12"
+    month.mkdir(parents=True, exist_ok=True)
+    if ffmpeg and video:
+        thumb_video = month / "thumb.mp4"
+        shutil.copy(video, thumb_video)
+        first = recorder.make_thumbnail(ffmpeg, thumb_video, 1.0)
+        hidden_first = first is not None and recorder.is_hidden(first)
+        second = recorder.make_thumbnail(ffmpeg, thumb_video, 2.0)
+        out["缩略图（.jpg）截好是隐藏的；已经有一张隐藏的，再截一张照样成（还是隐藏）"] = (
+            hidden_first and second is not None and recorder.is_hidden(second))
+        return out
+    clip = month / "2026-12-01_120000_排位_恶灵.mp4"
+    clip.write_bytes(b"0")
+    sidecar = recorder.write_sidecar(clip, {"first_frame": 0.0, "events": []})
+    hidden = recorder.is_hidden(sidecar)
+    recorder.write_sidecar(clip, {"first_frame": 0.0, "events": [], "again": 1})
+    again = json.loads(sidecar.read_text(encoding="utf-8")).get("again") == 1 and recorder.is_hidden(sidecar)
+    added = match_recording.add_events(clip, [{"t": 2.0, "kind": "kill", "kills": 1, "count": 1}])
+    events = json.loads(sidecar.read_text(encoding="utf-8"))["events"]
+    out[f"写 .json 以后是隐藏的；已经隐藏的再写照样写得进；回大厅读完击杀往里加事件也行（{events}），还是隐藏"] = (
+        hidden and again and added and [e["kind"] for e in events] == ["kill"] and recorder.is_hidden(sidecar))
+    old = month / "2026-11-30_120000_匹配_恶灵.mp4"
+    old.write_bytes(b"0")
+    old.with_suffix(".json").write_text("{}", encoding="utf-8")
+    old.with_suffix(".jpg").write_bytes(b"\xff\xd8")
+    before = recorder.is_hidden(old.with_suffix(".json"))
+    removed = recorder.enforce_limit(base, 10 ** 9, log=lambda s: None)
+    after = recorder.is_hidden(old.with_suffix(".json")) and recorder.is_hidden(old.with_suffix(".jpg"))
+    gone = recorder.enforce_limit(base, 0, log=lambda s: None)
+    left = sorted(p.name for p in month.glob("*"))
+    out[f"以前录的（没隐藏）：录完一局清理时藏起来；超过上限删最旧的时，隐藏的 .json、.jpg 照样一起删掉（剩 {left}）"] = (
+        not before and removed == [] and after and len(gone) == 2 and left == [])
+    return out
+
+
 def backlog_checks(tmp):
     """只录高光、一局打完不回大厅直接排下一局（反馈版 #35、#43，2026-12-01）：读不完的击杀越攒越多。
     大厅里每截一张读一会儿（不是只读 2 块）；停止记录时读不完的存到硬盘上，下次记录时回到大厅接着读、接着剪。
@@ -963,6 +1005,7 @@ def main():
         checks.update(match_checks(tmp))
         checks.update(match_highlight_checks(tmp))
         checks.update(backlog_checks(tmp))
+        checks.update(sidecar_checks(tmp))
         checks.update(knock_checks())
         ffmpeg = recorder.find_ffmpeg()
         if not ffmpeg:
@@ -975,6 +1018,7 @@ def main():
             print("  （这台电脑上没有能用的显卡硬件编码器：合成不了测试录像，跳过剪高光的那些）")
             return report(checks)
         checks.update(highlight_record_checks(ffmpeg, tmp, video))
+        checks.update(sidecar_checks(tmp, ffmpeg, video))
         video = make_test_video(ffmpeg, tmp / "hl-av1", "av1")
         if video is not None:
             checks.update(highlight_record_checks(ffmpeg, tmp, video, "av1"))

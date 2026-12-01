@@ -346,10 +346,10 @@ def save(ffmpeg, video, picked, log=print):
                         for a, b in meta.get("outages") or [] if b > start and a < end],
             **{k: meta.get(k) for k in ("options", "encoder", "b_frames", "size", "bitrate", "audio")},
         }
-        out.with_suffix(".json").write_text(json.dumps(clip_meta, ensure_ascii=False, indent=1), encoding="utf-8")
+        recorder.write_sidecar(out, clip_meta)
         part.replace(out)  # 先写好 .json 再改名：面板看到这个 MP4 时它已经是一段高光
         clip_meta["duration"] = round(recorder.mp4_duration(out) or end - start, 2)
-        out.with_suffix(".json").write_text(json.dumps(clip_meta, ensure_ascii=False, indent=1), encoding="utf-8")
+        recorder.write_sidecar(out, clip_meta)
         main = next(e for e in seg["hits"] if e["kind"] == kind)
         recorder.make_thumbnail(ffmpeg, out, min(max(0.0, main["t"] - start - 1), clip_meta["duration"]))
         clips.append(out)
@@ -482,10 +482,10 @@ def save_edit(ffmpeg, video, pieces, log=print):
         "first_frame": meta.get("first_frame"), "events": mapped, "outages": gaps,
         **{k: meta.get(k) for k in ("options", "encoder", "b_frames", "size", "bitrate", "audio")},
     }
-    out.with_suffix(".json").write_text(json.dumps(clip_meta, ensure_ascii=False, indent=1), encoding="utf-8")
+    recorder.write_sidecar(out, clip_meta)
     part.replace(out)  # 先写好 .json 再改名：面板看到这个 MP4 时它已经是一个剪辑
     clip_meta["duration"] = round(recorder.mp4_duration(out) or at, 2)
-    out.with_suffix(".json").write_text(json.dumps(clip_meta, ensure_ascii=False, indent=1), encoding="utf-8")
+    recorder.write_sidecar(out, clip_meta)
     recorder.make_thumbnail(ffmpeg, out, min(recorder.thumbnail_time(sorted(mapped, key=lambda e: e["t"]), clip_meta["duration"]),
                                              max(0.0, clip_meta["duration"] - 0.1)))
     log(f"录像：剪好了 {out.name}（{len(cuts)} 段，共 {clip_meta['duration']:.0f} 秒）")

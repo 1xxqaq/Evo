@@ -486,6 +486,8 @@ def real_checks(tmp):
         mp4 is not None and mp4.parent.parent == out_dir and video is not None and video.group(1) == "h264"
         and video.group(2) == "1920x1080" and float(video.group(3)) == 60 and 1.5 < (meta.get("duration") or 0) < 3.5
         and any("内置 OBS" in line and "开始" in line for line in logs))
+    out["录好的 MP4 旁边的 .json、.jpg 是隐藏文件（反馈版 #12）"] = (
+        mp4 is not None and recorder.is_hidden(mp4.with_suffix(".json")) and recorder.is_hidden(mp4.with_suffix(".jpg")))
     out[f".json：写着内置 OBS、编码器、码率、整个屏幕、三条音轨；倒地在 {t} 秒（应约 0.5）"] = (
         meta.get("options", {}).get("engine") == "obs" and meta.get("obs", {}).get("embedded") is True
         and meta.get("encoder") in rules["obs_encoders"]["h264"] and meta.get("bitrate") and t is not None and 0.3 < t < 1.2
