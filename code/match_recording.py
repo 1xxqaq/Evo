@@ -232,9 +232,11 @@ class MatchRecorder:
 
     def _new_match(self, screen, in_match):
         """可能是新的一局开始：开局画面（这一局的横幅还没试过），或看到了自己的界面、而这一局还没录过。
-        一局最多试两次（横幅一次、看到自己的界面一次）：录不了的电脑上每试一次要跑一下 ffmpeg，不能每截一张都试。"""
-        if self.covered is BANNER and (screen == "lobby" or in_match.done):
-            self.covered = None  # 横幅试过、这一局没看到自己的界面就结束了：下一局的横幅再试
+        一局最多试两次（横幅一次、看到自己的界面一次）：录不了的电脑上每试一次要启动一次内置 OBS，不能每截一张都试。"""
+        if self.covered is BANNER and (screen == "lobby" or screen in END_SCREENS or in_match.done):
+            # 横幅试过、这一局没看到自己的界面就结束了：下一局的横幅再试。结算画面也算（反馈版 #15：一直认不出自己界面的
+            # 玩家 in_match.done 不会变，打完不回大厅直接排下一局，以前只认大厅，第二局起一局都不录）
+            self.covered = None
         if screen == "match_start":
             return self.covered is not BANNER and (in_match.started is None or in_match.started != self.covered)
         return in_match.pending and in_match.active and in_match.started != self.covered
@@ -465,6 +467,8 @@ class MatchRecorder:
 
     def _finish(self):
         rec, self.rec = self.rec, None
+        if self.covered is BANNER:  # 这一局录完了：下一局的横幅再录（结算画面都在收尾的几秒里也不怕，反馈版 #15）
+            self.covered = None
         info = {"legend": self.legend_name} if self.legend_name else {}
         self.legend_name, self.stop_at = None, None
         if not self.genuine:  # 没看到开局画面、也没看到结算画面：多半是靶场，不留（不拼 MP4，在后台停下、删掉）

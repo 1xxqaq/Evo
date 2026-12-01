@@ -434,6 +434,26 @@ def match_checks(tmp):
     said = [line for line in logs if "录不了" in line]
     out[f"录不了：一局最多试两次（横幅一次、看到自己的界面一次，试了 {first_match} 次），日志里说一次原因，下一局开始时再试"] = (
         first_match == 2 and len(said) == 1 and len(FakeRecording.made) == 3)
+
+    # 一直认不出自己界面的玩家（反馈版 #15：InMatchWatcher 的 started 一直是 None、done 不会变），打完不回大厅直接排下一局：
+    # 以前录完第一局，"这一局的横幅试过了"只在大厅里清掉，第二局起一局都不录
+    m = make()
+    im = FakeInMatch()
+    for n in range(3):
+        im.saw_start = False
+        for _ in range(3):
+            step(m, "match_start", im)  # 横幅在屏幕上好几秒
+        for _ in range(5):
+            step(m, None, im)  # 对局中：自己的界面认不出
+        step(m, "eliminated", im)
+        if n == 0:
+            step(m, "eliminated", im, seconds=3.5)  # 收尾的几秒都在淘汰画面上：录完以后下一张就是下一局的横幅
+        else:
+            step(m, "summary", im, seconds=3.5)
+            step(m, "summary", im)
+    made = [rec.finished is not None for rec in FakeRecording.made]
+    out[f"认不出自己界面、打完直接排下一局（不回大厅）：每一局的横幅都开录、都录完（{made}）"] = made == [True, True, True]
+    m.close()
     return out
 
 
