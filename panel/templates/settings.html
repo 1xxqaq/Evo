@@ -570,8 +570,9 @@
     </div>
   </aside>
 
-  {# 鸣谢（2026-11-07 用户要求）：特别鸣谢（打赏的人）、开发者、官方合作。名单在 panel_app.THANKS、DEVELOPERS，不联网；
-     开发者的名字点了交给系统浏览器打开 GitHub 主页；派圈助手点了弹出和右上角一样的小程序码（没有小程序码图片时这一项不显示） #}
+  {# 鸣谢（2026-11-07 用户要求）：特别鸣谢（打赏的人）、开发者、官方合作。名单在 panel_app.THANKS、DEVELOPERS、DATA_PARTNER，不联网；
+     开发者的名字点了交给系统浏览器打开 GitHub 主页；派圈助手点了弹出和右上角一样的小程序码（没有小程序码图片时只少这一个按钮）；
+     APEX DATA TOOLBOX · 薄荷佬（2026-12-02 用户要的）点了用浏览器打开他的网站 #}
   <section class="card credits-card" aria-label="鸣谢">
     <div class="credit">
       <h3 class="setting-name">开发者</h3>
@@ -581,15 +582,25 @@
         {% endfor %}
       </ul>
     </div>
-    {% if partner %}
     <div class="credit">
       <h3 class="setting-name">官方合作</h3>
-      <button type="button" class="partner-btn" data-partner-open aria-haspopup="dialog">
-        <img class="partner-icon" src="{{ url_for('static', filename=partner_icon) }}" alt="" width="20" height="20">
-        <span class="partner-name">派圈助手</span>
-      </button>
+      <ul class="partner-list">
+        {% if partner %}
+        <li><button type="button" class="partner-btn" data-partner-open aria-haspopup="dialog">
+          <img class="partner-icon" src="{{ url_for('static', filename=partner_icon) }}" alt="" width="20" height="20">
+          <span class="partner-name">派圈助手</span>
+        </button></li>
+        {% endif %}
+        {# 叶子和电竞页「训练赛积分」最底下的署名是同一个（薄荷绿，.pw-*），装在和派圈助手图标一样大的圆角方块里 #}
+        <li><a class="partner-btn partner-link" href="{{ data_partner.url }}" target="_blank" rel="noopener noreferrer"
+               title="{{ data_partner.name }} · {{ data_partner.author }}"
+               aria-label="{{ data_partner.name }} · {{ data_partner.author }}，用浏览器打开他的网站">
+          <span class="partner-mark" aria-hidden="true"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19c0-8.5 5.5-13.5 14-14-.5 8.5-5.5 14-14 14Z"></path><path d="M5 19l7.5-7.5"></path></svg></span>
+          <span class="partner-name">{{ data_partner.name }}<span class="partner-sep"> · </span><span class="partner-author">{{ data_partner.author }}</span></span>
+          <span class="partner-go" aria-hidden="true">↗</span>
+        </a></li>
+      </ul>
     </div>
-    {% endif %}
     {# 特别鸣谢放最下面（用户要求）：浅灰斜体，名字一样大；名单空了这一项不显示 #}
     {% if thanks %}
     <div class="credit">

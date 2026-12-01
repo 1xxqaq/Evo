@@ -231,6 +231,9 @@ FOLLOW_LINKS = (
 # （电脑上没有能直接打开小程序的链接）。图片是从微信公众平台"小程序码及线下物料下载"下载的；没有这张图时不显示按钮
 PARTNER_QR = "partner/paiquan.png"
 PARTNER_ICON = "partner/paiquan-icon.png"  # 按钮前面的派圈助手图标（用户给的 2048 像素原图裁掉空边、缩成 64 像素）
+# 鸣谢卡片"官方合作"里派圈助手后面的 APEX DATA TOOLBOX · 薄荷佬（2026-12-02 用户要的；合作时他同意的做法里写了
+# "设置页鸣谢也加上他"）：点了用浏览器打开他的网站，地址和电竞页「训练赛积分」最底下的署名是同一个。叶子图标是 Evo 自己画的，没用他的 logo
+DATA_PARTNER = {"name": "APEX DATA TOOLBOX", "author": "薄荷佬", "url": panel_esports.SCRIMS_POWERED_URL}
 
 
 def partner_qr():
@@ -1737,6 +1740,7 @@ def settings():
         feedback_group=FEEDBACK_GROUP,
         thanks=THANKS,
         developers=DEVELOPERS,
+        data_partner=DATA_PARTNER,
         update_auto=app_settings.get("update_auto") is True,
         stats_on=telemetry.consent() is True,
         last_check=app_settings.get("update_last_check"),

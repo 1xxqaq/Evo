@@ -222,6 +222,18 @@ body:has(.side) { padding-left: var(--side-w); }
 .partner-icon { flex: none; width: 20px; height: 20px; margin-left: -4px; border-radius: 5px; }  /* 图标自带深色底，圆角像小程序图标 */
 .partner-label { color: var(--muted); }
 .partner-name { font-weight: 500; }
+/* 设置页鸣谢卡片"官方合作"一排按钮（2026-12-02 加了 APEX DATA TOOLBOX · 薄荷佬）：放不下就换行；名字太长时一行里省略，title / 读屏有全名。
+   薄荷佬那个是链接（浏览器打开他的网站），叶子和薄荷绿跟电竞页「训练赛积分」最底下的署名一样（--pw-mint，见"训练赛积分"） */
+.partner-list { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 8px; }
+.partner-list li { min-width: 0; max-width: 100%; }
+a.partner-btn { max-width: 100%; text-decoration: none; }
+.partner-link:hover { border-color: var(--pw-mint); }
+.partner-link .partner-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.partner-mark { flex: none; display: grid; place-items: center; width: 20px; height: 20px; margin-left: -4px; border-radius: 5px;
+  color: var(--pw-mint); background: color-mix(in srgb, var(--pw-mint) 16%, var(--card)); }
+.partner-sep { color: var(--muted); }
+.partner-author { font-weight: 600; color: var(--pw-mint-text); }
+.partner-go { flex: none; color: var(--muted); font-size: 12px; }
 .dialog.partner-dialog { width: min(360px, calc(100vw - 32px)); }
 .partner-body { display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 28px 24px 20px; text-align: center; }
 .partner-kicker { margin: 0; color: var(--muted); font-size: 13px; }

@@ -9,7 +9,8 @@
 - "Evo 官方合作小程序：派圈助手"（2026-10-28 起在右上角、每一页都有；2026-11-15 用户要求挪到总览页"关注我"那一栏，和另外几个按钮并列）：
   前面是派圈助手的图标，样子和另外几个按钮一样，点了弹出小程序码（弹窗、码、扫码说明、关闭）；右上角不再有；
   没有小程序码图片时不显示；有图片时两张都是真的 PNG、面板能取到，文件夹里有许可说明
-- 设置页"关于 Evo"下面的鸣谢卡片（2026-11-07）：开发者（链到 GitHub）→ 官方合作（派圈助手，弹同一个小程序码）→ 特别鸣谢
+- 设置页"关于 Evo"下面的鸣谢卡片（2026-11-07）：开发者（链到 GitHub）→ 官方合作（派圈助手，弹同一个小程序码；
+  后面是 APEX DATA TOOLBOX · 薄荷佬，2026-12-02 加的，链到他的网站）→ 特别鸣谢
 
 运行：python tests/test_follow.py
 """
@@ -119,7 +120,13 @@ def credits_checks(client):
         "开发者：显示的名字是各自取的，点了用浏览器打开 GitHub 主页": [(n, u) for u, n in devs]
             == [(d["name"], d["url"]) for d in panel_app.DEVELOPERS] and all("github.com/" in u for u, _ in devs),
         "官方合作：派圈助手按钮，点了弹出同一个小程序码": "data-partner-open" in credits and ">派圈助手<" in credits,
-        "没有小程序码图片时不显示\"官方合作\"": ">官方合作<" not in no_partner and ">开发者<" in no_partner,
+        "官方合作：派圈助手后面是 APEX DATA TOOLBOX · 薄荷佬，点了用浏览器打开他的网站（2026-12-02）":
+            -1 < credits.find(">派圈助手<") < credits.find("partner-link")
+            and bool(re.search(r'<a class="partner-btn partner-link" href="https://bohedata\.site" target="_blank" '
+                               r'rel="noopener noreferrer"', credits))
+            and ">APEX DATA TOOLBOX<" in credits and ">薄荷佬<" in credits,
+        "没有小程序码图片时只少派圈助手，薄荷佬照样在": ">官方合作<" in no_partner and ">派圈助手<" not in no_partner
+            and "partner-link" in no_partner,
         "特别鸣谢：名单里的名字都在、按顺序，一样大（不带字号档位）": thanks == list(panel_app.THANKS) and bool(thanks),
         "名单空了不显示\"特别鸣谢\"": ">特别鸣谢<" not in no_thanks and ">开发者<" in no_thanks,
     }
