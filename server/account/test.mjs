@@ -1,0 +1,355 @@
+// 账户服务器（worker.js）的测试：node server/account/test.mjs（不用 wrangler、不联网）。
+// 假的 D1（node:sqlite 内存数据库，表照 schema.sql）、假的 R2、假的限速、假的发信：
+// 发验证码和限频、登录（新建账户、输错、过期、作废）、登录钥匙、改昵称、换邮箱、退出、云备份（上传、只留 7 天、列出、下载、别人拿不到）、
+// 注销、定时清理。
+
+import { readFileSync } from "node:fs";
+import { DatabaseSync } from "node:sqlite";
+import worker, { KEEP_DAYS, MAX_TRIES, SENDS_PER_HOUR, cleanEmail, cleanText, newCode, newToken } from "./worker.js";
+
+const schema = readFileSync(new URL("./schema.sql", import.meta.url), "utf-8");
+
+class FakeD1 {
+  constructor() {
+    this.db = new DatabaseSync(":memory:");
+    this.db.exec(schema);
+  }
+  prepare(sql) {
+    const db = this.db;
+    const make = (args) => ({
+      bind: (...more) => make(more),
+      exec() {
+        const stmt = db.prepare(sql);
+        if (/^\s*(INSERT|UPDATE|DELETE)/i.test(sql)) return { results: [], meta: { changes: Number(stmt.run(...args).changes) } };
+        return { results: stmt.all(...args).map((r) => ({ ...r })), meta: {} };
+      },
+      async all() { return this.exec(); },
+      async run() { return this.exec(); },
+      async first() { return this.exec().results[0] ?? null; },
+    });
+    return make([]);
+  }
+  async batch(list) {
+    this.db.exec("BEGIN");
+    try {
+      const out = list.map((s) => s.exec());
+      this.db.exec("COMMIT");
+      return out;
+    } catch (e) {
+      this.db.exec("ROLLBACK");
+      throw e;
+    }
+  }
+  rows(sql, ...args) { return this.db.prepare(sql).all(...args).map((r) => ({ ...r })); }
+}
+
+class FakeR2 {
+  constructor() { this.objects = new Map(); }
+  async put(key, body, options = {}) {
+    this.objects.set(key, { body: new Uint8Array(body), customMetadata: options.customMetadata || {} });
+    return { key };
+  }
+  async get(key) {
+    const o = this.objects.get(key);
+    return o ? { body: o.body, size: o.body.length, customMetadata: o.customMetadata } : null;
+  }
+  async delete(keys) { for (const k of [].concat(keys)) this.objects.delete(k); }
+  async list({ prefix = "", cursor } = {}) {
+    const keys = [...this.objects.keys()].filter((k) => k.startsWith(prefix)).sort();
+    const start = cursor ? Number(cursor) : 0;
+    const page = keys.slice(start, start + 3);  // 一页 3 个：顺便测翻页
+    return {
+      objects: page.map((key) => ({ key, size: this.objects.get(key).body.length, customMetadata: this.objects.get(key).customMetadata })),
+      truncated: start + 3 < keys.length, cursor: String(start + 3),
+    };
+  }
+}
+
+class FakeLimiter {
+  constructor(limit) { this.limit_ = limit; this.counts = new Map(); }
+  async limit({ key }) {
+    const n = (this.counts.get(key) ?? 0) + 1;
+    this.counts.set(key, n);
+    return { success: n <= this.limit_ };
+  }
+}
+
+class FakeEmail {
+  constructor() { this.sent = []; this.error = null; }
+  async send(message) {
+    if (this.error) {
+      const e = new Error("fail");
+      e.code = this.error;
+      throw e;
+    }
+    this.sent.push(message);
+    return { messageId: String(this.sent.length) };
+  }
+  lastCode(to) {
+    const m = [...this.sent].reverse().find((x) => x.to === to);
+    return m ? /(\d{6})/.exec(m.subject)[1] : null;
+  }
+}
+
+let failed = 0;
+function check(ok, what) {
+  console.log(`${ok ? "✓" : "✗"} ${what}`);
+  if (!ok) failed += 1;
+}
+
+function newEnv() {
+  return { DB: new FakeD1(), SYNC: new FakeR2(), EMAIL: new FakeEmail(), CODE_LIMITER: new FakeLimiter(100),
+           LOGIN_LIMITER: new FakeLimiter(100), API_LIMITER: new FakeLimiter(1000) };
+}
+
+let ipCounter = 0;
+async function call(env, method, path, { body, token, headers = {}, raw = false } = {}) {
+  ipCounter += 1;
+  const init = { method, headers: { "CF-Connecting-IP": `198.51.100.${ipCounter % 250}`, ...headers } };
+  if (token) init.headers.Authorization = `Bearer ${token}`;
+  if (body !== undefined) {
+    init.body = body instanceof Uint8Array ? body : JSON.stringify(body);
+    if (!(body instanceof Uint8Array)) init.headers["Content-Type"] = "application/json";
+  }
+  const res = await worker.fetch(new Request(`https://account.test${path}`, init), env);
+  if (raw) return res;
+  return [res.status, JSON.parse(await res.text())];
+}
+
+const DEVICE_A = "a".repeat(32);
+const DEVICE_B = "b".repeat(32);
+
+async function signIn(env, email, device = DEVICE_A, extra = {}) {
+  await call(env, "POST", "/v1/code", { body: { email } });
+  const code = env.EMAIL.lastCode(cleanEmail(email));
+  return call(env, "POST", "/v1/login", { body: { email, code, device, label: "台式机", ...extra } });
+}
+
+function gzipBytes(size = 200) {
+  const out = new Uint8Array(size);
+  out.set([0x1f, 0x8b, 0x08, 0x00]);
+  for (let i = 4; i < size; i += 1) out[i] = (i * 13) % 256;
+  return out;
+}
+
+// ---------- 小工具 ----------
+check(/^\d{6}$/.test(newCode()), "验证码是 6 位数字");
+check(/^[A-Za-z0-9_-]{43}$/.test(newToken()), "登录钥匙 43 个字母数字");
+check(cleanEmail("  Foo.Bar@QQ.com ") === "foo.bar@qq.com", "邮箱去空格、转小写");
+check(cleanEmail("foo@bar") === null && cleanEmail("没有艾特") === null && cleanEmail(42) === null, "格式不对的邮箱不收");
+check(cleanText("  黄​指\n导  ", 16) === "黄指 导", "去掉看不见的字符、空白合成一个");
+check(cleanText("一二三四五六七八九十一二三四五六七", 16).length === 16, "太长截到 16 个字");
+
+// ---------- 发验证码 ----------
+{
+  const env = newEnv();
+  const [s1, r1] = await call(env, "POST", "/v1/code", { body: { email: "Player@QQ.com" } });
+  check(s1 === 200 && r1.ok && r1.wait === 60, "发验证码：回 ok 和 60 秒");
+  const mail = env.EMAIL.sent[0];
+  check(mail.to === "player@qq.com" && mail.from.email === "noreply@evotracker.cn" && /\d{6}/.test(mail.text), "信发给小写的邮箱、带验证码");
+  const row = env.DB.rows("SELECT * FROM codes")[0];
+  check(row && row.purpose === "login" && row.h.length === 64 && !row.h.includes(env.EMAIL.lastCode("player@qq.com")), "只存验证码的 SHA-256");
+  const [s2, r2] = await call(env, "POST", "/v1/code", { body: { email: "player@qq.com" } });
+  check(s2 === 429 && r2.error === "too_often" && r2.wait > 0 && r2.wait <= 60, "1 分钟内再要：too_often，告诉还要等几秒");
+  const [s3, r3] = await call(env, "POST", "/v1/code", { body: { email: "不对" } });
+  check(s3 === 400 && r3.error === "bad_email", "邮箱格式不对：bad_email");
+  // 1 小时最多 SENDS_PER_HOUR 次：把上一次发送挪到 2 分钟前，模拟隔一会儿再要
+  for (let i = 1; i < SENDS_PER_HOUR; i += 1) {
+    env.DB.db.prepare("UPDATE codes SET sent_at = sent_at - 120000").run();
+    await call(env, "POST", "/v1/code", { body: { email: "player@qq.com" } });
+  }
+  env.DB.db.prepare("UPDATE codes SET sent_at = sent_at - 120000").run();
+  const [s4, r4] = await call(env, "POST", "/v1/code", { body: { email: "player@qq.com" } });
+  check(s4 === 429 && r4.error === "too_often" && r4.wait > 60, `1 小时第 ${SENDS_PER_HOUR + 1} 次：too_often（等 ${r4.wait} 秒）`);
+  check(env.EMAIL.sent.length === SENDS_PER_HOUR, `一共只发了 ${SENDS_PER_HOUR} 封`);
+
+  env.EMAIL.error = "E_DELIVERY_FAILED";
+  const [s5, r5] = await call(env, "POST", "/v1/code", { body: { email: "other@163.com" } });
+  check(s5 === 503 && r5.error === "send_failed" && env.DB.rows("SELECT * FROM codes WHERE email = 'other@163.com'").length === 0,
+        "发信失败：send_failed，不存验证码");
+  check(env.DB.rows("SELECT * FROM code_sends WHERE email = 'other@163.com'").length === 1, "发信失败也记一次发信记录");
+  env.EMAIL.error = "E_DAILY_LIMIT_EXCEEDED";
+  const [, r6] = await call(env, "POST", "/v1/code", { body: { email: "third@163.com" } });
+  check(r6.error === "busy", "发信额度用完：busy");
+  env.EMAIL.error = null;
+  const [s7, r7] = await call(env, "POST", "/v1/code", { body: { email: "x@y.com" }, headers: {} });
+  check(s7 === 200 && r7.ok, "换一个邮箱照样能发");
+
+  const limitedEnv = { ...newEnv(), CODE_LIMITER: new FakeLimiter(0) };
+  const [s8, r8] = await call(limitedEnv, "POST", "/v1/code", { body: { email: "a@b.com" } });
+  check(s8 === 429 && r8.error === "too_often" && limitedEnv.EMAIL.sent.length === 0, "同一个 IP 发得太多：too_often，不发信");
+  const noMail = { ...newEnv(), EMAIL: undefined };
+  const [s9, r9] = await call(noMail, "POST", "/v1/code", { body: { email: "a@b.com" } });
+  check(s9 === 503 && r9.error === "send_failed", "没有发信绑定：send_failed");
+}
+
+// ---------- 登录 ----------
+{
+  const env = newEnv();
+  await call(env, "POST", "/v1/code", { body: { email: "me@qq.com" } });
+  const right = env.EMAIL.lastCode("me@qq.com");
+  const wrongCode = right === "000000" ? "111111" : "000000";
+  const [s1, r1] = await call(env, "POST", "/v1/login", { body: { email: "me@qq.com", code: wrongCode, device: DEVICE_A } });
+  check(s1 === 400 && r1.error === "bad_code" && r1.left === MAX_TRIES - 1, `验证码不对：bad_code，还能试 ${MAX_TRIES - 1} 次`);
+  for (let i = 2; i < MAX_TRIES; i += 1) {
+    await call(env, "POST", "/v1/login", { body: { email: "me@qq.com", code: wrongCode, device: DEVICE_A } });
+  }
+  const [, r2] = await call(env, "POST", "/v1/login", { body: { email: "me@qq.com", code: wrongCode, device: DEVICE_A } });
+  check(r2.error === "too_many_tries", `输错 ${MAX_TRIES} 次：too_many_tries`);
+  const [, r3] = await call(env, "POST", "/v1/login", { body: { email: "me@qq.com", code: right, device: DEVICE_A } });
+  check(r3.error === "no_code", "作废以后对的验证码也不行：no_code");
+
+  env.DB.db.prepare("UPDATE codes SET sent_at = 0").run();
+  await call(env, "POST", "/v1/code", { body: { email: "me@qq.com" } });
+  env.DB.db.prepare("UPDATE codes SET expires_at = 1").run();
+  const [, r4] = await call(env, "POST", "/v1/login", { body: { email: "me@qq.com", code: env.EMAIL.lastCode("me@qq.com"), device: DEVICE_A } });
+  check(r4.error === "expired", "过期的验证码：expired");
+
+  const [s5, r5] = await call(env, "POST", "/v1/login", { body: { email: "me@qq.com", code: "123456" } });
+  check(s5 === 400 && r5.error === "bad_request", "没带设备编号：bad_request");
+
+  env.DB.db.prepare("DELETE FROM codes").run();
+  env.DB.db.prepare("DELETE FROM code_sends").run();
+  const [s6, r6] = await signIn(env, "Me@QQ.com", DEVICE_A, { nickname: "  EvoPlayer  " });
+  check(s6 === 200 && r6.ok && /^[A-Za-z0-9_-]{43}$/.test(r6.token), "验证码对了：回登录钥匙");
+  check(r6.account.email === "me@qq.com" && r6.account.nickname === "EvoPlayer" && /^[0-9a-f]{32}$/.test(r6.account.id),
+        "第一次登录就是注册：昵称用 Evo 建议的");
+  const session = env.DB.rows("SELECT * FROM sessions")[0];
+  check(session.h.length === 64 && session.h !== r6.token && session.label === "台式机", "只存钥匙的 SHA-256，记下电脑的名字");
+  const [, r7] = await call(env, "POST", "/v1/login", { body: { email: "me@qq.com", code: "123456", device: DEVICE_A } });
+  check(r7.error === "no_code", "验证码只能用一次");
+
+  const [, me] = await call(env, "GET", "/v1/me", { token: r6.token });
+  check(me.ok && me.account.id === r6.account.id && me.account.nickname === "EvoPlayer", "带钥匙看账户信息");
+  const [s8, r8] = await call(env, "GET", "/v1/me");
+  check(s8 === 401 && r8.error === "signed_out", "没带钥匙：signed_out");
+  const [s9] = await call(env, "GET", "/v1/me", { token: newToken() });
+  check(s9 === 401, "别的钥匙：signed_out");
+  const [s10] = await call(env, "GET", "/v1/me", { token: "short" });
+  check(s10 === 401, "格式不对的钥匙：signed_out");
+
+  // 同一个邮箱在另一台电脑登录：同一个账户；同一台电脑重新登录：旧钥匙作废
+  const [, onB] = await signIn(env, "me@qq.com", DEVICE_B);
+  check(onB.account.id === r6.account.id, "另一台电脑登录：同一个账户");
+  env.DB.db.prepare("UPDATE codes SET sent_at = 0").run();
+  env.DB.db.prepare("DELETE FROM code_sends").run();
+  const [, again] = await signIn(env, "me@qq.com", DEVICE_A);
+  const [sOld] = await call(env, "GET", "/v1/me", { token: r6.token });
+  const [sNew] = await call(env, "GET", "/v1/me", { token: again.token });
+  const [sB] = await call(env, "GET", "/v1/me", { token: onB.token });
+  check(sOld === 401 && sNew === 200 && sB === 200, "同一台电脑重新登录：旧钥匙作废，别的电脑不受影响");
+
+  const [, other] = await signIn(env, "someone@163.com");
+  check(other.account.nickname === "someone" && other.account.id !== r6.account.id, "没给昵称：用邮箱 @ 前面那段");
+
+  // 改昵称
+  const [s11, r11] = await call(env, "POST", "/v1/me", { token: again.token, body: { nickname: " 黄指导 " } });
+  check(s11 === 200 && r11.account.nickname === "黄指导", "改昵称");
+  const [, r12] = await call(env, "POST", "/v1/me", { token: again.token, body: { nickname: "一二三四五六七八九十一二三四五六七" } });
+  check(r12.error === "nickname_too_long", "昵称超过 16 个字：nickname_too_long");
+  const [, r13] = await call(env, "POST", "/v1/me", { token: again.token, body: { nickname: " ​ " } });
+  check(r13.error === "bad_nickname", "空昵称：bad_nickname");
+  const [, r14] = await call(env, "GET", "/v1/me", { token: onB.token });
+  check(r14.account.nickname === "黄指导", "另一台电脑上看到的也是新昵称");
+
+  // 换邮箱
+  const [, e1] = await call(env, "POST", "/v1/email/code", { token: again.token, body: { email: "someone@163.com" } });
+  check(e1.error === "email_taken", "换成别人用着的邮箱：email_taken");
+  const [, e2] = await call(env, "POST", "/v1/email/code", { token: again.token, body: { email: "ME@qq.com" } });
+  check(e2.error === "same_email", "换成同一个邮箱：same_email");
+  const [, e3] = await call(env, "POST", "/v1/email/code", { token: again.token, body: { email: "new@outlook.com" } });
+  check(e3.ok && env.EMAIL.sent.at(-1).to === "new@outlook.com" && /换绑邮箱/.test(env.EMAIL.sent.at(-1).subject), "给新邮箱发换绑验证码");
+  const [, e4] = await call(env, "POST", "/v1/email", { token: other.token, body: { email: "new@outlook.com", code: env.EMAIL.lastCode("new@outlook.com") } });
+  check(e4.error === "no_code", "别的账户拿这个验证码换不了");
+  const [, e5] = await call(env, "POST", "/v1/email", { token: again.token, body: { email: "new@outlook.com", code: env.EMAIL.lastCode("new@outlook.com") } });
+  check(e5.ok && e5.account.email === "new@outlook.com", "换邮箱成功");
+  const [, e6] = await call(env, "GET", "/v1/me", { token: onB.token });
+  check(e6.account.email === "new@outlook.com", "别的电脑上也是新邮箱");
+
+  // 退出
+  const [, out] = await call(env, "POST", "/v1/logout", { token: onB.token });
+  const [sOut] = await call(env, "GET", "/v1/me", { token: onB.token });
+  const [sStill] = await call(env, "GET", "/v1/me", { token: again.token });
+  check(out.ok && sOut === 401 && sStill === 200, "退出：只有这把钥匙作废");
+
+  const [s404] = await call(env, "GET", "/v1/nothing", { token: again.token });
+  check(s404 === 404, "不认识的地址：404");
+}
+
+// ---------- 云备份 ----------
+{
+  const env = newEnv();
+  const [, a] = await signIn(env, "a@qq.com", DEVICE_A);
+  const [, b] = await signIn(env, "b@qq.com", DEVICE_B);
+  const headers = { "X-Evo-Device": DEVICE_A, "X-Evo-Label": encodeURIComponent("黄的台式机"), "X-Evo-Matches": "212",
+                    "X-Evo-Last": "2026-11-30 22:10", "X-Evo-Version": "0.7.8", "X-Evo-Schema": "9" };
+  const body = gzipBytes(5000);
+  const [s1, r1] = await call(env, "PUT", "/v1/backup", { token: a.token, body, headers });
+  check(s1 === 200 && r1.ok && /^\d{4}-\d{2}-\d{2}$/.test(r1.day) && r1.size === 5000, "上传备份");
+  const key = `b/${a.account.id}/${DEVICE_A}/${r1.day}.gz`;
+  const stored = env.SYNC.objects.get(key);
+  check(stored && stored.customMetadata.label === "黄的台式机" && stored.customMetadata.matches === "212"
+        && stored.customMetadata.schema === "9", "存在 b/账户/电脑/日期.gz，带上电脑名字、局数、表结构版本");
+  const [s2, r2] = await call(env, "PUT", "/v1/backup", { token: a.token, body: new Uint8Array([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19]), headers });
+  check(s2 === 400 && r2.error === "bad_request", "不是 gzip：不收");
+  const [s3] = await call(env, "PUT", "/v1/backup", { token: a.token, body, headers: { ...headers, "X-Evo-Device": "nope" } });
+  check(s3 === 400, "设备编号不对：不收");
+  const [s4] = await call(env, "PUT", "/v1/backup", { body, headers });
+  check(s4 === 401, "没登录：不收");
+
+  // 同一天再传：盖掉；只留最近 KEEP_DAYS 天
+  await call(env, "PUT", "/v1/backup", { token: a.token, body: gzipBytes(6000), headers });
+  check(env.SYNC.objects.get(key).body.length === 6000 && env.SYNC.objects.size === 1, "同一天再传：盖掉");
+  for (let d = 1; d <= KEEP_DAYS + 2; d += 1) {
+    await env.SYNC.put(`b/${a.account.id}/${DEVICE_A}/2026-10-${String(d).padStart(2, "0")}.gz`, gzipBytes(100), { customMetadata: { at: String(d) } });
+  }
+  await call(env, "PUT", "/v1/backup", { token: a.token, body: gzipBytes(7000), headers });
+  const kept = [...env.SYNC.objects.keys()].filter((k) => k.includes(DEVICE_A)).sort();
+  check(kept.length === KEEP_DAYS && kept.at(-1) === key && kept[0].endsWith(`2026-10-${String(KEEP_DAYS + 2 - (KEEP_DAYS - 2)).padStart(2, "0")}.gz`),
+        `只留最近 ${KEEP_DAYS} 份（${kept[0].slice(-13)} 到 ${kept.at(-1).slice(-13)}）`);
+
+  await call(env, "PUT", "/v1/backup", { token: b.token, body: gzipBytes(300), headers: { ...headers, "X-Evo-Device": DEVICE_B } });
+  const [, list] = await call(env, "GET", "/v1/backups", { token: a.token });
+  check(list.ok && list.backups.length === KEEP_DAYS && list.backups.every((x) => x.device === DEVICE_A), "列出：只有自己账户的备份");
+  check(list.backups[0].day === r1.day && list.backups[0].matches === 212 && list.backups[0].label === "黄的台式机"
+        && list.backups[0].mine === true && list.backups[0].size === 7000, "新的在前，带局数、电脑名字、是不是这台电脑");
+
+  const res = await call(env, "GET", `/v1/backup?device=${DEVICE_A}&day=${r1.day}`, { token: a.token, raw: true });
+  const bytes = new Uint8Array(await res.arrayBuffer());
+  check(res.status === 200 && res.headers.get("Content-Type") === "application/gzip" && bytes.length === 7000 && bytes[0] === 0x1f,
+        "下载：原样的 gzip");
+  const [s5, r5] = await call(env, "GET", `/v1/backup?device=${DEVICE_A}&day=${r1.day}`, { token: b.token });
+  check(s5 === 404 && r5.error === "not_found", "别的账户拿不到这份备份");
+  const [s6] = await call(env, "GET", `/v1/backup?device=${DEVICE_A}&day=../x`, { token: a.token });
+  check(s6 === 400, "日期格式不对：bad_request");
+
+  // 注销：账户、钥匙、备份都删掉
+  const [, del] = await call(env, "POST", "/v1/delete", { token: a.token });
+  check(del.ok && del.backups === KEEP_DAYS, `注销：删了 ${del.backups} 份备份`);
+  check(![...env.SYNC.objects.keys()].some((k) => k.includes(a.account.id)), "云端没有这个账户的备份了");
+  check(env.DB.rows("SELECT * FROM accounts WHERE id = ?", a.account.id).length === 0
+        && env.DB.rows("SELECT * FROM sessions WHERE account_id = ?", a.account.id).length === 0, "账户和登录钥匙都删了");
+  const [sGone] = await call(env, "GET", "/v1/me", { token: a.token });
+  check(sGone === 401, "注销以后钥匙不能用");
+  const [sB] = await call(env, "GET", "/v1/backups", { token: b.token });
+  check(sB === 200 && env.SYNC.objects.size === 1, "别的账户不受影响");
+}
+
+// ---------- 定时清理 ----------
+{
+  const env = newEnv();
+  env.DB.db.prepare("INSERT INTO code_sends (email, at) VALUES ('old@a.com', 1), ('new@a.com', ?)").run(Date.now());
+  env.DB.db.prepare("INSERT INTO codes (email, purpose, h, expires_at, sent_at) VALUES ('old@a.com', 'login', 'x', 1, 1), ('new@a.com', 'login', 'y', ?, 1)").run(Date.now() + 60000);
+  await worker.scheduled({}, env);
+  check(env.DB.rows("SELECT email FROM code_sends").map((r) => r.email).join() === "new@a.com", "定时清理：删掉一天以前的发信记录");
+  check(env.DB.rows("SELECT email FROM codes").map((r) => r.email).join() === "new@a.com", "定时清理：删掉过期的验证码");
+}
+
+// ---------- 首页 ----------
+{
+  const res = await worker.fetch(new Request("https://account.test/"), newEnv());
+  check(res.status === 200 && (await res.text()).startsWith("Evo account server"), "首页：一行字");
+}
+
+console.log(failed ? `\n${failed} 项没通过` : "\n全部通过");
+process.exit(failed ? 1 : 0);

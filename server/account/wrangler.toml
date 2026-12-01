@@ -1,0 +1,53 @@
+# Evo 账户服务器（Cloudflare Worker），说明见 worker.js。部署：cd server/account && wrangler deploy
+# 第一次部署前（都要先问用户）：
+#   1. wrangler d1 create evo-account --location apac，把 database_id 填到下面；
+#      再 wrangler d1 execute evo-account --remote --file schema.sql
+#   2. wrangler r2 bucket create evo-sync --location apac
+#   3. 用户在 Cloudflare 后台 Compute > Email Service > Email Sending 里给 evotracker.cn 开通发信（Onboard Domain，
+#      DNS 记录它自己加在 cf-bounce 子域名上）
+name = "evo-account"
+main = "worker.js"
+compatibility_date = "2026-06-01"
+workers_dev = false  # 只用自己的域名（国内连不上 workers.dev）
+preview_urls = false
+
+routes = [
+  { pattern = "account.evotracker.cn", custom_domain = true },
+]
+
+[triggers]
+crons = ["13 3 * * *"]  # 每天一次：删掉一天以前的发信记录和过期的验证码
+
+[[d1_databases]]
+binding = "DB"
+database_name = "evo-account"
+database_id = "00000000-0000-0000-0000-000000000000"  # 还没建：第一次部署前 wrangler d1 create 以后填真的
+
+# 云备份：不公开的存储桶，每个账户、每台电脑留最近 7 天（worker.js 自己删旧的）
+[[r2_buckets]]
+binding = "SYNC"
+bucket_name = "evo-sync"
+
+# 发验证码（Cloudflare Email Service，Workers 付费版每月含 3000 封）
+[[send_email]]
+name = "EMAIL"
+allowed_sender_addresses = ["noreply@evotracker.cn"]
+
+# 限速（只在 Cloudflare 那边按 IP 短时间计数，不存 IP）：发验证码一分钟 5 次、登录一分钟 20 次、其余接口一分钟 60 次
+[[ratelimits]]
+name = "CODE_LIMITER"
+namespace_id = "2001"
+simple = { limit = 5, period = 60 }
+
+[[ratelimits]]
+name = "LOGIN_LIMITER"
+namespace_id = "2002"
+simple = { limit = 20, period = 60 }
+
+[[ratelimits]]
+name = "API_LIMITER"
+namespace_id = "2003"
+simple = { limit = 60, period = 60 }
+
+[observability]
+enabled = false  # 不记请求日志（里面会有 IP 地址和邮箱）
