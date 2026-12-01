@@ -31,6 +31,10 @@
 - 21:9 简体那位的"击倒""助攻击倒"两张传反了（看过截图）；英文二号那批游戏是简体
 - 21:9 英文总结页两名队友的击杀 / 助攻 / 击倒读得对，但把握 0.82–0.89（卡片后面的皮肤挡着），不到 0.9 就留空，不比这一栏；
   4:3 带黑边那张击倒时自己倒地了，右上角"13 SQUADS LEFT"读成"13:"，留空，不比
+12-01 反馈版 #7（英文，数据页一项都录不了）、#34（4:3、5:4 读不出来）：两位都是 2560×1600 的 16:10 笔记本屏幕，游戏选 4:3
+（2560×1920、2048×1536）、没加去黑边的启动项，显卡再把带黑边的画面拉伸铺满屏幕。以前只在截图本身比 16:10 窄时才找黑边，
+拉伸过的截图（2560×1600）一个都不找，只认得出总结页（#7 一整段什么都没认出，#34 大厅一次没读）。改成按游戏的比例算黑边
+该有多高（game_aspect.find_bars），把 4:3 带黑边这位的截图拉伸成 2560×1600、1920×1080 来测
 另外每一张都按文件名对一遍认出的画面，简体 16:9、16:10 的击倒、助攻击倒也在里面（新分辨率的位置照旧对）。
 不写网友的名字：只比段位、数字。
 
@@ -38,6 +42,8 @@
 """
 
 from fake_game import SHOTS, load, report  # 要在项目代码之前导入
+
+import cv2
 
 import game_aspect
 import layout
@@ -87,10 +93,16 @@ def aspect_of(name):
     return 16 / 9
 
 
-def prepare(name):
-    """读一张截图，按文件名设好游戏画面比例，像记录程序一样看有没有黑边。返回 (截图, 游戏语言)。"""
+def prepare(name, stretch=None):
+    """读一张截图，按文件名设好游戏画面比例，像记录程序一样看有没有黑边。返回 (截图, 游戏语言)。
+    stretch：(宽, 高)，先把截图拉伸成这么大（显卡把游戏画面拉伸铺满屏幕，12-01 反馈版 #7、#34），游戏的比例照旧是原来的"""
     frame = load(FOLDER / name)
-    layout.set_game_aspect(aspect_of(name))
+    aspect = aspect_of(name)
+    if stretch:
+        h, w = frame.shape[:2]
+        aspect = aspect or w / h
+        frame = cv2.resize(frame, stretch, interpolation=cv2.INTER_LINEAR)
+    layout.set_game_aspect(aspect)
     bars = game_aspect.find_bars(frame)
     layout.set_bars(bars if isinstance(bars, tuple) else None)
     return frame, lang_of(name)
@@ -120,14 +132,67 @@ def screen_checks(engine):
 
 
 def bars_checks():
-    """黑边：4:3 带黑边那 12 张找到上下各 120 像素，别的截图（16:9、16:10、5:4、4:3 拉伸、21:9）都没有。"""
-    wrong = []
-    for path in sorted(p for p in FOLDER.iterdir() if p.suffix.lower() in (".png", ".jpg")):
-        found = game_aspect.find_bars(load(path))
-        want = BARS if path.name.startswith(LETTERBOX) else None
-        if (found is None) != (want is None) or (want and any(abs(a - b) > 1e-6 for a, b in zip(found, want))):
-            wrong.append(f"{path.name} {found}")
-    return {f"找黑边：4:3 带黑边的上下各 120 像素，别的截图都没有（{'；'.join(wrong) or '全对'}）": not wrong}
+    """黑边：4:3 带黑边那 12 张找到上下各 120 像素，别的截图（16:9、16:10、5:4、4:3 拉伸、21:9）都没有。
+    不知道游戏的比例（按截图的）、知道（视频设置里的，记录程序平时这样：5:4、4:3 拉伸的也看上下）两种都比。"""
+    out = {}
+    for label, aspect in (("不知道游戏的比例", lambda name: None), ("按视频设置里的比例", aspect_of)):
+        wrong = []
+        for path in sorted(p for p in FOLDER.iterdir() if p.suffix.lower() in (".png", ".jpg")):
+            found = game_aspect.find_bars(load(path), aspect=aspect(path.name))
+            want = BARS if path.name.startswith(LETTERBOX) else None
+            if (found is None) != (want is None) or (want and any(abs(a - b) > 1e-6 for a, b in zip(found, want))):
+                wrong.append(f"{path.name} {found}")
+        out[f"找黑边（{label}）：4:3 带黑边的上下各 120 像素，别的截图都没有（{'；'.join(wrong) or '全对'}）"] = not wrong
+    return out
+
+
+def stretched_checks(engine):
+    """4:3 带黑边、再被显卡拉伸铺满 16:10（2560×1600，笔记本）/ 16:9（1920×1080）的屏幕（12-01 反馈版 #7、#34，见本文件开头）：
+    按游戏的比例 4:3 找得到黑边，画面都认得出（以前只认得出总结页），2560×1600 上大厅、经验值页、总结页、数据页读得对。"""
+    out = {}
+    detector = GameScreens(engine)
+    detector.use_choice("en")
+    page = SeasonPage(engine, lang="en")
+    for size in ((2560, 1600), (1920, 1080)):
+        wrong = []
+        for path in sorted(FOLDER.glob(f"{LETTERBOX}*")):
+            frame, _ = prepare(path.name, size)
+            bars = layout.bars()
+            if "历史战绩" in path.name:
+                want, got = "数据页", "数据页" if page.on_page(frame) else None
+            else:
+                want, got = next((screen for key, screen in KINDS if key in path.name), None), detector.detect(frame)
+            if got != want or bars is None or any(abs(a - b) > 1e-6 for a, b in zip(bars, BARS)):
+                wrong.append(f"{path.name} 认成 {got}（应该是 {want}），黑边 {bars}")
+        old = None
+        if size == (2560, 1600):  # 以前（拉伸过的截图上不找黑边）：只认得出总结页
+            old = []
+            for n in ("大厅界面展示排位.png", "排位经验值页.png", "进入游戏界面排位.png", "排位总结页.png"):
+                frame, _ = prepare(f"{LETTERBOX}1920x1440英文{n}", size)
+                layout.set_bars(None)
+                old.append(detector.detect(frame))
+        out[f"拉伸成 {size[0]}×{size[1]}：12 张都找到上下黑边、认成该认的画面（{'；'.join(wrong) or '全对'}）"
+            + (f"；不去黑边时大厅、经验值页、开局横幅认不出（{old}）" if old else "")] = (
+            not wrong and (old is None or old == [None, None, None, "summary"]))
+
+    big = (2560, 1600)
+    frame, _ = prepare(f"{LETTERBOX}1920x1440英文大厅界面展示排位.png", big)
+    r = LobbyReader(engine, load_config("lobby.json", "en")).read(frame)
+    lobby = (r["tier"], r["division"], r["progress"])
+    frame, _ = prepare(f"{LETTERBOX}1920x1440英文排位经验值页.png", big)
+    r, _ = read_xp(engine, frame, load_config("xp.json", "en"))
+    xp = tuple(r[k] for k in ("rp_delta", "placement", "rank_tier", "rank_division", "rank_progress"))
+    frame, _ = prepare(f"{LETTERBOX}1920x1440英文排位总结页.png", big)
+    own, _ = read_summary(engine, frame, load_config(SUMMARY, "en"))
+    summary = tuple(own[k]["value"] for k in ("placement", "squad_kills", "kda", "damage", "survival_time"))
+    seasons = season_pages(engine, "en", (f"{LETTERBOX}1920x1440英文历史战绩界面总.png",
+                                          f"{LETTERBOX}1920x1440英文历史战绩界面仅排位.png"), big)
+    out[f"拉伸成 2560×1600 读数和原图一样：大厅 {lobby}、经验值页 {xp}、总结页 {summary}、数据页 {seasons}"] = (
+        lobby == ("白金", "III", 491) and xp == (-48, 19, "白金", "III", 443)
+        and summary == (19, 0, (0, 0, 0), 140, "1:31")
+        and seasons == [(31, KIND_ALL, 417, 721, 417), (31, KIND_RANKED, 304, 340, 417)])
+    reset()
+    return out
 
 
 def five_four_checks(engine):
@@ -346,11 +411,11 @@ def page_checks(engine):
     return out
 
 
-def season_pages(engine, lang, files):
-    """几张数据页：[(赛季, 全部 / 排位, 局数, 击杀, 生涯局数)]，不是数据页的写"不是数据页"。"""
+def season_pages(engine, lang, files, stretch=None):
+    """几张数据页：[(赛季, 全部 / 排位, 局数, 击杀, 生涯局数)]，不是数据页的写"不是数据页"。stretch 见 prepare。"""
     page, got = SeasonPage(engine, lang=lang), []
     for name in files:
-        frame, _ = prepare(name)
+        frame, _ = prepare(name, stretch)
         if not page.on_page(frame):
             got.append("不是数据页")
             continue
@@ -442,6 +507,7 @@ def main():
     engine = create_engine(SMALL_CROP_PARAMS)
     checks = screen_checks(engine)
     checks.update(bars_checks())
+    checks.update(stretched_checks(engine))
     checks.update(five_four_checks(engine))
     checks.update(wide_checks(engine))
     checks.update(wildcard_checks(engine))

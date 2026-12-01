@@ -33,6 +33,8 @@
 黑边（2026-11-30 网友 1920×1440 的截图：4:3 的分辨率、没加去黑边的启动项，Apex 自己在上下加黑边，中间是 16:10 的画面）：
 记录程序每秒看一眼截图上下是不是纯黑（find_bars，规则在 config/aspect.json），连着几次一样才换（BarWatch），
 设给 layout.set_bars()：换算时只用黑边里面那一块。只抓 Apex 的窗口、截整个屏幕时黑边都在截图里，一样看。
+黑边该有多高按游戏的比例算，不按截图的：显卡把带黑边的 4:3 拉伸铺满 16:10、16:9 的屏幕时，截图不比 16:10 窄，
+黑边照样在（2026-12-01 反馈版 #7、#34，2560×1600 的笔记本）。
 
 查看自动检测的结果：python code/game_aspect.py
 
@@ -165,18 +167,23 @@ def bar_rules():
     return json.loads(CONFIG_FILE.read_text(encoding="utf-8"))["letterbox"]
 
 
-def find_bars(frame, rules=None):
+def find_bars(frame, rules=None, aspect=None):
     """看一张截图上下有没有黑边（规则见 config/aspect.json 的 letterbox）。返回：
     - (左, 上, 右, 下) 各占截图宽、高的几成：有黑边，里面是 pictures 里的一种画面
-    - None：没有黑边（截图不比 pictures 窄，或者黑边该在的地方有画面）
+    - None：没有黑边（游戏不比 pictures 窄，或者黑边该在的地方有画面）
     - "?"：看不出来（黑边该在的地方是黑的，里面也几乎全黑，比如加载画面）
-    只看上下：Apex 只在比 16:10 窄的分辨率上加黑边；16:9、21:9 的截图不看（左右发黑的画面不会被当成黑边）。"""
+    aspect：游戏的宽高比（含黑边，就是视频设置里的分辨率）；不给就用 layout 里设的，没设 = 和截图一样。
+    按游戏的比例算黑边该有多高：显卡把游戏画面拉伸铺满屏幕时黑边跟着拉伸，占的高度几成不变（2026-12-01 反馈版 #7、#34：
+    4:3 带黑边拉伸到 16:10 的笔记本屏幕 2560×1600，以前按截图的比例算、一个都不找，只认得出总结页）。
+    只看上下：Apex 只在比 16:10 窄的分辨率上加黑边；游戏是 16:9、21:9 时不看（左右发黑的画面不会被当成黑边）。"""
     rules = rules or bar_rules()
     h, w = frame.shape[:2]
+    aspect = aspect or layout.game_aspect()
+    game_w = w if aspect is None else h * aspect  # 按截图的高，游戏画面该有多宽（拉伸过的截图上不等于截图的宽）
     for picture in rules["pictures"]:
-        if w / h > picture - layout.SAME_ASPECT:
+        if game_w / h > picture - layout.SAME_ASPECT:
             continue
-        size = (h - w / picture) / 2  # 上下各多高
+        size = (h - game_w / picture) / 2  # 上下各多高（截图像素）
         n = int(size) - 2  # 黑边里离画面两个像素以外的
         if n < 4:
             continue
@@ -193,19 +200,19 @@ def find_bars(frame, rules=None):
 
 class BarWatch:
     """连着看几张截图定下有没有黑边（config/aspect.json：连续 votes 次看到黑边才用，连续 gone_votes 次没有才去掉；
-    看不出来的不算）。截图大小变了从头看。"""
+    看不出来的不算）。截图大小、游戏的宽高比（layout 里设的，黑边该有多高按它算）变了从头看。"""
 
     def __init__(self, rules=None):
         self.rules = rules or bar_rules()
-        self.size = None
+        self.size = None  # (截图宽, 高, 游戏的宽高比)
         self.bars = None  # 现在用的黑边
         self.seen, self.count = None, 0  # 最近连着看到的结果、连着几次
 
     def update(self, frame):
         """看一张截图。黑边变了返回 True（新的在 self.bars）。"""
         h, w = frame.shape[:2]
-        if (w, h) != self.size:
-            self.size, self.seen, self.count = (w, h), None, 0
+        if (w, h, layout.game_aspect()) != self.size:
+            self.size, self.seen, self.count = (w, h, layout.game_aspect()), None, 0
             if self.bars is not None:
                 self.bars = None
                 return True

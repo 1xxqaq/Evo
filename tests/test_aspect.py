@@ -184,6 +184,24 @@ def bars_checks():
         steps == [False, False, True, False, False, False, True, False, True, True] and first is not None
         and gone is None and watch.bars is None)
 
+    # 4:3 带黑边、显卡拉伸铺满 2560×1600 的屏幕（2026-12-01 反馈版 #7、#34）：黑边上下各 1/12（约 133 像素），截图是 16:10
+    stretched = np.zeros((1600, 2560, 3), np.uint8)
+    stretched[134:1466] = 90
+    plain = np.full((1600, 2560, 3), 90, np.uint8)  # 4:3 拉伸、加了去黑边的启动项：没有黑边
+    found = {"不知道游戏的比例": game_aspect.find_bars(stretched), "游戏是 4:3": game_aspect.find_bars(stretched, aspect=4 / 3),
+             "去了黑边": game_aspect.find_bars(plain, aspect=4 / 3), "游戏是 16:9": game_aspect.find_bars(stretched, aspect=16 / 9)}
+    boxed_43 = found["游戏是 4:3"]
+    out[f"拉伸铺满 16:10 的屏幕：按游戏的比例 4:3 找到上下各 1/12 的黑边；按截图的比例、去了黑边的、游戏是 16:9 都不算（{found}）"] = (
+        isinstance(boxed_43, tuple) and all(abs(a - b) < 1e-9 for a, b in zip(boxed_43, (0.0, 1 / 12, 0.0, 1 / 12)))
+        and found["不知道游戏的比例"] is None and found["去了黑边"] is None and found["游戏是 16:9"] is None)
+    watch = game_aspect.BarWatch()
+    layout.set_game_aspect(4 / 3)  # 记录程序里由 AspectWatcher 设（视频设置里的分辨率）
+    steps = [watch.update(stretched) for _ in range(2)]
+    layout.set_game_aspect(16 / 9)  # 换了分辨率：游戏比例变了马上去掉
+    steps.append(watch.update(stretched))
+    layout.set_game_aspect(None)
+    out[f"BarWatch 按 layout 里游戏的比例找，游戏的比例变了马上去掉（{steps}）"] = steps == [False, True, True] and watch.bars is None
+
     log, clock = [], [0.0]
     watcher = game_aspect.AspectWatcher(log.append, clock=lambda: clock[0])
     for _ in range(4):
