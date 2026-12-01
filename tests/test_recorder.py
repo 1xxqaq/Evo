@@ -710,6 +710,147 @@ def match_highlight_checks(tmp):
     return out
 
 
+def backlog_checks(tmp):
+    """只录高光、一局打完不回大厅直接排下一局（反馈版 #35、#43，2026-12-01）：读不完的击杀越攒越多。
+    大厅里每截一张读一会儿（不是只读 2 块）；停止记录时读不完的存到硬盘上，下次记录时回到大厅接着读、接着剪。
+    存下的击杀那一行用真的 hud.Snip（存到硬盘上再读回来，裁出来的图要一模一样）。"""
+    import highlights
+    import hud
+    import match_recording
+    out, logs, clock, calls = {}, [], [0.0], []
+    data = tmp / "backlog"
+    settings = {"recording_enabled": True, "recording_mode": "highlights"}
+    base = [1920, 1080]
+    roi = [1500, 60, 120, 30]  # 击杀那一行里的一小块（基准坐标）
+
+    def frame_with(kills):  # 截图：击杀那一行的左上角那个像素写着击杀数（假的 read_kp 读它）
+        frame = np.zeros((1080, 1920, 3), np.uint8)
+        frame[60:200, 1400:1900] = (np.arange(140 * 500 * 3).reshape(140, 500, 3) % 251).astype(np.uint8)
+        frame[60, 1400] = kills
+        return frame
+
+    def fake_keep_only(ffmpeg, video, picked, log=print):
+        kinds = [e["kind"] for e in json.loads(Path(video).with_suffix(".json").read_text(encoding="utf-8"))["events"]]
+        calls.append({"video": Path(video).name, "kinds": kinds})
+        return []
+
+    def make():
+        FakeRecording.made, FakeRecording.fail = [], None
+        return match_recording.MatchRecorder(logs.append, settings=lambda: dict(settings), data_dir=data,
+                                             factory=FakeRecording, clock=lambda: clock[0], find_pid=lambda: 1,
+                                             engine=QUIET_ENGINE)
+
+    def fake_hud(im):
+        im.hud.kp_snip = lambda frame: hud.Snip(frame, [1400, 60, 500, 140], base)
+        im.hud.kp_cells = lambda snip: {"kills": np.full((28, 26), 255 if snip.img[0, 0, 0] % 2 else 0, np.uint8),
+                                        "assists": None}  # 击杀数单双交替：每涨一次那一格都算变了
+        im.hud.read_kp = lambda snip: {"kills": int(snip.img[0, 0, 0]) if isinstance(snip, hud.Snip) else None,
+                                       "assists": None}
+        im.hud.knock, im.hud.cfg = (lambda frame: None), {}
+
+    def play(m, name, kills, im=None):
+        """打一局（不回大厅）：对局中击杀数从 0 一个个涨到 kills，每涨一次存一块。"""
+        im = im or FakeInMatch()
+        fake_hud(im)
+        im.started, im.tops = None, []  # 和 InMatchWatcher 一样：开局画面时还不知道是哪一局
+        clock[0] += 0.3
+        im.saw_start = True
+        m.update("match_start", im)
+        im.started, im.active, im.state, im.done = name, True, "存活", False
+        rec = FakeRecording.made[-1]
+        video = data / "recordings" / f"{name}.mp4"
+        video.parent.mkdir(parents=True, exist_ok=True)
+        video.write_bytes(b"0")
+        video.with_suffix(".json").write_text(json.dumps({"first_frame": 0.0, "events": []}), encoding="utf-8")
+        rec.finish = lambda info: video
+        for k in range(kills + 1):
+            im.tops = list(im.tops) + [k]
+            clock[0] += 0.3
+            m.update(None, im, frame=frame_with(k))
+        im.done, im.active = True, False
+        for seconds in (0.3, 3.5):
+            clock[0] += seconds
+            m.update("summary", im)
+        for w in m.workers:
+            w.join(5)
+        return im, video
+
+    real = highlights.keep_only
+    highlights.keep_only = fake_keep_only
+    try:
+        # 1) 大厅里一张截图就读完：两局各存了 12 块（以前每张读 2 块要 12 张），一张大厅截图读完两局、剪完两局
+        m = make()
+        im, _ = play(m, "第1局", 11)
+        play(m, "第2局", 11, im)
+        stored = [len(j["snips"]) for j in m.pending]
+        clock[0] += 0.3
+        m.update("lobby", im)
+        for w in m.workers:
+            w.join(5)
+        out[f"大厅里每截一张读一会儿：两局各存了 {stored} 块，一张大厅截图就读完两局、剪完两局（{[c['video'] for c in calls]}）"] = (
+            stored == [12, 12] and not m.pending and [c["video"] for c in calls] == ["第1局.mp4", "第2局.mp4"]
+            and all(c["kinds"].count("kill") == 11 for c in calls))
+        m.close()
+        calls.clear()
+
+        # 2) 三局都没回大厅就关游戏，停止记录时只来得及读（这里设成 0 秒）：存到硬盘上，录像先整局留着
+        m = make()
+        im, _ = play(m, "第3局", 3)
+        _, deleted = play(m, "第4局", 2, im)
+        play(m, "第5局", 1, im)
+        m.rules = {**m.rules, "kills": {**m.rules["kills"], "close_seconds": 0}}
+        m.close()
+        saved = sorted(f.name for f in (data / match_recording.PENDING_DIR).glob("*"))
+        out[f"停止记录时读不完：存到 recording_pending（{saved}），日志里说下次接着读，这时还没剪"] = (
+            saved == ["第3局.npz", "第4局.npz", "第5局.npz"] and calls == []
+            and any("还有 3 局的击杀没读完" in line for line in logs))
+
+        # 3) 下次记录：读回来，玩家在录像页删了的那局不要；回到大厅接着读、标上击杀、剪完，存的文件删掉
+        deleted.unlink()
+        logs.clear()
+        m = make()
+        loaded = [Path(j["path"]).name for j in m.pending]
+        im = FakeInMatch()
+        fake_hud(im)
+        m.hud = im.hud
+        clock[0] += 0.3
+        m.update("lobby", im)
+        for w in m.workers:
+            w.join(5)
+        left = sorted(f.name for f in (data / match_recording.PENDING_DIR).glob("*"))
+        events = json.loads((data / "recordings" / "第3局.json").read_text(encoding="utf-8"))["events"]
+        out[f"下次记录：读回来（{loaded}，删了的那局不要），回到大厅接着读、标上击杀（{[e.get('kills') for e in events]}）、"
+            f"剪完（{[c['video'] for c in calls]}），存的文件删掉（剩 {left}）"] = (
+            loaded == ["第3局.mp4", "第5局.mp4"] and [e.get("kills") for e in events] == [1, 2, 3]
+            and [c["video"] for c in calls] == ["第3局.mp4", "第5局.mp4"] and left == [] and not m.pending
+            and any("上次还有 2 局的击杀没读完" in line for line in logs))
+        m.close()
+
+        # 4) 存到硬盘上再读回来的那一块：裁出来的图和原来的一模一样（换算存的是算好的数）
+        snip = hud.Snip(frame_with(7), [1400, 60, 500, 140], base)
+        back = match_recording.snip_from(json.loads(json.dumps(match_recording.snip_state(snip))), snip.img.copy())
+        out["存到硬盘上的那一块读回来，按基准坐标裁出来的图和原来一模一样"] = (
+            np.array_equal(back.crop(roi), snip.crop(roi)) and np.array_equal(back.gray(roi), snip.gray(roi)))
+
+        # 5) 还没读完时玩家在录像页删了那一局：不剪、不说"没有 .json"
+        calls.clear()
+        logs.clear()
+        m = make()
+        im, video = play(m, "第6局", 2)
+        video.unlink()
+        video.with_suffix(".json").unlink()
+        clock[0] += 0.3
+        m.update("lobby", im)
+        for w in m.workers:
+            w.join(5)
+        out["还没读完击杀时那一局在录像页删了：读完不剪，日志里不说'没有 .json，切不了'"] = (
+            calls == [] and not m.pending and not any(".json" in line for line in logs))
+        m.close()
+    finally:
+        highlights.keep_only = real
+    return out
+
+
 WINDOW_CHILD = r"""
 import tkinter as tk
 root = tk.Tk()
@@ -801,6 +942,7 @@ def main():
         checks.update(highlight_checks())
         checks.update(match_checks(tmp))
         checks.update(match_highlight_checks(tmp))
+        checks.update(backlog_checks(tmp))
         checks.update(knock_checks())
         ffmpeg = recorder.find_ffmpeg()
         if not ffmpeg:

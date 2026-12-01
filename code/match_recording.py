@@ -14,8 +14,11 @@
 - 击杀 kill、助攻 assist（.json 里还带 kills / assists = 这一下之后的数、count = 一下多了几个；助攻 2026-11-20 加的）：
   和 Evo 一贯的"对局中只存、赛后才读"一样。对局中右上角击杀 / 助攻那一行里击杀数、助攻数那两格（hud.kp_cells：先找骷髅、
   握手图标）有一格变了，存下这一行（hud.kp_snip）和时刻（只比外观）；回到大厅后每截一张读几块（hud.read_kp，用识别引擎），
-  比前一块大就是一次（count_events：读错的不标），写进那一局的 .json。停止记录时还没读完的一次读完。
-  不解码录像，时刻精确到截图的间隔（0.3 秒）
+  比前一块大就是一次（count_events：读错的不标），写进那一局的 .json。不解码录像，时刻精确到截图的间隔（0.3 秒）。
+  大厅里每截一张读 read_seconds 秒（至少一块），一局读完接着读下一局。停止记录时（游戏关了）不让 Windows 降频、
+  最多读 close_seconds 秒，还没读完的几局存到数据文件夹的 recording_pending 里，下次记录时回到大厅接着读、接着剪高光
+  （2026-12-01 反馈版 #35、#43：一局打完不回大厅、直接排下一局的玩家，以前每张大厅截图只读 2 块，读不完的越攒越多；
+  关游戏时要一口气读完，托盘等 60 秒就强制结束记录程序，最后几局的高光没剪、整局留着）
 - 停：这一局结束（结算画面、回到大厅、停止记录）以后再录 tail_seconds 秒，拼 MP4 在后台线程里做，不耽误读结算画面
 - 录制模式"只录高光"（highlights.py，2026-11-21）：照样录整局；击杀、助攻读完（没有要读的就是 MP4 拼好）以后在后台
   切出高光、删掉整局（一个勾了的事件都没有、切不成：整局留着）。和画质一样，每局开录时读设置
@@ -28,6 +31,7 @@
 """
 
 import json
+import os
 import threading
 import time
 from pathlib import Path
@@ -39,12 +43,17 @@ import game_detect
 import highlights
 import obs_control
 import obs_engine
+import process_info
 import recorder
+from hud import Snip
 from in_match import END_SCREENS, STATE_ALIVE, STATE_DEAD, STATE_KNOCKED
+from layout import Mapping
 from paths import DATA_DIR
 
 SETTING = "recording_enabled"
 DEFAULT_LIMIT_GB = 30
+PENDING_DIR = "recording_pending"  # 数据文件夹里：停止记录时还没读完击杀的几局（下次记录时接着读，见 _save_pending）
+CLOSE_SECONDS = 30  # 停止记录时最多读多久（config 的 kills.close_seconds；托盘等记录程序 60 秒就强制结束它）
 POLL_SECONDS = 1.0  # 多久看一次 ffmpeg 还在不在录
 BANNER = object()  # 在开局画面试过开录、还不知道是哪一局（见 _new_match）
 TRANSITIONS = {  # (之前的状态, 现在的状态) → 事件
@@ -102,6 +111,25 @@ def add_events(video, events):
     return True
 
 
+def snip_state(snip):
+    """一块 hud.Snip（存下的击杀那一行）存到硬盘上要记的（图另外存，见 MatchRecorder._save_pending）；不是 Snip 的返回 None。
+    换算（layout.Mapping）存的是算好的几个数：读的时候不再按当时游戏的画面比例重算。"""
+    if not isinstance(snip, Snip):
+        return None
+    return {"box": [float(v) for v in snip.box], "base": [float(v) for v in snip.base], "x0": int(snip.x0),
+            "y0": int(snip.y0), "map": {k: float(v) for k, v in vars(snip.map).items()}}
+
+
+def snip_from(state, img):
+    """snip_state 记的 + 图 → 和原来一样能读的 hud.Snip。"""
+    mapping = Mapping.__new__(Mapping)
+    mapping.__dict__.update(state["map"])
+    snip = Snip.__new__(Snip)
+    snip.map, snip.sx, snip.box, snip.base = mapping, mapping.sx, state["box"], state["base"]
+    snip.x0, snip.y0, snip.img = state["x0"], state["y0"], img
+    return snip
+
+
 def apex_pid():
     for pid, name in game_detect.processes():
         if name in game_detect.GAME_PROCESSES:
@@ -133,10 +161,11 @@ class MatchRecorder:
         self.legend_name = None
         self.recovered = False  # 上次没拼完的已经拼过了（每次记录只做一次）
         self.kp_snips, self.kp_last = [], {}  # 这一局击杀 / 助攻那一行变了的时候存下的 (时刻, 小块)；{项: 上一块存下时那一格的白字}
-        self.pending = []  # 录完了、还没读击杀数的几局（回到大厅后读，见 _read_kills）
+        self.pending = []  # 录完了、还没读击杀数的几局（回到大厅后读，见 _read_kills；上次没读完的先读，见 _load_pending）
         self.hud = None  # 读击杀数用（InMatchWatcher 的 hud，停止记录时还要用）
         self.keep_only = None  # 这一局的录制模式是"只录高光"时：勾了哪些事件、前后几秒（highlights.choices）
         self.genuine = False  # 正在录的这一段看到过开局画面或结算画面（是正式的一局）；都没看到的多半是靶场，录完不留
+        self._load_pending()
         settings = self.settings()
         if settings.get(SETTING, False) and obs_control.strategy(settings) == "obs":
             self._ensure_obs(settings)  # 记录程序是看到 Apex 启动才开的：这时打开 OBS，开局时就准备好了
@@ -156,8 +185,8 @@ class MatchRecorder:
             else:
                 self.genuine = self.genuine or in_match.saw_start or screen in END_SCREENS
         if self.rec is None:
-            if self.pending and screen == "lobby":  # 回到大厅：读上一局存下的击杀那一行（每截一张读几块）
-                self._read_kills(self.rules["kills"]["reads_per_frame"])
+            if self.pending and screen == "lobby":  # 回到大厅：读上一局存下的击杀那一行（每截一张读一会儿）
+                self._read_for(self.rules["kills"].get("read_seconds", 0.3))
             if self._new_match(screen, in_match):
                 self._start(in_match)
             return
@@ -176,16 +205,26 @@ class MatchRecorder:
             self.rec.poll()
 
     def close(self, wait=300):
-        """停止记录时：还在录的这一局拼完；等后台拼 MP4 的线程做完（最多 wait 秒）。"""
+        """停止记录时：还在录的这一局拼完；等后台拼 MP4 的线程做完（最多 wait 秒）。还没读的击杀那一行现在读
+        （游戏关了，不让 Windows 降频），最多读到 close_seconds 秒；读不完的存到硬盘上，下次记录时接着读（_save_pending）。"""
+        kills = (self.rules or {}).get("kills", {})
+        deadline = time.monotonic() + kills.get("close_seconds", CLOSE_SECONDS)
         if self.rec is not None:
             self._finish()
         for worker in self.workers:
             worker.join(wait)
-        while self.pending and self.hud is not None:  # 还没读的击杀那一行：现在读完（之后就没有截图了）
-            before = len(self.pending)
-            self._read_kills(10 ** 6)
-            if len(self.pending) == before:  # 那一局的 MP4 没拼成：不读了
-                self.pending.pop(0)
+        if self.pending and self.hud is not None:
+            full = process_info.set_full_speed(True)  # 笔记本上降了频读得慢十几倍（反馈版 #35 那台约 0.3 秒一块）
+            try:
+                while self.pending and time.monotonic() < deadline:
+                    job = self.pending[0]
+                    self._read_for(deadline - time.monotonic())
+                    if self.pending and self.pending[0] is job and job["next"] >= len(job["snips"]):
+                        self.pending.pop(0)  # 那一局的 MP4 没拼成（拼的线程还没做完）：不读了
+            finally:
+                if full:
+                    process_info.set_full_speed(False)
+        self._save_pending()
         for worker in self.workers:  # 读完以后开的（只录高光时剪高光）
             worker.join(wait)
 
@@ -313,10 +352,22 @@ class MatchRecorder:
         if changed and len(self.kp_snips) < cfg["max_snips"]:
             self.kp_snips.append((self.rec.since_t0(), snip))
 
-    def _read_kills(self, budget):
-        """读最早那一局存下的击杀 / 助攻那一行，最多读 budget 块；读完了、MP4 也拼好了，算出每次击杀、助攻写进 .json。"""
+    def _read_for(self, seconds):
+        """读存下的击杀那一行，读 seconds 秒（至少一块）：一局读完接着读下一局。"""
+        until = time.monotonic() + seconds
+        while self.pending:
+            job = self.pending[0]
+            self._read_kills(until)
+            if (self.pending and self.pending[0] is job) or time.monotonic() >= until:
+                return  # 这一局没读完（没时间了），或者 MP4 还没拼好
+
+    def _read_kills(self, until):
+        """读最早那一局存下的击杀 / 助攻那一行，读到 until（time.monotonic 的时刻）为止、至少读一块；
+        读完了、MP4 也拼好了，算出每次击杀、助攻写进 .json。"""
         job = self.pending[0]
-        while budget > 0 and job["next"] < len(job["snips"]):
+        first = True
+        while job["next"] < len(job["snips"]) and (first or time.monotonic() < until):
+            first = False
             t, snip = job["snips"][job["next"]]
             try:
                 value = self.hud.read_kp(snip)
@@ -324,11 +375,11 @@ class MatchRecorder:
                 value = {}
             job["values"].append((t, value))
             job["next"] += 1
-            budget -= 1
         if job["next"] < len(job["snips"]) or not job["finished"].is_set():
             return
         self.pending.pop(0)
-        if job["path"] is None:
+        self._drop_saved(job)
+        if job["path"] is None or not Path(job["path"]).exists():  # MP4 没拼成，或者玩家已经在录像页删了
             return
         events, said = [], []
         for key, (kind, label) in COUNTERS.items():
@@ -340,6 +391,73 @@ class MatchRecorder:
             self.log(f"录像：标上了 {'、'.join(said)}（读了 {len(job['values'])} 块右上角）")
         if job["keep_only"] is not None:  # 只录高光：击杀、助攻都标上了，现在剪（几秒，放后台）
             self._background(lambda: self._keep_only(job), "录像剪高光")
+
+    # ---------- 停止记录时没读完的：存到硬盘上，下次接着读 ----------
+
+    def _pending_dir(self):
+        return self.data_dir / PENDING_DIR
+
+    def _save_pending(self):
+        """还没读完击杀的几局存到 recording_pending（每局一个 .npz：没读的那几块图、已经读出来的、剪高光要的设置），
+        下次记录时 _load_pending 读回来，回到大厅接着读、接着剪。MP4 没拼成的、不是 Snip 的（测试）不存。"""
+        saved = 0
+        for job in self.pending:
+            if job["path"] is None or not job["finished"].is_set() or not Path(job["path"]).exists():
+                self._drop_saved(job)
+                continue
+            rest = job["snips"][job["next"]:]
+            states = [snip_state(snip) for _, snip in rest]
+            if any(s is None for s in states):
+                continue
+            meta = {"version": 1, "path": str(job["path"]), "keep_only": job["keep_only"],
+                    "ffmpeg": None if job["ffmpeg"] is None else str(job["ffmpeg"]), "out_dir": str(job["out_dir"]),
+                    "limit": job["limit"], "values": [[t, v] for t, v in job["values"]],
+                    "snips": [{"t": t, **s} for (t, _), s in zip(rest, states)]}
+            target = self._pending_dir() / (Path(job["path"]).stem + ".npz")
+            try:
+                target.parent.mkdir(parents=True, exist_ok=True)
+                part = target.with_name(target.name + ".part")
+                with open(part, "wb") as f:  # 给文件对象：np.savez 不会自己在名字后面加 .npz
+                    np.savez_compressed(f, meta=np.array(json.dumps(meta, ensure_ascii=False)),
+                                        **{f"img{i}": snip.img for i, (_, snip) in enumerate(rest)})
+                os.replace(part, target)
+                saved += 1
+            except OSError as e:
+                self.log(f"录像：没读完的击杀存不下（{e}），这一局的高光不剪了")
+        if saved:
+            self.log(f"录像：还有 {saved} 局的击杀没读完，下次打开游戏回到大厅时接着读"
+                     + ("（只录高光的到时再剪）" if any(j["keep_only"] is not None for j in self.pending) else ""))
+
+    def _load_pending(self):
+        """上次停止记录时没读完的几局（_save_pending 存的）放回 pending 最前面。录像已经删了的、读不了的文件删掉。"""
+        folder = self._pending_dir()
+        files = sorted(folder.glob("*.npz")) if folder.is_dir() else []
+        for f in files:
+            try:
+                with np.load(f, allow_pickle=False) as data:
+                    meta = json.loads(data["meta"].item())
+                    snips = [(s["t"], snip_from(s, data[f"img{i}"])) for i, s in enumerate(meta["snips"])]
+            except (OSError, ValueError, KeyError, TypeError) as e:
+                self.log(f"录像：上次没读完的击杀读不回来（{f.name}：{e}），删掉")
+                f.unlink(missing_ok=True)
+                continue
+            path = Path(meta["path"])
+            if not path.exists():  # 玩家在录像页删了
+                f.unlink(missing_ok=True)
+                continue
+            finished = threading.Event()
+            finished.set()
+            self.pending.append({"snips": snips, "next": 0, "values": [(t, v) for t, v in meta["values"]], "path": path,
+                                 "finished": finished, "keep_only": meta["keep_only"], "ffmpeg": meta["ffmpeg"],
+                                 "out_dir": Path(meta["out_dir"]), "limit": meta["limit"], "saved": f})
+        if self.pending:
+            self.rules = self.rules or recorder.load_rules()
+            self.log(f"录像：上次还有 {len(self.pending)} 局的击杀没读完，回到大厅时接着读")
+
+    def _drop_saved(self, job):
+        if job.get("saved"):
+            Path(job["saved"]).unlink(missing_ok=True)
+            job["saved"] = None
 
     def _keep_only(self, job):
         highlights.keep_only(job["ffmpeg"], job["path"], job["keep_only"], log=self.log)
