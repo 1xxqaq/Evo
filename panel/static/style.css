@@ -1214,16 +1214,20 @@ table.stats-table { width: 100%; border-collapse: collapse; }
 .usage-btn:focus-visible { outline: 2px solid var(--p3-bg); outline-offset: 2px; }
 .usage-btn-head { display: flex; align-items: center; gap: 6px; color: var(--muted); }
 .usage-btn-icon { flex: none; }
-.usage-btn-nums { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 12px; }
-.usage-btn-pair { display: flex; align-items: baseline; gap: 6px; white-space: nowrap; }
+/* CPU 在左、内存在右，永远一行（2026-12-01 用户反馈侧边栏时不时抽动：原来能换行，CPU 从"0%"变成"0.2%"时
+   内存被挤到第二行，卡片忽高忽矮，贴着底边的赛季卡片、导航跟着上下跳） */
+.usage-btn-nums { display: flex; flex-wrap: nowrap; align-items: baseline; justify-content: space-between; gap: 8px; }
+.usage-btn-pair { display: flex; align-items: baseline; gap: 5px; white-space: nowrap; }
 .usage-btn-key { color: var(--muted); }
-/* 每 2 秒变：等宽数字，留出"10.0%""1234 MB"的宽度，卡片不跟着数字变宽变窄 */
+/* 每 2 秒变：等宽数字，留出"99.9%""1234 MB"的宽度，数字变长变短时"内存"两个字不挪
+   （侧边栏 216 像素宽时一行能放 165 像素，这样占约 159；"100.0%""9999 MB"多出 3 像素，伸进卡片的内边距，照样不换行） */
 .usage-btn-value { font-variant-numeric: tabular-nums; white-space: nowrap; }
-.usage-btn-value[data-usage="cpu"] { min-width: 3.3em; }
+.usage-btn-value[data-usage="cpu"] { min-width: 4.6ch; }
+.usage-btn-value[data-usage="memory"] { min-width: 6ch; }
 /* 收起：图标在上，两个数字上下排，居中；"Evo 占用""CPU""内存"只留给读屏软件 */
 .side-collapsed .usage-btn { align-items: center; gap: 2px; padding: 8px 2px; font-size: 12px; line-height: 1.3; text-align: center; }
 .side-collapsed .usage-btn-nums { flex-direction: column; align-items: center; gap: 0; }
-.side-collapsed .usage-btn-value[data-usage="cpu"] { min-width: 0; }
+.side-collapsed .usage-btn-value[data-usage] { min-width: 0; }
 .side-collapsed .usage-btn-label, .side-collapsed .usage-btn-key {
   position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .usage-panel { position: fixed; left: calc(var(--side-w) + 8px); bottom: 12px; z-index: 30; display: flex; flex-direction: column; gap: 10px;
