@@ -592,6 +592,8 @@ def settings_checks(client, token, base):
 
     def fake_probe(obs_dir, log=print, timeout=None, fresh=False):
         tried.append(fresh)
+        if Path(obs_dir) != FAKE_OBS:  # 问的不是内置 OBS 的文件夹（0.7.7 保存画质时传成了 ffmpeg 的路径）：OBS 启动不了
+            return {"encoders": [], "driver": None, "started": False}
         return {"encoders": list(machine["encoders"]), "driver": None, "started": True}
     obs_engine.probe = fake_probe
     try:

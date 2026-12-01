@@ -900,7 +900,9 @@ def save_quality():
         return _done("quality", "没保存：选项不对，刷新一下页面再试", error=True)
     if kbps in rules["custom_kbps"]:  # 没选自定义时也记下码率框里的数：下次选自定义时还是它
         app_settings.set_value("recording_kbps", kbps)
-    found = encoders(_ffmpeg(), run=True)
+    # 问内置 OBS 的检测结果（0.7.7 这里漏改、还传着 ffmpeg 的路径：拿它当 OBS 的文件夹建设置文件夹出错，
+    # 画质、声音一项都存不上，页面上只写"没保存"；反馈版 #5、#13，2026-12-01）
+    found = encoders(_obs_dir(), run=True)
     if found and not found.get(codec):
         return _done("quality", f"没保存：这台电脑的显卡编不了 {CODEC_NAMES.get(codec, codec)}", error=True)
     for key, value in (("recording_size", size), ("recording_fps", fps), ("recording_quality", quality),
