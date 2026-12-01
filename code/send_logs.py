@@ -8,6 +8,9 @@
   - info.txt / info.json：Evo 版本、Windows 版本、显示器、显卡、Apex 视频设置里的分辨率、兼容性设置、
     Evo 设置里和识别、录像、更新有关的几项（SETTING_KEYS，Mirror酱 的 CDK、匿名编号、设备编号这些不带；
     键名像密码、密钥的项，包括嵌套在里面的，只写设没设，见 strip_secrets）、最近几局对局中的占用
+  - obs_logs/、obs_crashes/：内置 OBS（录像用，Evo\\obs）自己的日志，最新的 OBS_LOGS 份和最新的一份崩溃报告
+    （2026-12-01 用户同意加的：反馈版 #4、#16、#10 查卡顿、占用都卡在看不到 OBS 用了哪块显卡、编码器怎么设的）。
+    里面有显卡、声音设备的名字、杀毒软件的名字；路径里的 Windows 用户名一样换成 ***。没开过录像就没有
   - feedback.txt：玩家在弹窗里写的问题描述（可以不写）
 - 发到哪：统计服务器的 POST /v1/logs（server/stats/logs.js），存进不公开的 R2 存储桶，30 天自动删除。
   服务器回一个 6 位短码，玩家把它发到 QQ 群；开发者用 python tools/fetch_logs.py 短码 下载
@@ -47,6 +50,8 @@ MAX_ZIP = 5 * 1024 * 1024  # 和服务器一样（logs.js 的 MAX_LOG_BYTES）
 MAX_NOTE = 2000  # 问题描述最多几个字
 TIMEOUT = 60  # 秒：压缩包有几百 KB，国内有的网络到 Cloudflare 绕得远
 MAX_REPLY = 4096
+OBS_LOGS = 3  # 内置 OBS 最新的几份日志（每局开录、探编码器、测试麦克风各启动一次就是一份，一份十几到几十 KB）
+OBS_CRASHES = 1  # 最新的几份崩溃报告
 SETTINGS_PATH = DATA_DIR / "settings.json"
 # 设置里只带这几项（加上 recording_ 开头的录像设置）；Mirror酱 的 CDK、匿名编号、云同步的设备编号、关注的主播这些都不带
 SETTING_KEYS = ("game_language", "game_aspect", "keep_all_screenshots", "update_auto", "update_channel",
@@ -86,6 +91,24 @@ def is_secret_name(name):
         return True
     parts = re.split(r"[^a-z0-9]+", re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", name).lower())  # apiKey → api_key
     return bool(SECRET_PARTS.intersection(parts))
+
+
+def obs_log_files(folder=None):
+    """内置 OBS 的日志：最新的 OBS_LOGS 份（logs\\*.txt）和最新的 OBS_CRASHES 份崩溃报告（crashes\\*.txt），新的在前。
+    folder：OBS 的设置文件夹（config\\obs-studio），不给就找 Evo 带的那份（obs_engine.find_dir）；没有就是 []。"""
+    if folder is None:
+        import obs_engine  # 用到时才加载
+
+        obs_dir = obs_engine.find_dir()
+        if obs_dir is None:
+            return []
+        folder = obs_engine.config_dir(obs_dir)
+    folder = Path(folder)
+
+    def newest(sub, count):
+        found = [p for p in (folder / sub).glob("*.txt") if p.is_file()] if (folder / sub).is_dir() else []
+        return sorted(found, key=lambda p: p.stat().st_mtime, reverse=True)[:count]
+    return newest("logs", OBS_LOGS) + newest("crashes", OBS_CRASHES)
 
 
 def strip_secrets(value):
@@ -142,8 +165,8 @@ def collect_info():
     return json.loads(mask_user(json.dumps(info, ensure_ascii=False, default=str)))
 
 
-def render_info(info, files):
-    """info.json → 给人看的 info.txt。files：带上的日志 [(名字, 大小)]。"""
+def render_info(info, files, obs_files=()):
+    """info.json → 给人看的 info.txt。files：带上的日志 [(名字, 大小)]；obs_files：带上的内置 OBS 日志（同样）。"""
     evo, win = info["Evo"], info["Windows"]
     lines = [f"Evo {evo['版本']}（{evo['运行方式']}），打包时间 {datetime.now():%Y-%m-%d %H:%M:%S}",
              "", "[电脑]", f"  {win['系统']}（{win['版本号']}，{win['处理器架构']}）"]
@@ -171,41 +194,54 @@ def render_info(info, files):
         lines.append(f"  Windows 图形设置：{evo['Windows 图形设置']}")
     lines += [f"  {k} = {json.dumps(v, ensure_ascii=False)}" for k, v in evo["设置"].items()]
     lines.append("  日志：" + ("、".join(f"{name}（{size // 1024} KB）" for name, size in files) or "一个都没有"))
+    lines.append("  内置 OBS 的日志：" + ("、".join(f"{name}（{size // 1024} KB）" for name, size in obs_files)
+                                      or "没有（没开过录像，或者录制策略不是 Evo）"))
     usage = info.get("对局中 Evo 的占用")
     if usage:
         lines += ["", "[最近几局对局中 Evo 的占用]（usage.json）", f"  {json.dumps(usage, ensure_ascii=False)[:2000]}"]
     return "\n".join(lines) + "\n"
 
 
-def _write_zip(logs, info, note):
-    """打一个压缩包：返回 (bytes, 带上的日志 [(名字, 大小)])。"""
+def _write_zip(logs, info, note, obs_logs=()):
+    """打一个压缩包：返回 (bytes, 带上的日志 [(名字, 大小)]，内置 OBS 的日志在后面、名字带 obs_logs/ 这样的文件夹)。"""
     buf = io.BytesIO()
-    files = []
+    files, obs_files = [], []
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as zf:
-        for path in logs:
-            try:
-                raw = path.read_bytes()
-            except OSError:
-                continue
-            zf.writestr(f"evo_logs/{path.name}", mask_user(raw.decode("utf-8", errors="replace")).encode("utf-8"))
-            files.append((path.name, len(raw)))
+        for folder, paths, into in (("evo_logs", logs, files), (None, obs_logs, obs_files)):
+            for path in paths:
+                try:
+                    raw = path.read_bytes()
+                except OSError:
+                    continue
+                name = path.name if folder else f"obs_{path.parent.name}/{path.name}"  # obs_logs/、obs_crashes/
+                zf.writestr(f"{folder}/{name}" if folder else name,
+                            mask_user(raw.decode("utf-8", errors="replace")).encode("utf-8"))
+                into.append((name, len(raw)))
         zf.writestr("info.json", json.dumps(info, ensure_ascii=False, indent=2))
-        zf.writestr("info.txt", "\ufeff" + render_info(info, files))
+        zf.writestr("info.txt", "\ufeff" + render_info(info, files, obs_files))
         if note:
             zf.writestr("feedback.txt", "\ufeff" + note)
-    return buf.getvalue(), files
+    return buf.getvalue(), files + obs_files
 
 
-def build_zip(note="", log_dir=None, info=None):
-    """打包：返回 (压缩包 bytes, 带上的日志 [(名字, 大小)])。超过 MAX_ZIP 时从最旧的日志开始丢（正常最多约 4 MB 文字，压缩后几百 KB）。"""
+def build_zip(note="", log_dir=None, info=None, obs_folder=None):
+    """打包：返回 (压缩包 bytes, 带上的日志 [(名字, 大小)]，内置 OBS 的在后面)。obs_folder：内置 OBS 的设置文件夹
+    （测试用，见 obs_log_files）。超过 MAX_ZIP 时先丢 Evo 旧的日志（evo.log.3 起），再丢 OBS 旧的日志，evo.log 最后丢
+    （正常最多约 4 MB 文字，压缩后几百 KB）。"""
     note = (note or "").strip()[:MAX_NOTE]
     info = collect_info() if info is None else info
     logs = log_files(log_dir)
+    obs_logs = obs_log_files(obs_folder)
     while True:
-        data, files = _write_zip(logs, info, note)
-        if len(data) <= MAX_ZIP or not logs:
+        data, files = _write_zip(logs, info, note, obs_logs)
+        if len(data) <= MAX_ZIP or not (logs or obs_logs):
             return data, files
-        logs = logs[:-1]
+        if len(logs) > 1:
+            logs = logs[:-1]
+        elif obs_logs:
+            obs_logs = obs_logs[:-1]
+        else:
+            logs = logs[:-1]
 
 
 # ---------- 发出去 / 存到桌面 ----------

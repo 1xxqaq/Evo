@@ -110,7 +110,8 @@ def pack_checks(info):
     out["带上 evo.log 和 .1–.3（新的在前），不带 .bak、.txt"] = [p.name for p in send_logs.log_files(tmp)] == [
         "evo.log", "evo.log.1", "evo.log.2", "evo.log.3"]
 
-    data, files = send_logs.build_zip("昨晚那局排位没记下来", log_dir=tmp, info=info)
+    no_obs = tmp / "没有内置 OBS"
+    data, files = send_logs.build_zip("昨晚那局排位没记下来", log_dir=tmp, info=info, obs_folder=no_obs)
     zf = zipfile.ZipFile(io.BytesIO(data))
     names = set(zf.namelist())
     out["压缩包里：4 个日志、info.txt、info.json、feedback.txt"] = names == {
@@ -124,21 +125,61 @@ def pack_checks(info):
     text = zf.read("info.txt").decode("utf-8-sig")
     out["info.txt 有版本、系统、显卡、Apex、日志清单"] = all(
         s in text for s in (storage.APP_VERSION, "[电脑]", "显卡：", "[Apex]", "evo.log（", "evo.log.3（"))
-    data2, _ = send_logs.build_zip("   ", log_dir=tmp, info=info)
+    data2, _ = send_logs.build_zip("   ", log_dir=tmp, info=info, obs_folder=no_obs)
     out["没写问题描述：没有 feedback.txt"] = "feedback.txt" not in zipfile.ZipFile(io.BytesIO(data2)).namelist()
     long_note = "长" * 5000
-    data3, _ = send_logs.build_zip(long_note, log_dir=tmp, info=info)
+    data3, _ = send_logs.build_zip(long_note, log_dir=tmp, info=info, obs_folder=no_obs)
     out[f"问题描述最多 {send_logs.MAX_NOTE} 个字"] = len(
         zipfile.ZipFile(io.BytesIO(data3)).read("feedback.txt").decode("utf-8-sig")) == send_logs.MAX_NOTE
 
     limit = send_logs.MAX_ZIP
     send_logs.MAX_ZIP = len(data) - 3000  # 小到放不下全部
     try:
-        small, small_files = send_logs.build_zip("", log_dir=tmp, info=info)
+        small, small_files = send_logs.build_zip("", log_dir=tmp, info=info, obs_folder=no_obs)
     finally:
         send_logs.MAX_ZIP = limit
     kept = [n for n, _ in small_files]
     out["太大时从最旧的日志开始丢"] = len(small) <= len(data) - 3000 and kept[0] == "evo.log" and "evo.log.3" not in kept
+
+    # 内置 OBS 的日志（2026-12-01 用户同意加的：#4、#16、#10 都卡在看不到它）：最新 3 份日志 + 最新 1 份崩溃报告
+    obs = tmp / "obs-studio"
+    (obs / "logs").mkdir(parents=True)
+    (obs / "crashes").mkdir()
+    for n in range(5):
+        p = obs / "logs" / f"2026-12-01 20-0{n}-00.txt"
+        p.write_text(f"20:0{n}:00.000: Loading up D3D11 on adapter NVIDIA GeForce RTX 5070 Laptop GPU (1)\n"
+                     f"20:0{n}:00.001: Writing Hybrid MP4/MOV file 'C:/Users/张三/Videos/x.mp4'\n", encoding="utf-8")
+        os.utime(p, (1_700_000_000 + n, 1_700_000_000 + n))
+    for n in range(2):
+        p = obs / "crashes" / f"Crash 2026-12-0{n + 1} 10-00-00.txt"
+        p.write_text("Unhandled exception: c0000005\n", encoding="utf-8")
+        os.utime(p, (1_700_000_000 + n, 1_700_000_000 + n))
+    (obs / "logs" / "readme.md").write_text("不是日志", encoding="utf-8")
+    picked = [p.name for p in send_logs.obs_log_files(obs)]
+    data4, files4 = send_logs.build_zip("", log_dir=tmp, info=info, obs_folder=obs)
+    zf4 = zipfile.ZipFile(io.BytesIO(data4))
+    obs_names = sorted(n for n in zf4.namelist() if n.startswith("obs_"))
+    obs_text = zf4.read("obs_logs/2026-12-01 20-04-00.txt").decode("utf-8")
+    info4 = zf4.read("info.txt").decode("utf-8-sig")
+    out[f"带上内置 OBS 最新的 3 份日志和最新 1 份崩溃报告（{obs_names}），路径里的用户名一样换掉，info.txt 里列出来"] = (
+        picked == ["2026-12-01 20-04-00.txt", "2026-12-01 20-03-00.txt", "2026-12-01 20-02-00.txt",
+                   "Crash 2026-12-02 10-00-00.txt"]
+        and obs_names == ["obs_crashes/Crash 2026-12-02 10-00-00.txt", "obs_logs/2026-12-01 20-02-00.txt",
+                          "obs_logs/2026-12-01 20-03-00.txt", "obs_logs/2026-12-01 20-04-00.txt"]
+        and "张三" not in obs_text and "C:/Users/***/Videos" in obs_text and "RTX 5070" in obs_text
+        and "内置 OBS 的日志：obs_logs/2026-12-01 20-04-00.txt（" in info4 and len(files4) == 8)
+    empty = zipfile.ZipFile(io.BytesIO(data)).read("info.txt").decode("utf-8-sig")
+    out["没有内置 OBS（没开过录像）：压缩包里没有 obs_ 开头的，info.txt 写'没有'"] = (
+        not any(n.startswith("obs_") for n in names) and "内置 OBS 的日志：没有" in empty)
+    send_logs.MAX_ZIP = len(data4) - 2000  # 放不下：先丢 Evo 旧的日志，evo.log 和 OBS 的留着
+    try:
+        tight, tight_files = send_logs.build_zip("", log_dir=tmp, info=info, obs_folder=obs)
+    finally:
+        send_logs.MAX_ZIP = limit
+    tight_names = [n for n, _ in tight_files]
+    out[f"太大时先丢 Evo 旧的日志，evo.log 和内置 OBS 的日志留着（{tight_names}）"] = (
+        len(tight) <= len(data4) - 2000 and tight_names[0] == "evo.log" and "evo.log.3" not in tight_names
+        and sum(n.startswith("obs_") for n in tight_names) == 4)
     return out
 
 
@@ -222,6 +263,16 @@ def desktop_checks():
 
 
 def panel_checks(base):
+    """设置页的「发送日志」。这台电脑上可能有内置 OBS 的日志（dist/obs）：这一段不带它们，只看 Evo 的 4 个（OBS 的在 pack_checks 里查）。"""
+    real_obs = send_logs.obs_log_files
+    send_logs.obs_log_files = lambda folder=None: []
+    try:
+        return _panel_checks(base)
+    finally:
+        send_logs.obs_log_files = real_obs
+
+
+def _panel_checks(base):
     out = {}
     write_logs(send_logs.LOG_DIR)
     client, token = panel_app.app.test_client(), panel_app.app.config["TOKEN"]
