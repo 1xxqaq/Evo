@@ -80,7 +80,7 @@ def _relay():
 
 
 def get(name, primary, official=True):
-    """取一个公开文件（name：notice / esports / maps / summary）。见文件开头。"""
+    """取一个公开文件（name：notice / esports / maps / summary / predator）。见文件开头。"""
     relay = _relay() if official else None
     if relay is None:
         return primary(), DIRECT, 0

@@ -92,6 +92,23 @@
           </button>
         </form>
       </div>
+      {# 总览页的猎杀线（predator_line.py，2026-12-01 用户决定）：打开了才联网、所有账号都显示。没问过时钻石以上的账号在总览页问一次
+         （这里显示成关），没到钻石的在这里打开 #}
+      <div class="setting">
+        <div class="setting-text">
+          <div class="setting-name" id="predator-name">总览页显示猎杀线</div>
+        </div>
+        <form method="post" action="{{ url_for('predator_setting') }}">
+          <input type="hidden" name="token" value="{{ token }}">
+          <input type="hidden" name="next" value="{{ url_for('settings') }}">
+          <input type="hidden" name="on" value="{{ '0' if predator_on else '1' }}">
+          <button type="submit" class="switch" role="switch" aria-checked="{{ 'true' if predator_on else 'false' }}"
+                  aria-labelledby="predator-name">
+            <span class="switch-track" aria-hidden="true"><span class="switch-knob"></span></span>
+            <span class="switch-state" aria-hidden="true">{{ '已开启' if predator_on else '已关闭' }}</span>
+          </button>
+        </form>
+      </div>
     </section>
 
     {# 微信小程序（_cloud.html、panel_cloud.py）：放在"常规"下面（2026-11-13 用户要求，以前在"数据与隐私"下面）。

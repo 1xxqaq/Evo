@@ -52,7 +52,7 @@ SECTIONS = [
     ("引擎", None, ["code/ocr.py"]),
     ("页面", "程序", [
         "code/panel_app.py", "code/panel_seasons.py", "code/app_window.py", "code/splash.py", "code/radar.py",
-        "code/global_stats.py", "code/map_rotation.py"]),
+        "code/global_stats.py", "code/map_rotation.py", "code/predator_line.py"]),
     ("页面", "赛事、看直播", ["code/panel_esports.py", "code/esports_data.py", "code/follows.py", "code/follow_alerts.py", "code/live_status.py", "code/abogus.py",
                               "code/watch_douyu.py", "code/flv_relay.py", "code/watch_douyin.py", "code/watch_bilibili.py", "code/watch_twitch.py", "code/hls_relay.py", "code/danmaku.py", "code/douyin_chat.py", "code/bili_login.py", "code/douyu_login.py", "code/login_window.py",
                               "code/secret_store.py", "code/qr.py"]),
@@ -72,7 +72,8 @@ SECTIONS = [
         ("server/stats/", "匿名统计的服务器（Cloudflare Worker + D1）：worker.js 收数据、给汇总（按天增量算），schema.sql 建表，"
                           "test.mjs 汇总的测试（node server/stats/test.mjs），logs.js 收设置页「发送日志」发来的压缩包（存进不公开的 R2，"
                           "测试 node server/stats/test_logs.mjs），feedback.js 反馈版（发帖、顶、举报，列表有缓存；表在 feedback.sql，"
-                          "测试 node server/stats/test_feedback.mjs），wrangler.toml 部署配置"),
+                          "测试 node server/stats/test_feedback.mjs），predator.js 猎杀线（定时去 Apex Legends Status 取、存每天的变化，"
+                          "测试 node server/stats/test_predator.mjs），wrangler.toml 部署配置"),
         ("server/team/", "Evo 后台 team.evotracker.cn（原来叫赛事数据的协作网页；Cloudflare Worker + 不公开的 R2）：worker.js 路由，"
                          "auth.js 成员、邀请链接、登录，store.js 读写存储桶里的 JSON，data.js 选手库、赛程、改动记录（换队、并队、批量修改、主舞台记下的直播间），teams.js 战队的赛区（ALGS 四个大区）、整队删、一次删几位，"
                          "esports.js 检查和生成 esports.json（照 tools/esports.py），publish.js 发布、平台开关、有改动还没发布的提醒，"

@@ -46,6 +46,7 @@ import panel_esports
 import panel_feedback
 import panel_recordings
 import panel_seasons
+import predator_line
 import radar
 import ranks
 import screenshots
@@ -643,9 +644,10 @@ def rank_card(rows, lobby=()):
     }
 
 
-def rp_chart(rows, lobby=()):
+def rp_chart(rows, lobby=(), extra=None):
     """RP 走势图：每局结束后的段位换算成分数，连成折线；范围内的段位分界线画成虚线。
-    最后一次大厅读数比最后一局晚、分数又不一样时，接在最后（总分以大厅为准）。有段位的局少于 2 局时返回 None。"""
+    最后一次大厅读数比最后一局晚、分数又不一样时，接在最后（总分以大厅为准）。有段位的局少于 2 局时返回 None。
+    extra：再画一条线 (分数, 名字)，如总览页的猎杀线（predator_line.chart_line）：和段位分界线一样，快到了才画"""
     scored = [r for r in rows if rank_score(r) is not None]
     points = [rank_score(r) for r in scored]
     if len(points) < 2:
@@ -655,7 +657,7 @@ def rp_chart(rows, lobby=()):
             and lobby[-1]["score"] != points[-1]:
         points.append(lobby[-1]["score"])
     low, high = min(points), max(points)
-    bounds = ranks.boundaries()
+    bounds = sorted(ranks.boundaries() + ([extra] if extra else []))
     target = next((b for b, _ in bounds if b > points[-1]), None)  # 下一段的起点（已经是最高段时没有）
     if target is not None and target - high <= max(200, high - low):  # 快升段了：把下一段的分数线也画进来；离得远就不画，免得折线被压扁
         high = max(high, target)
@@ -1178,6 +1180,7 @@ def overview():
     # 赛季：段位卡片、走势图、最近对局也只看这个赛季（上赛季的段位卡片 = 上赛季结束时的段位）
     in_range, rank_rows, rank_lobby = range_scope(rows, lobby, range_key)
     today = today_matches(rows)
+    predator = predator_line.card(*predator_inputs(rows, lobby))  # 猎杀线：钻石以上的账号默认出现（先问一句再联网）
     # 分享：今日战绩、概况（近 30 局 / 全部，页面是赛季时用近 30 局）。"全部账号"时不能分享（几个账号的段位混在一起）
     # review：其中有几局待确认（对话框里提醒：确认后图上的数字更准）
     share = None
@@ -1198,7 +1201,8 @@ def overview():
         range_titles=range_titles(),
         season_label=seasons.label(range_season(range_key)) if range_season(range_key) else None,
         rank=rank_card(rank_rows, rank_lobby),
-        chart=rp_chart(in_range, rank_lobby),
+        # 上赛季的走势图不画现在的猎杀线
+        chart=rp_chart(in_range, rank_lobby, None if range_key == "last" else predator_line.chart_line(predator)),
         range_rp=rp_sum(in_range),
         today_rp=rp_sum(today),
         today_games=len(today),
@@ -1212,9 +1216,25 @@ def overview():
         share=share,
         follow=FOLLOW_LINKS,
         maps=map_rotation.card(),
+        predator=predator,
         game_screen=game_window.panel_view(),  # Apex 开在副屏上、开成窗口模式：页面顶部醒目地提示（这时记不到）
         program_dir=unwritable_program_dir(),  # 程序文件夹写不进去：页面顶部醒目地提示（录像、一键更新用不了）
     )
+
+
+def predator_inputs(rows, lobby):
+    """猎杀线卡片（predator_line.card）要的：(这个账号最近读到的段位, 算"还差多少"用的 (段位, 段, 段内进度, 时间))。
+    看的是现在的段位，不跟着范围按钮变。"全部账号"时看几个账号里最高的段位（有一个到了钻石就出现），不算还差多少"""
+    view = account_view()
+    if view["all"]:
+        tiers = []
+        for a in view["accounts"]:
+            found = latest_rank(storage.all_matches(db(), a["raw"]), storage.lobby_readings(db(), a["raw"]))
+            if found and found[0] in ranks.TIERS:
+                tiers.append(found[0])
+        return max(tiers, key=ranks.TIERS.index, default=None), {"all": True}
+    found = latest_rank(rows, lobby)
+    return (found[0], found[:4]) if found else (None, None)
 
 
 _program_dir_check = []  # 第一次打开总览页时试一次：Evo 开着时程序文件夹搬不动，结果不会变（测试时直接换掉里面的值）
@@ -1479,6 +1499,18 @@ def refresh_maps():
     return jsonify({**result, "html": html})
 
 
+@app.post("/predator/refresh")
+def refresh_predator():
+    """总览页的猎杀线（predator_line.py）：页面打开时没下载过、离上次超过 30 分钟时下载一次。
+    回 {"ok", "error", "html": 重新画好的猎杀线卡片}（下载不成时也画：用存着的，下面写原因）。"""
+    result = predator_line.fetch()
+    names = account_view()["names"]
+    _tier, rank = predator_inputs(storage.all_matches(db(), names), storage.lobby_readings(db(), names))
+    html = render_template("_predator.html", predator=predator_line.view(predator_line.cached(), rank),
+                           error=None if result["ok"] else result["error"])
+    return jsonify({**result, "html": html})
+
+
 def back_to_list(**changes):
     """修改或删除后回到原来的列表页（保留筛选条件）。只允许跳回本面板的战绩页。"""
     target = request.form.get("next", "")
@@ -1669,6 +1701,7 @@ def settings():
                    "failed": session.pop("autostart_failed", None)},
         sounds_on=sounds.enabled(),
         maps_on=map_rotation.enabled(),
+        predator_on=predator_line.enabled(),
         sound=sound_view(),
         data_dir=db_path().parent,
         db_file=db_path().name,
@@ -2064,6 +2097,16 @@ def maps_setting():
     on = request.form.get("on") == "1"
     app_settings.set_value(map_rotation.SETTING_KEY, on)
     flash("总览页会显示各模式现在的地图。" if on else "好的，总览页不显示地图，也不下载地图轮换。以后可以在\"设置\"里打开。", "ok")
+    return back_to_page()
+
+
+@app.post("/settings/predator")
+def predator_setting():
+    """总览页的"猎杀线"：卡片上问的那一次（"显示" / "不用了"，next 回到总览页），和设置页"常规"里的开关。
+    打开以后才联网下载猎杀线，所有账号都显示（没问过时只有钻石以上的账号出现卡片，见 predator_line.py）。"""
+    on = request.form.get("on") == "1"
+    app_settings.set_value(predator_line.SETTING_KEY, on)
+    flash("总览页会显示猎杀线。" if on else "好的，总览页不显示猎杀线，也不下载。以后可以在\"设置\"里打开。", "ok")
     return back_to_page()
 
 

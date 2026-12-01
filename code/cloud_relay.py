@@ -3,7 +3,8 @@ evotracker.cn"），公告、赛程、地图轮换、全体玩家都取不到。
 （派圈助手仓库）在腾讯云上替 Evo 去 evotracker.cn 取、存一份，取不到时给上次存的（这时内容会旧一些，返回的 age 说旧了多久）。
 
 入口是 net_route.get()（打包时去掉了这个文件，就只连 evotracker.cn）。用云同步的匿名登录（同一个设备编号，不用绑定微信），请求里只说要哪个文件，不带战绩、截图、
-电脑信息；云端只认 notice / esports / maps / summary 四个名字。
+电脑信息；云端只认 notice / esports / maps / summary / predator 五个名字（predator 猎杀线是 2026-12-01 加的：
+派圈要先部署认这个名字的 evo_pc，没部署时云端回"不认识的文件"，Evo 卡片上写连不上）。
 
 - get(name, primary)：先 primary()（连 evotracker.cn），连不上（net_route.Unreachable）再走这里。连不上过一次就记在设置
   relay_prefer_until 里（托盘、窗口两个进程都看得到）：PREFER_SECONDS 以内直接先走这里，不用每次先等 evotracker.cn
@@ -25,7 +26,7 @@ import app_settings
 import cloud_sync
 import net_route
 
-NAMES = ("notice", "esports", "maps", "summary")
+NAMES = ("notice", "esports", "maps", "summary", "predator")
 PREFER_KEY = "relay_prefer_until"
 PREFER_SECONDS = 30 * 60
 

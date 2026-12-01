@@ -1113,6 +1113,31 @@ table.stats-table { width: 100%; border-collapse: collapse; }
   .maps-row { grid-template-columns: 1fr; }
 }
 
+/* ---------- 总览页：猎杀线（_predator.html，2026-12-01 用户决定，反馈版 #49）----------
+   左边一列最上面（"当前地图"上面），样子跟它一样：三格浅底的小块。PC 猎杀线、离它还差多少、最近 14 天每天涨了多少（小柱状图，
+   最右边是今天，颜色淡一些：今天还没过完）。柱子用蓝色（和 RP 走势图里猎杀线的虚线同色），跌了的用 --bad；
+   具体数字在悬停提示和读屏软件的说明里，下面一行写近 7 天平均。还没问过时的提问用"当前地图"那几个 maps-ask 的样式 */
+.predator-card { padding: 24px; }
+.predator-note { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+.predator-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1.25fr); gap: 12px; }
+.predator-slot { display: flex; flex-direction: column; gap: 2px; padding: 14px 16px; min-width: 0;
+  border: 1px solid var(--row-border); border-radius: 6px; background: var(--inset); }
+.predator-num { margin-top: 4px; font-size: 24px; font-weight: 600; line-height: 1.25; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.predator-sub { margin-top: auto; padding-top: 6px; color: var(--muted); font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; }
+.predator-sub .num { font-size: 13px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.predator-sub-wait { margin-top: 8px; }
+.predator-bars { display: flex; align-items: flex-end; gap: 3px; height: 44px; margin-top: 8px; border-bottom: 1px solid var(--row-border); }
+.predator-bar { flex: 1 1 0; min-width: 3px; height: var(--h); border-radius: 2px 2px 0 0; background: var(--p3-bg); }
+.predator-bar.is-today { opacity: 0.5; }
+.predator-bar.is-neg { background: var(--bad); }
+.predator-bar.is-empty { height: 0; }
+.predator-axis { display: flex; justify-content: space-between; margin-top: 4px; color: var(--muted); font-size: 11px; }
+.predator-foot { margin: 12px 0 0; color: var(--muted); font-size: 12px; }
+.predator-wait { margin: 0; color: var(--muted); }
+@container page (max-width: 680px) {
+  .predator-row { grid-template-columns: 1fr; }
+}
+
 /* ---------- 侧边栏下面：赛季倒计时（_season_countdown.html，2026-11-26 用户要求放到侧边栏）----------
    在「Evo 占用」正上方，离线读 config/seasons.json。展开显示 Split 1/2 和本赛季两个紧凑倒计时 + 细进度条；
    收起时只剩图标和上下两个短数字（"18天""74天"，文字留给读屏软件）。点了在侧边栏右边展开详情浮层（fixed，不被侧边栏裁掉） */

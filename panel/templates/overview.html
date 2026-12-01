@@ -5,7 +5,7 @@
 {% from "_range.html" import range_seg, range_empty_text with context %}
 {% block title %}总览 · Evo{% endblock %}
 
-{# 总览页（/）：段位卡片和 RP 走势、统计数字、地图轮换、最近对局、六维图、传奇表现、关注我 #}
+{# 总览页（/）：段位卡片和 RP 走势、统计数字、猎杀线、地图轮换、最近对局、六维图、传奇表现、关注我 #}
 
 {% macro follow_card() %}
 {# 关注我：开发者的 B 站、小黑盒主页、Evo 官网和 Oopz 频道（2026-11-21 用户要求加；有对局时在左边一列"最近对局"下面，2026-10-28 用户要求：放在下面全宽会凸出来；没有对局时在提示下面）。target="_blank" 交给系统浏览器打开（和设置页"意见反馈"一样），Evo 自己不联网。
@@ -76,6 +76,7 @@
 <div class="card empty-card">
   Evo 当前还没有任何对局记录。
 </div>
+{% if predator %}{% with error=None %}{% include "_predator.html" %}{% endwith %}{% endif %}
 {% if maps %}{% with error=None %}{% include "_maps.html" %}{% endwith %}{% endif %}
 {{ follow_card() }}
 {% else %}
@@ -158,8 +159,9 @@
 </div>
 
 <div class="ov-bottom">
-  {# 左边一列：地图轮换（还没问过时只问一句；不要了就没有）、最近对局、关注我 #}
+  {# 左边一列：猎杀线（钻石以上的账号默认出现、先问一句；predator_line.py）、地图轮换（还没问过时只问一句；不要了就没有）、最近对局、关注我 #}
   <div class="ov-main">
+  {% if predator %}{% with error=None %}{% include "_predator.html" %}{% endwith %}{% endif %}
   {% if maps %}{% with error=None %}{% include "_maps.html" %}{% endwith %}{% endif %}
 
   <section class="card list-card" aria-label="最近对局">
@@ -252,6 +254,39 @@
     document.addEventListener('visibilitychange', check);
   })();
 </script>
+{% if predator and not predator.ask %}
+<script>
+  // 猎杀线（_predator.html）：页面打开时还没下载过、或者离上次超过 30 分钟（data-fetch）马上下载（POST /predator/refresh），
+  // 用服务器重画的卡片换掉；页面一直开着时每分钟看一眼过没过 30 分钟（只在看得见时）。没下载到的 5 分钟后再试
+  (function () {
+    var busy = false, waitUntil = 0;
+    function refresh() {
+      busy = true;
+      var body = new FormData();
+      body.append("token", "{{ token }}");
+      fetch("{{ url_for('refresh_predator') }}", { method: "POST", body: body })
+        .then(function (r) { return r.json(); })
+        .then(function (r) {
+          var card = document.getElementById("predator-card");
+          if (card && r.html) card.outerHTML = r.html;
+          waitUntil = Date.now() + (r.ok ? 60000 : 300000);
+        })
+        .catch(function () { waitUntil = Date.now() + 300000; })
+        .finally(function () { busy = false; });
+    }
+    function tick() {
+      var card = document.getElementById("predator-card");
+      if (!card || card.dataset.ask || document.visibilityState !== "visible") return;
+      var fetched = Number(card.dataset.fetched || 0);
+      var due = card.dataset.fetch === "1" || (fetched && Date.now() / 1000 - fetched >= 1800);
+      if (due && !busy && Date.now() >= waitUntil) refresh();
+    }
+    tick();
+    setInterval(tick, 60000);
+    document.addEventListener("visibilitychange", tick);
+  })();
+</script>
+{% endif %}
 {% if maps and not maps.ask %}
 <script>
   // 地图轮换（_maps.html）：倒计时每秒走。到点了先把下一张挪上来，再下载一次（POST /maps/refresh），用服务器重画的卡片换掉；
