@@ -139,7 +139,7 @@ def variant_checks():
     main_id, alt_id = [a["id"] for a in storage.accounts(conn)]
     panel_app.app.config.update(DB=path)
     client = panel_app.app.test_client()
-    settings = client.get("/settings").get_data(as_text=True)
+    settings = client.get("/account").get_data(as_text=True)
     pending_rows = settings.count('action="/accounts/move"') == 2 and settings.count('action="/accounts/display-name"') == 1
     renamed = client.post("/accounts/display-name", data={"token": token, "account": str(alt_id), "display_name": "小号"},
                           follow_redirects=True).get_data(as_text=True)
@@ -161,8 +161,9 @@ def panel_checks():
     token = panel_app.app.config["TOKEN"]
     out = {}
 
-    def ids(page):
-        return re.findall(r'name="account" value="(\w+)"', page)
+    def ids(page):  # 只看弹窗里的选项（侧边栏的账户菜单里也有切换游戏账号的按钮）
+        start = page.find('id="name-dialog"')
+        return re.findall(r'name="account" value="(\w+)"', page[start:page.find("</dialog>", start)])
 
     client = panel_app.app.test_client()
     page = client.get("/").get_data(as_text=True)
@@ -210,7 +211,7 @@ def switch_checks():
     panel_app.app.config.update(DB=path)
     client = panel_app.app.test_client()
     page = client.get("/matches").get_data(as_text=True)
-    out["single"] = ('id="account-select"' not in page, total(page))
+    out["single"] = ('id="acct-menu-games"' not in page, total(page))  # 账户菜单里没有切换游戏账号
 
     # 主号 3 局（侵蚀，1 局待确认），小号 2 局（恶灵，最近玩的），1 局没认出玩家名
     path, conn = new_db("two", [])
@@ -239,7 +240,7 @@ def switch_checks():
             if 'name="legend"' in page else []
 
     page = client.get("/matches").get_data(as_text=True)
-    out["default"] = ('id="account-select"' in page, total(page), legends(page), "需要你确认" in page)
+    out["default"] = ('id="acct-menu-games"' in page, total(page), legends(page), "需要你确认" in page)
     moved = client.post("/account", data={"token": token, "account": str(ids["Main"]),
                                           "next": "/matches?page=2&open=5&legend=恶灵&mode=ranked"})
     out["redirect"] = moved.headers["Location"]
@@ -255,13 +256,13 @@ def switch_checks():
                   "段位按账号分开" in overview and "RP 走势按账号分开" in overview)
     out["fresh_window"] = total(panel_app.app.test_client().get("/matches").get_data(as_text=True))  # 新窗口：又是最近玩的小号
 
-    # 设置页：把小号的名字并到主号，再拆回来；并到不存在的账号
-    settings = client.get("/settings").get_data(as_text=True)
-    out["settings_card"] = ('id="h-accounts"' in settings and settings.count('class="account-block"') == 2 and
+    # 账户页"游戏账号"（2026-12-01 以前是设置页的"账号"一栏）：把小号的名字并到主号，再拆回来；并到不存在的账号
+    settings = client.get("/account").get_data(as_text=True)
+    out["settings_card"] = ('id="h-games"' in settings and settings.count('class="account-block"') == 2 and
                             settings.count('action="/accounts/move"') == 2)
     client.post("/accounts/move", data={"token": token, "name": "Alt", "account": str(ids["Main"])})
     out["moved"] = summary(conn)
-    settings = client.get("/settings").get_data(as_text=True)  # 并过的名字不再各占一块：一个账号一块，下面列出用过的名字
+    settings = client.get("/account").get_data(as_text=True)  # 并过的名字不再各占一块：一个账号一块，下面列出用过的名字
     out["grouped"] = (settings.count('class="account-block"') == 1 and "游戏里的名字：Alt、Main" in settings and
                       settings.count('action="/accounts/move"') == 2)
     client.post("/accounts/move", data={"token": token, "name": "Alt", "account": "new"})
@@ -279,7 +280,7 @@ def switch_checks():
                         headers=fetch)
     too_long = client.post("/accounts/display-name", data={"token": token, "account": str(ids["Main"]),
                                                             "display_name": "x" * 40}, headers=fetch)
-    page = client.get("/settings").get_data(as_text=True)
+    page = client.get("/account").get_data(as_text=True)
     shown = re.sub(r"<noscript>.*?</noscript>", "", page, flags=re.S)
     out["display_autosave"] = (
         quick.status_code == 200
@@ -329,7 +330,7 @@ def delete_checks():
     client = panel_app.app.test_client()
     client.post("/account", data={"token": token, "account": str(ids["A lt"]), "next": "/"})  # 正在看小号
 
-    settings = client.get("/settings").get_data(as_text=True)
+    settings = client.get("/account").get_data(as_text=True)
     out["form"] = 'id="delete-account-form"' in settings and settings.count('data-games="2"') == 2
     out["no_token"] = client.post("/accounts/delete", data={"account": str(ids["A lt"])}).status_code
     bad = client.post("/accounts/delete", data={"token": token, "account": "999"}, follow_redirects=True)

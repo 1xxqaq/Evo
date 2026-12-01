@@ -1,0 +1,22 @@
+{# 头像（2026-12-01 账户系统）：侧边栏的账户块、菜单、账户页、换头像弹窗共用。me 是 panel_account.me_view()，头像设置在 me.avatar：
+   letter 昵称的第一个字（默认）、legend 传奇头像（单色图标，跟着颜色变）、rank 段位徽章（彩色图片）、photo 自己的图片（只在这台电脑上）。
+   颜色写在 data-avcolor 上（style.css"账户"一节按深浅主题给色值），只对字和传奇头像有用。只是装饰：旁边就写着昵称，读屏软件跳过 #}
+{% macro avatar(me, size="") -%}
+{%- set av = me.avatar -%}
+<span class="avatar{{ ' ' ~ size if size }}{{ ' is-' ~ av.kind if av.kind != 'letter' }}" data-avcolor="{{ av.color }}" aria-hidden="true">
+  {%- if av.kind == 'legend' -%}
+  <span class="av-icon" style="--icon: url('{{ url_for('static', filename='legends/' ~ av.value ~ '.svg') }}')"></span>
+  {%- elif av.kind == 'rank' -%}
+  <img class="av-img" src="{{ url_for('static', filename='ranks/' ~ av.value ~ '.webp') }}" alt="">
+  {%- elif av.kind == 'photo' -%}
+  <img class="av-img" src="{{ av.src }}" alt="">
+  {%- else -%}
+  {{ me.initial }}
+  {%- endif -%}
+</span>
+{%- endmacro %}
+
+{# 没登录：虚线圆圈里一个人像 #}
+{% macro empty_avatar(size="") -%}
+<span class="avatar empty{{ ' ' ~ size if size }}" aria-hidden="true"><svg width="{{ 26 if size == 'lg' else 16 }}" height="{{ 26 if size == 'lg' else 16 }}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="8" r="4"></circle><path d="M4.5 20.5a7.5 7.5 0 0 1 15 0"></path></svg></span>
+{%- endmacro %}

@@ -7,6 +7,8 @@
 - 改昵称（本机先挡掉空的、太长的）、换邮箱、在别处改了昵称打开账户页时跟着变、退出、注销
 - 云备份：压缩包里是数据库和展示名；没变就不传；离上次不到 3 小时、Apex 开着都不传；带上设备编号、局数、表结构版本
 - 恢复：恢复前另存这台电脑的数据库、恢复后对局和展示名都回来；坏的备份不动这台电脑的数据库；Apex 开着不能恢复
+- 账户页：没登录是填邮箱登录；登录（建议的昵称）、换头像（传奇头像 + 颜色、自己的图片）、"打开 Evo 时先看"、立即备份、改昵称、退出；
+  侧边栏的账户块跟着变；设置页不再有"账号"一栏
 
 运行：python tests/test_account.py
 """
@@ -16,6 +18,7 @@ import http.server
 import io
 import json
 import os
+import re
 import tarfile
 import threading
 import urllib.parse
@@ -304,14 +307,103 @@ def backup_checks():
     return out
 
 
+def panel_checks():
+    """账户页（panel_account.py、account.html）和侧边栏的账户块。"""
+    import cv2
+    import numpy as np
+
+    import panel_account
+    import panel_app
+
+    out = {}
+    panel_app.app.config.update(DB=storage.DB_PATH, TESTING=True)
+    token = panel_app.app.config["TOKEN"]
+    client = panel_app.app.test_client()
+    fetch = {"X-Evo-Fetch": "1"}
+
+    page = client.get("/account").get_data(as_text=True)
+    out["没登录：账户页是填邮箱登录，没有云备份，游戏账号照样能管"] = (
+        'id="login-email"' in page and 'id="h-backup"' not in page and 'id="h-games"' in page and "还没登录" in page)
+    out["没带口令不能提交"] = client.post("/account/code", data={"email": "me@qq.com"}).status_code == 403
+    sent = client.post("/account/code", data={"token": token, "email": "me@qq.com"}, headers=fetch).get_json()
+    out["账户页发验证码"] = sent["ok"] and sent["wait"] == 60
+    wrong = client.post("/account/login", data={"token": token, "email": "me@qq.com", "code": "000000"}, headers=fetch)
+    out["验证码不对：回 400 和原因"] = wrong.status_code == 400 and wrong.get_json()["text"].startswith("验证码不对")
+    Server.codes["me@qq.com"] = "123456"
+    done = client.post("/account/login", data={"token": token, "email": "me@qq.com", "code": "123456"}, headers=fetch)
+    out["登录：建议的昵称是打得最多的游戏账号"] = done.get_json()["ok"] and Server.logins[-1]["nickname"] == "测试玩家甲"
+    page = client.get("/account").get_data(as_text=True)
+    out["登录了：头像、昵称、打码的邮箱、云备份、退出、注销；页面顶部说已登录"] = (
+        "已登录：" in page and 'id="h-backup"' in page and 'id="av-open"' in page and "m***@qq.com" in page
+        and 'id="logout-form"' in page and 'id="delete-open"' in page and 'value="测试玩家甲"' in page)
+    home = client.get("/").get_data(as_text=True)
+    out["侧边栏账户块：头像（昵称第一个字）和昵称"] = (
+        re.search(r'class="avatar" data-avcolor="red" aria-hidden="true">测</span>', home) is not None
+        and 'class="acct-chip-name">测试玩家甲<' in home)
+
+    bad = client.post("/account/avatar", data={"token": token, "kind": "legend", "value": "nobody"}, headers=fetch)
+    legend = panel_account.LEGENDS[0][0]
+    client.post("/account/avatar", data={"token": token, "kind": "legend", "value": legend}, headers=fetch)
+    client.post("/account/avatar", data={"token": token, "color": "blue"}, headers=fetch)
+    home = client.get("/").get_data(as_text=True)
+    out["换头像：传奇头像 + 蓝色，侧边栏跟着变；不认识的不收"] = (
+        bad.status_code == 400 and app_settings.get(panel_account.AVATAR_KEY) == {"kind": "legend", "value": legend, "color": "blue"}
+        and f'legends/{legend}.svg' in home and 'class="avatar is-legend" data-avcolor="blue"' in home)
+    image = np.zeros((300, 500, 3), np.uint8)
+    image[:, :] = (40, 90, 200)
+    png = cv2.imencode(".png", image)[1].tobytes()
+    up = client.post("/account/avatar/photo", data={"token": token, "photo": (io.BytesIO(png), "me.png")},
+                     headers=fetch, content_type="multipart/form-data")
+    saved = cv2.imread(str(panel_account.PHOTO_PATH))
+    junk = client.post("/account/avatar/photo", data={"token": token, "photo": (io.BytesIO(b"not an image"), "x.png")},
+                       headers=fetch, content_type="multipart/form-data")
+    home = client.get("/").get_data(as_text=True)
+    out["自己的图片：裁成 256×256 存在本机，侧边栏用它；不是图片不收"] = (
+        up.get_json()["ok"] and saved is not None and saved.shape == (256, 256, 3)
+        and "/account/avatar.png?v=" in home and junk.status_code == 400
+        and client.get("/account/avatar.png").status_code == 200)
+
+    conn = storage.connect()
+    ids = {a["name"]: a["id"] for a in storage.accounts(conn)}
+    storage.answer_name(conn, "小号的名字")
+    conn.close()
+    other = ids["测试玩家甲"]
+    saved_view = client.post("/account/default-view", data={"token": token, "view": str(other)}, headers=fetch)
+    nobody = client.post("/account/default-view", data={"token": token, "view": "999"}, headers=fetch)
+    fresh = panel_app.app.test_client().get("/").get_data(as_text=True)
+    out["打开 Evo 时先看：存了，新开的窗口看的就是它；不存在的游戏账号不收"] = (
+        saved_view.get_json()["ok"] and nobody.status_code == 400
+        and re.search(r'class="acct-chip-sub num">测试玩家甲<', fresh) is not None)
+    client.post("/account/default-view", data={"token": token, "view": "recent"}, headers=fetch)
+
+    with mock.patch.object(game_detect, "game_running", return_value=False):
+        backed = client.post("/account/backup", data={"token": token}, headers=fetch).get_json()
+    listed = client.get("/account/backups", headers=fetch).get_json()
+    out["立即备份、列出云端的备份"] = backed["ok"] and listed["ok"] and len(listed["backups"]) >= 1
+    page = client.get("/account").get_data(as_text=True)
+    out["备份完：页面顶部说已备份，\"上次备份\"写着时间"] = "已备份到云端" in page and "今天 " in page
+
+    nick = client.post("/account/nickname", data={"token": token, "nickname": "黄指导"}, headers=fetch).get_json()
+    out["改昵称：改了就存（页面重新打开）"] = nick == {"ok": True, "text": "已保存：黄指导", "reload": True}
+
+    client.post("/account/logout", data={"token": token}, headers=fetch)
+    home = client.get("/").get_data(as_text=True)
+    out["退出：侧边栏回到\"未登录\""] = account.state() is None and "未登录" in home and "用邮箱登录" in home
+    settings = client.get("/settings").get_data(as_text=True)
+    out["设置页不再有\"账号\"一栏（挪到账户页了）"] = 'id="h-accounts"' not in settings and 'class="account-block"' not in settings
+    panel_account.PHOTO_PATH.unlink(missing_ok=True)
+    app_settings.set_value(panel_account.AVATAR_KEY, None)
+    return out
+
+
 def main():
-    print("Evo 账户和云备份（登录、钥匙失效、改昵称、换邮箱、退出、注销、备份、没变不传、恢复、坏的备份）")
+    print("Evo 账户和云备份（登录、钥匙失效、改昵称、换邮箱、退出、注销、备份、没变不传、恢复、坏的备份、账户页、侧边栏的账户块）")
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     url = account.ACCOUNT_URL
     account.ACCOUNT_URL = f"http://127.0.0.1:{server.server_address[1]}"  # 绝不连到真正的账户服务器
     try:
-        checks = {**account_checks(), **backup_checks()}
+        checks = {**account_checks(), **backup_checks(), **panel_checks()}
     finally:
         account.ACCOUNT_URL = url
         server.shutdown()

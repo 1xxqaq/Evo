@@ -7,11 +7,11 @@
 
 {% block content %}
 {# 左边一列分类（2026-11-21 用户要的）：还是一整页，点分类平滑滚到那一栏，滚动时高亮正在看的那一栏；点分类时把侧边栏收起
-   （离开设置页展开回来，见 base.html 的 evoAutoCollapseSide）。只列这一页上真有的栏：小程序、录像、账号有时没有。
+   （离开设置页展开回来，见 base.html 的 evoAutoCollapseSide）。只列这一页上真有的栏：小程序、录像有时没有（游戏账号 2026-12-01 挪到了账户页）。
    录像那一栏要不要显示在 recording_settings() 里算，它会取走只显示一次的提示，所以只调一次，下面的 _settings_recording.html 接着用 #}
 {% set rec_view = recording_settings() %}
 {% set categories = [("h-general", "常规", true), ("h-cloud", "微信小程序", cloud_view is defined), ("h-sounds", "提示音", true),
-                     ("h-rec", "识别", true), ("h-video", "录像", rec_view.shown), ("h-accounts", "账号", accounts),
+                     ("h-rec", "识别", true), ("h-video", "录像", rec_view.shown),
                      ("h-data", "数据与隐私", true), ("h-stats", "匿名统计", true), ("h-follow", "电竞", true),
                      ("h-update", "更新", true)] %}
 <div class="settings-layout">
@@ -253,113 +253,6 @@
 
     {# 录像（_settings_recording.html、panel_recordings.py；内测中）：开关默认关，打开以后才显示画质、硬盘上限、保存位置 #}
     {% include "_settings_recording.html" %}
-
-    {% if accounts %}
-    {# 账号（2026-11-19 改成每个账号一块，玩家反馈每个名字一行、并过的名字也占一行，越堆越多）：
-       标题是展示名（没改过就是最近一局的名字），下面写局数和用过的名字；改展示名、把名字并到别的账号或拆开收在"改展示名、合并或拆开…"里。
-       待确认的账号（还没回答弹窗）展开着，只有一行"属于哪个账号"，几种写法一起处理（panel_app.move_name） #}
-    <section class="card settings-card" aria-labelledby="h-accounts">
-      <h2 id="h-accounts">账号</h2>
-      <p class="setting-desc accounts-intro">Evo 按游戏里显示的玩家名区分账号。只差战队标签（如 [DOGE]）、空格或 1 / l / I 的名字自动算同一个；改了名的，认出新名字时会弹窗问你，选错了在这里改。展示名只改 Evo 里的叫法，不影响识别。</p>
-      {% for a in accounts %}
-      <div class="account-block">
-        <div class="setting-text">
-          <div class="setting-name account-title"><span class="num">{{ a.display_name }}</span>{% if not a.confirmed %} <span class="tag-review">待确认</span>{% endif %}</div>
-          <div class="setting-desc"><span class="num">{{ a.games }}</span> 局 · 最近一局 {{ a.last_text }}</div>
-          {% if a.names|length > 1 or a.display_name != a.name %}
-          <div class="setting-desc account-names">游戏里的名字：{{ a.names|join('、') }}</div>
-          {% endif %}
-          <div class="setting-desc autosave-status" id="account-saved-{{ a.id }}" data-autosave-status role="status" aria-live="polite"></div>
-        </div>
-        <details class="account-manage" {{ 'open' if not a.confirmed }}>
-          <summary>{{ '改展示名、合并或拆开…' if a.confirmed else '属于哪个账号…' }}</summary>
-          <div class="account-manage-body">
-            {% if a.confirmed %}
-            <form method="post" action="{{ url_for('rename_account') }}" class="setting name-row account-display-row"
-                  id="account-display-form-{{ a.id }}" data-autosave data-autosave-done="account-saved-{{ a.id }}">
-              <input type="hidden" name="token" value="{{ token }}">
-              <input type="hidden" name="account" value="{{ a.id }}">
-              <div class="setting-text">
-                <label class="setting-name" for="account-display-{{ a.id }}">展示名</label>
-                <div class="setting-desc" id="account-display-desc-{{ a.id }}">只改 Evo 里的叫法（账号切换、分享图），清空就用最近一局的名字。填好按回车或点别处就保存</div>
-                <div class="setting-desc autosave-status" id="account-display-status-{{ a.id }}" data-autosave-status role="status" aria-live="polite"></div>
-              </div>
-              <div class="setting-actions inline">
-                <input type="text" id="account-display-{{ a.id }}" name="display_name" value="{{ a.display_name }}"
-                       maxlength="32" placeholder="{{ a.name }}" aria-describedby="account-display-desc-{{ a.id }} account-display-status-{{ a.id }}">
-                <noscript><button type="submit" class="btn">保存</button></noscript>
-              </div>
-            </form>
-            {% for one in a.name_stats %}
-            <form method="post" action="{{ url_for('move_name') }}" class="setting name-row">
-              <input type="hidden" name="token" value="{{ token }}">
-              <input type="hidden" name="name" value="{{ one.name }}">
-              <div class="setting-text">
-                <div class="setting-name"><span class="num">{{ one.name }}</span></div>
-                <div class="setting-desc"><span class="num">{{ one.games }}</span> 局 · 最近一局 {{ one.last_text }}</div>
-              </div>
-              <div class="setting-actions inline">
-                <label class="name-move">
-                  <span class="account-label">属于</span>
-                  <select name="account" aria-label="{{ one.name }} 属于哪个账号">
-                    {% for t in accounts if t.confirmed %}
-                    <option value="{{ t.id }}" {{ 'selected' if t.id == a.id }}>{{ t.display_name }}</option>
-                    {% endfor %}
-                    <option value="new">单独一个账号</option>
-                  </select>
-                </label>
-                <button type="submit" class="btn">确定</button>
-              </div>
-            </form>
-            {% endfor %}
-            {% else %}
-            <form method="post" action="{{ url_for('move_name') }}" class="setting name-row">
-              <input type="hidden" name="token" value="{{ token }}">
-              <input type="hidden" name="name" value="{{ a.name }}">
-              <div class="setting-text">
-                <div class="setting-name"><span class="num">{{ a.names|join('、') }}</span></div>
-                <div class="setting-desc">改了名就选原来的账号，另一个号选"单独一个账号"</div>
-              </div>
-              <div class="setting-actions inline">
-                <label class="name-move">
-                  <span class="account-label">属于</span>
-                  <select name="account" aria-label="{{ a.names|join('、') }} 属于哪个账号">
-                    {% for t in accounts if t.confirmed %}
-                    <option value="{{ t.id }}">{{ t.display_name }}</option>
-                    {% endfor %}
-                    <option value="new" selected>单独一个账号</option>
-                  </select>
-                </label>
-                <button type="submit" class="btn">确定</button>
-              </div>
-            </form>
-            {% endif %}
-          </div>
-        </details>
-      </div>
-      {% endfor %}
-      {% if accounts|length >= 2 %}
-      {# 删除一个账号的所有记录（2026-11-05 用户要的，比如不想要的小号；panel_app.delete_account）：先选账号，"删除"才能点，
-         确认框里写清楚删谁、几局。只有一个账号时没有这一行（用"数据与隐私"里的"清空所有战绩"） #}
-      <form method="post" action="{{ url_for('delete_account') }}" class="setting danger-zone name-row" id="delete-account-form">
-        <input type="hidden" name="token" value="{{ token }}">
-        <div class="setting-text">
-          <div class="setting-name" id="delete-account-name">删除一个账号</div>
-          <div class="setting-desc">比如不想要的小号：它的对局、大厅段位、历史赛季数据{% if not (keep_shots or shots_locked) %}和截图{% endif %}都删掉，删前自动备份数据库。以后在这个号上再打，会当成新名字问你</div>
-        </div>
-        <div class="setting-actions inline">
-          <select name="account" id="delete-account-select" aria-labelledby="delete-account-name">
-            <option value="" selected>选一个账号</option>
-            {% for a in accounts %}
-            <option value="{{ a.id }}" data-name="{{ a.display_name }}" data-games="{{ a.games }}">{{ a.display_name }}（{{ a.games }} 局）</option>
-            {% endfor %}
-          </select>
-          <button type="submit" class="btn btn-danger" id="delete-account-btn">删除</button>
-        </div>
-      </form>
-      {% endif %}
-    </section>
-    {% endif %}
 
     <section class="card settings-card" aria-labelledby="h-data">
       <h2 id="h-data">数据与隐私</h2>
@@ -971,82 +864,8 @@
   themeSelect.addEventListener("change", function () { evoSetTheme(themeSelect.value); });
   document.addEventListener("evo-theme", syncThemeSelect);  // 右上角按钮切换后，下拉框跟着变
 
-  // 改了就存（2026-11-28 用户要的：设置页去掉"保存"按钮）：带 data-autosave 的表单，下拉框、单选改了 0.3 秒后存，
-  // 要打字的框粘贴了、按回车或点到别处时存（打字的时候不存）。用脚本提交（X-Evo-Fetch: 1，panel_app.setting_saved），
-  // 不刷新页面：结果写在那一行下面（data-autosave-status），存好了绿字两三秒后消失，没存上红字留着、框里还是填的；
-  // 等得久（核对 CDK）写"正在保存…"（data-autosave-busy 换文字）。回来的 reload：页面上别处也要变（展示名、保存位置、CDK），
-  // 重新打开这一页（滚动位置照旧），结果写在 data-autosave-done 指的那一行（没写就是这一行）。
-  // "浏览…"选好（requestSubmit）、"清除 CDK"这类表单里的按钮也走这里
+  {% include "_autosave_js.html" %}
   (function () {
-    var NOTE = "evo-autosave-note";
-    function statusOf(form) { return form.querySelector("[data-autosave-status]"); }
-    function say(el, text, kind) {  // kind：ok（过一会儿消失）、error、busy
-      if (!el) return;
-      clearTimeout(el._fade);
-      el.textContent = text;
-      el.classList.toggle("update-error", kind === "error");
-      el.classList.toggle("rec-saved", kind === "ok");
-      el.setAttribute("role", kind === "error" ? "alert" : "status");
-      if (kind === "ok" && text) el._fade = setTimeout(function () { el.textContent = ""; }, 2600);
-    }
-    try {
-      var left = JSON.parse(sessionStorage.getItem(NOTE) || "null");
-      sessionStorage.removeItem(NOTE);
-      if (left) say(document.getElementById(left.at), left.text, left.error ? "error" : "ok");
-    } catch (e) {}
-    function typed(el) { return el.matches && el.matches("input[type=text], input[type=number], input[type=password]"); }
-    document.querySelectorAll("form[data-autosave]").forEach(function (form) {
-      var timer = null, seq = 0, sent = null;
-      function save(submitter) {
-        clearTimeout(timer);
-        var data = submitter ? new FormData(form, submitter) : new FormData(form);
-        var key = new URLSearchParams(data).toString();
-        if (!submitter && key === sent) return;  // 按回车存过、接着点到别处：不再存一遍
-        var id = ++seq, el = statusOf(form);
-        sent = key;
-        var busy = setTimeout(function () { if (id === seq) say(el, form.dataset.autosaveBusy || "正在保存…", "busy"); }, 400);
-        fetch(form.action, { method: "POST", body: data, headers: { "X-Evo-Fetch": "1" } })
-          .then(function (r) {
-            return r.json().then(function (d) { return { ok: r.ok && d.ok !== false, data: d }; }, function () {
-              // 口令对不上（Evo 重新打开过，这一页是旧的）：403 的网页不是 JSON
-              return { ok: false, data: { text: r.status === 403 ? "没保存：Evo 重新打开过，请刷新这一页再改" : "没保存" } };
-            });
-          })
-          .then(function (res) {
-            clearTimeout(busy);
-            if (id !== seq) return;
-            var text = res.data.text || res.data.error || (res.ok ? "已保存" : "没保存");
-            if (res.ok) form.dispatchEvent(new CustomEvent("evo-autosaved", { detail: res.data }));
-            else sent = null;  // 没存上：同样的再改一次照样提交
-            if (res.data.reload) {
-              var at = (res.ok && form.dataset.autosaveDone) || (el && el.id);
-              try { sessionStorage.setItem(NOTE, JSON.stringify({ at: at, text: text, error: !res.ok })); } catch (e) {}
-              location.reload();
-              return;
-            }
-            say(el, text, res.ok ? "ok" : "error");
-          })
-          .catch(function () {
-            clearTimeout(busy);
-            if (id === seq) { sent = null; say(el, "没保存：Evo 没有回答", "error"); }
-          });
-      }
-      form.addEventListener("change", function (e) {
-        if (typed(e.target)) { save(); return; }
-        clearTimeout(timer);
-        timer = setTimeout(function () { save(); }, 300);
-      });
-      form.addEventListener("input", function (e) {  // 粘贴（CDK、路径一般是粘贴的）：不用再点别处
-        if (typed(e.target) && e.inputType === "insertFromPaste") { clearTimeout(timer); timer = setTimeout(function () { save(); }, 300); }
-      });
-      form.addEventListener("keydown", function (e) {  // 回车：自己存，不让浏览器替"清除 CDK"这类按钮提交
-        if (e.key === "Enter" && typed(e.target)) { e.preventDefault(); save(); }
-      });
-      form.addEventListener("submit", function (e) {
-        e.preventDefault();
-        save(e.submitter || null);
-      });
-    });
     // 侧边栏自动收起：存好了马上按新的秒数算（base.html），不用刷新
     var sideForm = document.getElementById("sidebar-auto-form");
     if (sideForm) sideForm.addEventListener("evo-autosaved", function (e) {
@@ -1196,28 +1015,6 @@
     btn.setAttribute("aria-busy", "true");
     btn.textContent = "正在删除…";
   });
-  // 删除一个账号：选了账号"删除"才能点；确认框写清楚删谁、几局，确认后按钮变成"正在删除…"
-  (function () {
-    var form = document.getElementById("delete-account-form");
-    if (!form) return;  // 只有一个账号时没有这一行
-    var select = document.getElementById("delete-account-select"), btn = document.getElementById("delete-account-btn");
-    function sync() { btn.disabled = !select.value; }
-    select.addEventListener("change", sync);
-    sync();  // 返回这一页时浏览器可能记着上次选的
-    form.addEventListener("submit", function (e) {
-      var opt = select.options[select.selectedIndex];
-      if (!select.value || !confirm("确定删除账号 " + opt.dataset.name + " 的全部记录吗？\n"
-          + opt.dataset.games + " 局战绩（连同队友、武器）、回大厅读到的段位、历史赛季数据"
-          + {{ ('' if keep_shots or shots_locked else '，以及这些局的截图') | tojson }} + "都会删掉。\n"
-          + "删除前会自动备份一份数据库" + {{ ('' if keep_shots or shots_locked else '；截图删了就找不回来') | tojson }} + "。")) {
-        e.preventDefault();
-        return;
-      }
-      btn.disabled = true;
-      btn.setAttribute("aria-busy", "true");
-      btn.textContent = "正在删除…";
-    });
-  })();
   // 检查更新、立即更新、安装：按钮变成"正在…"（form 上的 data-busy，见 base.html）
 </script>
 {% endblock %}

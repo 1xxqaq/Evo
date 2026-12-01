@@ -1,0 +1,79 @@
+{# 改了就存（设置页、账户页共用；放在页面的 <script> 里 include）：带 data-autosave 的表单不用"保存"按钮。
+   原来写在 settings.html 里，2026-12-01 账户页（account.html）也要用，挪出来成这一份。规则见 docs/面板.md"设置页"的"改了就存" #}
+  // 改了就存（2026-11-28 用户要的：设置页去掉"保存"按钮）：带 data-autosave 的表单，下拉框、单选改了 0.3 秒后存，
+  // 要打字的框粘贴了、按回车或点到别处时存（打字的时候不存）。用脚本提交（X-Evo-Fetch: 1，panel_app.setting_saved），
+  // 不刷新页面：结果写在那一行下面（data-autosave-status），存好了绿字两三秒后消失，没存上红字留着、框里还是填的；
+  // 等得久（核对 CDK）写"正在保存…"（data-autosave-busy 换文字）。回来的 reload：页面上别处也要变（展示名、保存位置、CDK），
+  // 重新打开这一页（滚动位置照旧），结果写在 data-autosave-done 指的那一行（没写就是这一行）。
+  // "浏览…"选好（requestSubmit）、"清除 CDK"这类表单里的按钮也走这里
+  (function () {
+    var NOTE = "evo-autosave-note";
+    function statusOf(form) { return form.querySelector("[data-autosave-status]"); }
+    function say(el, text, kind) {  // kind：ok（过一会儿消失）、error、busy
+      if (!el) return;
+      clearTimeout(el._fade);
+      el.textContent = text;
+      el.classList.toggle("update-error", kind === "error");
+      el.classList.toggle("rec-saved", kind === "ok");
+      el.setAttribute("role", kind === "error" ? "alert" : "status");
+      if (kind === "ok" && text) el._fade = setTimeout(function () { el.textContent = ""; }, 2600);
+    }
+    try {
+      var left = JSON.parse(sessionStorage.getItem(NOTE) || "null");
+      sessionStorage.removeItem(NOTE);
+      if (left) say(document.getElementById(left.at), left.text, left.error ? "error" : "ok");
+    } catch (e) {}
+    function typed(el) { return el.matches && el.matches("input[type=text], input[type=number], input[type=password]"); }
+    document.querySelectorAll("form[data-autosave]").forEach(function (form) {
+      var timer = null, seq = 0, sent = null;
+      function save(submitter) {
+        clearTimeout(timer);
+        var data = submitter ? new FormData(form, submitter) : new FormData(form);
+        var key = new URLSearchParams(data).toString();
+        if (!submitter && key === sent) return;  // 按回车存过、接着点到别处：不再存一遍
+        var id = ++seq, el = statusOf(form);
+        sent = key;
+        var busy = setTimeout(function () { if (id === seq) say(el, form.dataset.autosaveBusy || "正在保存…", "busy"); }, 400);
+        fetch(form.action, { method: "POST", body: data, headers: { "X-Evo-Fetch": "1" } })
+          .then(function (r) {
+            return r.json().then(function (d) { return { ok: r.ok && d.ok !== false, data: d }; }, function () {
+              // 口令对不上（Evo 重新打开过，这一页是旧的）：403 的网页不是 JSON
+              return { ok: false, data: { text: r.status === 403 ? "没保存：Evo 重新打开过，请刷新这一页再改" : "没保存" } };
+            });
+          })
+          .then(function (res) {
+            clearTimeout(busy);
+            if (id !== seq) return;
+            var text = res.data.text || res.data.error || (res.ok ? "已保存" : "没保存");
+            if (res.ok) form.dispatchEvent(new CustomEvent("evo-autosaved", { detail: res.data }));
+            else sent = null;  // 没存上：同样的再改一次照样提交
+            if (res.data.reload) {
+              var at = (res.ok && form.dataset.autosaveDone) || (el && el.id);
+              try { sessionStorage.setItem(NOTE, JSON.stringify({ at: at, text: text, error: !res.ok })); } catch (e) {}
+              location.reload();
+              return;
+            }
+            say(el, text, res.ok ? "ok" : "error");
+          })
+          .catch(function () {
+            clearTimeout(busy);
+            if (id === seq) { sent = null; say(el, "没保存：Evo 没有回答", "error"); }
+          });
+      }
+      form.addEventListener("change", function (e) {
+        if (typed(e.target)) { save(); return; }
+        clearTimeout(timer);
+        timer = setTimeout(function () { save(); }, 300);
+      });
+      form.addEventListener("input", function (e) {  // 粘贴（CDK、路径一般是粘贴的）：不用再点别处
+        if (typed(e.target) && e.inputType === "insertFromPaste") { clearTimeout(timer); timer = setTimeout(function () { save(); }, 300); }
+      });
+      form.addEventListener("keydown", function (e) {  // 回车：自己存，不让浏览器替"清除 CDK"这类按钮提交
+        if (e.key === "Enter" && typed(e.target)) { e.preventDefault(); save(); }
+      });
+      form.addEventListener("submit", function (e) {
+        e.preventDefault();
+        save(e.submitter || null);
+      });
+    });
+  })();

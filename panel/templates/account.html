@@ -1,0 +1,640 @@
+{% extends "base.html" %}
+{% from "_avatar.html" import avatar, empty_avatar %}
+{% block title %}账户 · Evo{% endblock %}
+
+{# 账户页（/account，panel_account.py，2026-12-01 账户系统第一版，照用户点过头的样子图；规则见 docs/面板.md"账户页"）。
+   从侧边栏账户菜单的"账户设置"进来。左边：账户（没登录是邮箱验证码登录；登录了是头像、昵称、换邮箱、退出、注销）、云备份；
+   右边：游戏账号（原来设置页的"账号"一栏，加"打开 Evo 时先看"）。登录、备份这些用脚本提交，回 JSON；做完要整页变的就重新打开这一页 #}
+
+{% block content %}
+<div class="acct-layout">
+  <div class="acct-col">
+    <section class="card settings-card" aria-labelledby="h-acct">
+      <h2 id="h-acct">账户</h2>
+      {% if me %}
+      <div class="acct-hero">
+        <button type="button" class="av-edit" id="av-open" aria-label="换头像" aria-haspopup="dialog">
+          {{ avatar(me, "lg") }}
+          <span class="av-edit-badge" aria-hidden="true"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20h4L19 9l-4-4L4 16Z"></path><path d="m13.5 6.5 4 4"></path></svg></span>
+        </button>
+        <div class="acct-hero-text">
+          <div class="acct-hero-name">{{ me.nickname }}</div>
+          <div class="setting-desc acct-hero-mail">{{ me.masked }}<button type="button" class="btn-text" id="email-open" aria-haspopup="dialog">换邮箱…</button></div>
+        </div>
+      </div>
+      <form method="post" action="{{ url_for('account.nickname') }}" class="setting name-row acct-nick" data-autosave data-autosave-done="nick-status">
+        <input type="hidden" name="token" value="{{ token }}">
+        <div class="setting-text">
+          <label class="setting-name" for="acct-nick">昵称</label>
+          <div class="setting-desc autosave-status" id="nick-status" data-autosave-status role="status" aria-live="polite"></div>
+        </div>
+        <div class="setting-actions inline">
+          <input type="text" id="acct-nick" name="nickname" value="{{ me.nickname }}" maxlength="16" aria-describedby="nick-status">
+          <noscript><button type="submit" class="btn">保存</button></noscript>
+        </div>
+      </form>
+      <form method="post" action="{{ url_for('account.logout') }}" class="setting" id="logout-form">
+        <input type="hidden" name="token" value="{{ token }}">
+        <div class="setting-text">
+          <div class="setting-name">这台电脑</div>
+          <div class="setting-desc">退出以后云端的备份还在，再登录就回来</div>
+        </div>
+        <div class="setting-actions"><button type="submit" class="btn">退出登录</button></div>
+      </form>
+      <div class="setting danger-zone">
+        <div class="setting-text">
+          <div class="setting-name">注销账户</div>
+          <div class="setting-desc">删掉云端的账户和所有备份，这台电脑上的战绩不受影响</div>
+        </div>
+        <div class="setting-actions"><button type="button" class="btn btn-danger" id="delete-open" aria-haspopup="dialog">注销账户…</button></div>
+      </div>
+      {% else %}
+      <div class="acct-hero">
+        {{ empty_avatar("lg") }}
+        <div class="acct-hero-text">
+          <div class="acct-hero-name">还没登录</div>
+          <div class="setting-desc">登录后战绩自动备份到云端，换电脑、重装以后能拿回来</div>
+        </div>
+      </div>
+      {# 登录分两步：填邮箱发验证码 → 填验证码登录。第一次登录就是注册 #}
+      <form class="acct-login" id="login-email" novalidate>
+        <label class="setting-name" for="acct-email">邮箱</label>
+        <div class="acct-login-row">
+          <input type="text" id="acct-email" name="email" inputmode="email" autocomplete="email" placeholder="比如 12345678@qq.com" aria-describedby="email-status">
+          <button type="submit" class="btn btn-primary">发送验证码</button>
+        </div>
+        <div class="setting-desc acct-status" id="email-status" role="status" aria-live="polite">不用密码，每次用邮箱收验证码登录；第一次登录就是注册</div>
+      </form>
+      <form class="acct-login" id="login-code" novalidate hidden>
+        <label class="setting-name" for="acct-code">验证码</label>
+        <div class="setting-desc" id="code-sent"></div>
+        <div class="acct-login-row">
+          <input type="text" id="acct-code" name="code" class="acct-code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" aria-describedby="code-sent code-status">
+          <button type="submit" class="btn btn-primary">登录</button>
+        </div>
+        <div class="setting-desc acct-status" id="code-status" role="status" aria-live="polite"></div>
+        <div class="acct-login-links">
+          <button type="button" class="btn-text" id="code-resend" disabled>重新发送</button>
+          <button type="button" class="btn-text" id="code-back">换个邮箱</button>
+        </div>
+      </form>
+      {% endif %}
+    </section>
+
+    {% if me %}
+    <section class="card settings-card" aria-labelledby="h-backup">
+      <h2 id="h-backup">云备份</h2>
+      <div class="setting">
+        <div class="setting-text">
+          <div class="setting-name">上次备份</div>
+          <div class="setting-desc acct-backup-line">{% if backup_text %}{{ backup_text }} · <span class="num">{{ backup.matches }}</span> 局{% else %}还没备份过：Evo 开着、没在打游戏的时候会自动备份{% endif %}</div>
+          <div class="setting-desc acct-status" id="backup-status" role="status" aria-live="polite"></div>
+        </div>
+        <div class="setting-actions"><button type="button" class="btn" id="backup-now">立即备份</button></div>
+      </div>
+      <div class="setting">
+        <div class="setting-text">
+          <div class="setting-name">从云端恢复</div>
+          <div class="setting-desc">换电脑、重装以后，把云端的战绩拿回这台电脑</div>
+        </div>
+        <div class="setting-actions"><button type="button" class="btn" id="restore-open" aria-haspopup="dialog">从云端恢复…</button></div>
+      </div>
+    </section>
+    {% endif %}
+  </div>
+
+  <div class="acct-col">
+    {# 游戏账号（原来设置页的"账号"一栏，2026-12-01 挪到这里；不用登录也能管）：每个游戏账号一块，标题是展示名，下面写局数和用过的名字；
+       改展示名、把名字并到别的账号或拆开收在"改展示名、合并或拆开…"里（panel_app.rename_account / move_name）。
+       待确认的（还没回答弹窗）展开着，只有一行"属于哪个账号"。两个以上时加"打开 Evo 时先看"和"删除一个游戏账号" #}
+    <section class="card settings-card" aria-labelledby="h-games">
+      <h2 id="h-games">游戏账号</h2>
+      {% if not accounts %}
+      <p class="setting-desc accounts-intro">还没认出过游戏账号：打完一局就有。</p>
+      {% else %}
+      <p class="setting-desc accounts-intro">Evo 按游戏里显示的玩家名区分游戏账号，不用登录也能管。只差战队标签（如 [DOGE]）、空格或 1 / l / I 的名字自动算同一个；改了名的，认出新名字时会弹窗问你，选错了在这里改。展示名只改 Evo 里的叫法，不影响识别。</p>
+      {% for a in accounts %}
+      <div class="account-block">
+        <div class="setting-text">
+          <div class="setting-name account-title"><span class="num">{{ a.display_name }}</span>{% if not a.confirmed %} <span class="tag-review">待确认</span>{% endif %}</div>
+          <div class="setting-desc"><span class="num">{{ a.games }}</span> 局 · 最近一局 {{ a.last_text }}</div>
+          {% if a.names|length > 1 or a.display_name != a.name %}
+          <div class="setting-desc account-names">游戏里的名字：{{ a.names|join('、') }}</div>
+          {% endif %}
+          <div class="setting-desc autosave-status" id="account-saved-{{ a.id }}" data-autosave-status role="status" aria-live="polite"></div>
+        </div>
+        <details class="account-manage" {{ 'open' if not a.confirmed }}>
+          <summary>{{ '改展示名、合并或拆开…' if a.confirmed else '属于哪个游戏账号…' }}</summary>
+          <div class="account-manage-body">
+            {% if a.confirmed %}
+            <form method="post" action="{{ url_for('rename_account') }}" class="setting name-row account-display-row"
+                  id="account-display-form-{{ a.id }}" data-autosave data-autosave-done="account-saved-{{ a.id }}">
+              <input type="hidden" name="token" value="{{ token }}">
+              <input type="hidden" name="account" value="{{ a.id }}">
+              <div class="setting-text">
+                <label class="setting-name" for="account-display-{{ a.id }}">展示名</label>
+                <div class="setting-desc" id="account-display-desc-{{ a.id }}">只改 Evo 里的叫法（侧边栏、分享图），清空就用最近一局的名字。填好按回车或点别处就保存</div>
+                <div class="setting-desc autosave-status" id="account-display-status-{{ a.id }}" data-autosave-status role="status" aria-live="polite"></div>
+              </div>
+              <div class="setting-actions inline">
+                <input type="text" id="account-display-{{ a.id }}" name="display_name" value="{{ a.display_name }}"
+                       maxlength="32" placeholder="{{ a.name }}" aria-describedby="account-display-desc-{{ a.id }} account-display-status-{{ a.id }}">
+                <noscript><button type="submit" class="btn">保存</button></noscript>
+              </div>
+            </form>
+            {% for one in a.name_stats %}
+            <form method="post" action="{{ url_for('move_name') }}" class="setting name-row">
+              <input type="hidden" name="token" value="{{ token }}">
+              <input type="hidden" name="name" value="{{ one.name }}">
+              <div class="setting-text">
+                <div class="setting-name"><span class="num">{{ one.name }}</span></div>
+                <div class="setting-desc"><span class="num">{{ one.games }}</span> 局 · 最近一局 {{ one.last_text }}</div>
+              </div>
+              <div class="setting-actions inline">
+                <label class="name-move">
+                  <span class="account-label">属于</span>
+                  <select name="account" aria-label="{{ one.name }} 属于哪个游戏账号">
+                    {% for t in accounts if t.confirmed %}
+                    <option value="{{ t.id }}" {{ 'selected' if t.id == a.id }}>{{ t.display_name }}</option>
+                    {% endfor %}
+                    <option value="new">单独一个账号</option>
+                  </select>
+                </label>
+                <button type="submit" class="btn">确定</button>
+              </div>
+            </form>
+            {% endfor %}
+            {% else %}
+            <form method="post" action="{{ url_for('move_name') }}" class="setting name-row">
+              <input type="hidden" name="token" value="{{ token }}">
+              <input type="hidden" name="name" value="{{ a.name }}">
+              <div class="setting-text">
+                <div class="setting-name"><span class="num">{{ a.names|join('、') }}</span></div>
+                <div class="setting-desc">改了名就选原来的游戏账号，另一个号选"单独一个账号"</div>
+              </div>
+              <div class="setting-actions inline">
+                <label class="name-move">
+                  <span class="account-label">属于</span>
+                  <select name="account" aria-label="{{ a.names|join('、') }} 属于哪个游戏账号">
+                    {% for t in accounts if t.confirmed %}
+                    <option value="{{ t.id }}">{{ t.display_name }}</option>
+                    {% endfor %}
+                    <option value="new" selected>单独一个账号</option>
+                  </select>
+                </label>
+                <button type="submit" class="btn">确定</button>
+              </div>
+            </form>
+            {% endif %}
+          </div>
+        </details>
+      </div>
+      {% endfor %}
+      {% if accounts|length >= 2 %}
+      {# "打开 Evo 时先看"（Q 群需求"默认主号"，2026-12-01）：每次打开窗口、还没在菜单里切过时看哪个；改了就存 #}
+      <form method="post" action="{{ url_for('account.default_view') }}" class="setting" id="default-view-form" data-autosave>
+        <input type="hidden" name="token" value="{{ token }}">
+        <div class="setting-text">
+          <label class="setting-name" for="default-view">打开 Evo 时先看</label>
+          <div class="setting-desc autosave-status" id="default-view-status" data-autosave-status role="status" aria-live="polite"></div>
+        </div>
+        <div class="setting-actions inline">
+          <select id="default-view" name="view">
+            <option value="recent" {{ 'selected' if default_view == 'recent' }}>最近玩过的</option>
+            {% for a in accounts if a.confirmed %}
+            <option value="{{ a.id }}" {{ 'selected' if default_view == a.id|string }}>{{ a.display_name }}</option>
+            {% endfor %}
+            <option value="all" {{ 'selected' if default_view == 'all' }}>全部游戏账号</option>
+          </select>
+        </div>
+      </form>
+      {# 删除一个游戏账号的所有记录（2026-11-05 用户要的，比如不想要的小号；panel_app.delete_account）：先选，"删除"才能点，确认框写清楚删谁、几局 #}
+      <form method="post" action="{{ url_for('delete_account') }}" class="setting danger-zone name-row" id="delete-account-form">
+        <input type="hidden" name="token" value="{{ token }}">
+        <div class="setting-text">
+          <div class="setting-name" id="delete-account-name">删除一个游戏账号</div>
+          <div class="setting-desc">比如不想要的小号：它的对局、大厅段位、历史赛季数据{% if not keep_shots %}和截图{% endif %}都删掉，删前自动备份数据库。以后在这个号上再打，会当成新名字问你</div>
+        </div>
+        <div class="setting-actions inline">
+          <select name="account" id="delete-account-select" aria-labelledby="delete-account-name">
+            <option value="" selected>选一个游戏账号</option>
+            {% for a in accounts %}
+            <option value="{{ a.id }}" data-name="{{ a.display_name }}" data-games="{{ a.games }}">{{ a.display_name }}（{{ a.games }} 局）</option>
+            {% endfor %}
+          </select>
+          <button type="submit" class="btn btn-danger" id="delete-account-btn">删除</button>
+        </div>
+      </form>
+      {% endif %}
+      {% endif %}
+    </section>
+  </div>
+</div>
+
+{% if me %}
+{# 换头像（用户定的：只存在这台电脑上，不上传）：点一个就换好。颜色只对"默认"的字和传奇头像有用，所以只在选了这两种时出现（用户定的），
+   放在标题下面，出现、消失时下面的格子不动。dialog 上的 data-avcolor 是正在选的颜色 #}
+<dialog class="dialog av-dialog" id="av-dialog" aria-labelledby="h-av" data-avcolor="{{ me.avatar.color }}">
+  <div class="av-body">
+    <div class="av-head">
+      <span id="av-preview">{{ avatar(me, "lg") }}</span>
+      <div class="av-head-right">
+        <h2 id="h-av" tabindex="-1">换头像</h2>
+        <div class="av-colors" role="radiogroup" aria-label="头像颜色" id="av-colors" {{ 'hidden' if me.avatar.kind in ('rank', 'photo') }}>
+          {% for key, label in colors %}
+          <button type="button" class="av-swatch" role="radio" aria-checked="{{ 'true' if me.avatar.color == key else 'false' }}" data-avcolor="{{ key }}" aria-label="{{ label }}" title="{{ label }}"></button>
+          {% endfor %}
+        </div>
+        <div class="setting-desc" id="av-hint" {{ 'hidden' if me.avatar.kind not in ('rank', 'photo') }}>点一个就换好了</div>
+      </div>
+    </div>
+    <div class="av-scroll" role="radiogroup" aria-labelledby="h-av">
+      <section>
+        <h3 class="av-section-title">默认</h3>
+        <div class="av-grid">
+          <button type="button" class="av-pick" role="radio" aria-checked="{{ 'true' if me.avatar.kind == 'letter' else 'false' }}" data-kind="letter" aria-label="昵称的第一个字"><span class="avatar">{{ me.initial }}</span></button>
+        </div>
+      </section>
+      <section>
+        <h3 class="av-section-title">传奇</h3>
+        <div class="av-grid av-legends">
+          {% for key, name in legends %}
+          <button type="button" class="av-pick" role="radio" aria-checked="{{ 'true' if me.avatar.kind == 'legend' and me.avatar.value == key else 'false' }}" data-kind="legend" data-value="{{ key }}" aria-label="{{ name }}" title="{{ name }}"><span class="avatar is-legend"><span class="av-icon" style="--icon: url('{{ url_for('static', filename='legends/' ~ key ~ '.svg') }}')"></span></span></button>
+          {% endfor %}
+        </div>
+      </section>
+      <section>
+        <h3 class="av-section-title">段位</h3>
+        <div class="av-grid">
+          {% for key, name in ranks %}
+          <button type="button" class="av-pick" role="radio" aria-checked="{{ 'true' if me.avatar.kind == 'rank' and me.avatar.value == key else 'false' }}" data-kind="rank" data-value="{{ key }}" aria-label="{{ name }}" title="{{ name }}"><span class="avatar is-rank"><img class="av-img" src="{{ url_for('static', filename='ranks/' ~ key ~ '.webp') }}" alt=""></span></button>
+          {% endfor %}
+        </div>
+      </section>
+      <section>
+        <h3 class="av-section-title">自己的图片</h3>
+        <div class="av-photo-row">
+          {% if has_photo %}
+          <button type="button" class="av-pick" role="radio" aria-checked="{{ 'true' if me.avatar.kind == 'photo' else 'false' }}" data-kind="photo" aria-label="自己的图片"><span class="avatar is-photo"><img class="av-img" src="{{ url_for('account.photo', v=photo_version) }}" alt=""></span></button>
+          {% else %}
+          <span class="av-pick" aria-hidden="true"><span class="avatar empty"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14"></path><path d="M5 12h14"></path></svg></span></span>
+          {% endif %}
+          <div>
+            <label class="btn" for="av-file">从电脑里选一张…</label>
+            <input type="file" id="av-file" accept="image/png,image/jpeg,image/bmp,image/webp" hidden>
+            <div class="setting-desc acct-status" id="av-status" role="status" aria-live="polite"></div>
+          </div>
+        </div>
+      </section>
+    </div>
+    <div class="dialog-actions"><button type="button" class="btn" id="av-close">完成</button></div>
+  </div>
+</dialog>
+
+{# 换邮箱：填新邮箱 → 新邮箱收验证码 → 填验证码换好 #}
+<dialog class="dialog" id="email-dialog" aria-labelledby="h-email">
+  <form class="dialog-body" id="email-form" novalidate>
+    <h2 id="h-email" tabindex="-1">换邮箱</h2>
+    <p class="setting-desc">现在是 {{ me.masked }}。换成新邮箱以后，用新邮箱收验证码登录。</p>
+    <label class="setting-name" for="new-email">新邮箱</label>
+    <div class="acct-login-row">
+      <input type="text" id="new-email" inputmode="email" autocomplete="email" placeholder="比如 12345678@qq.com">
+      <button type="button" class="btn" id="new-email-send">发送验证码</button>
+    </div>
+    <div id="new-code-row" hidden>
+      <label class="setting-name" for="new-code">验证码</label>
+      <div class="acct-login-row"><input type="text" id="new-code" class="acct-code" inputmode="numeric" autocomplete="one-time-code" maxlength="6"></div>
+    </div>
+    <div class="setting-desc acct-status" id="email-dialog-status" role="status" aria-live="polite"></div>
+    <div class="dialog-actions">
+      <button type="button" class="btn" data-close>取消</button>
+      <button type="submit" class="btn btn-primary" id="new-email-ok" disabled>确定</button>
+    </div>
+  </form>
+</dialog>
+
+{# 注销：说清楚删什么、不能恢复、这台电脑的战绩不受影响 #}
+<dialog class="dialog" id="delete-dialog" aria-labelledby="h-delete">
+  <div class="dialog-body">
+    <h2 id="h-delete" tabindex="-1">注销账户？</h2>
+    <p>云端的账户（{{ me.masked }}）和所有电脑的备份都会删掉，<strong>不能恢复</strong>。这台电脑上的战绩不受影响，这台电脑也会退出登录。</p>
+    <div class="setting-desc acct-status" id="delete-status" role="status" aria-live="polite"></div>
+    <div class="dialog-actions">
+      <button type="button" class="btn" data-close>取消</button>
+      <button type="button" class="btn btn-danger" id="delete-ok">注销账户</button>
+    </div>
+  </div>
+</dialog>
+
+{# 从云端恢复：列出这个账户每台电脑的备份（新的在前），选一份恢复。恢复前先另存这台电脑现在的数据库 #}
+<dialog class="dialog" id="restore-dialog" aria-labelledby="h-restore">
+  <div class="dialog-body">
+    <h2 id="h-restore" tabindex="-1">从云端恢复</h2>
+    <p class="setting-desc" id="restore-note">恢复会换掉这台电脑现在的 <span class="num">{{ total }}</span> 局战绩；换之前 Evo 先把现在的数据库另存一份。</p>
+    <ul class="restore-list" id="restore-list" role="radiogroup" aria-labelledby="h-restore"></ul>
+    <div class="setting-desc acct-status" id="restore-status" role="status" aria-live="polite">正在问云端…</div>
+    <div class="dialog-actions">
+      <button type="button" class="btn" data-close>取消</button>
+      <button type="button" class="btn btn-primary" id="restore-ok" disabled>恢复</button>
+    </div>
+  </div>
+</dialog>
+{% endif %}
+
+<script>
+  {% include "_autosave_js.html" %}
+
+  (function () {
+    var token = {{ token|tojson }};
+    // 用脚本提交（带口令），回 {ok, text, ...}；出错时 text 是给玩家看的一句话
+    function post(url, fields) {
+      var body = fields instanceof FormData ? fields : new FormData();
+      if (!(fields instanceof FormData)) Object.keys(fields || {}).forEach(function (k) { body.append(k, fields[k]); });
+      body.append("token", token);
+      return fetch(url, { method: "POST", body: body, headers: { "X-Evo-Fetch": "1" } }).then(function (r) {
+        return r.json().catch(function () {
+          return { ok: false, text: r.status === 403 ? "Evo 重新打开过，请刷新这一页再试" : "Evo 没有回答" };
+        });
+      }, function () { return { ok: false, text: "Evo 没有回答" }; });
+    }
+    function say(el, text, error) {
+      if (!el) return;
+      el.textContent = text || "";
+      el.classList.toggle("update-error", !!error);
+      el.setAttribute("role", error ? "alert" : "status");
+    }
+    function busy(btn, on, label) {
+      if (!btn) return;
+      if (on) { btn.dataset.label = btn.textContent; btn.textContent = label || "请稍候…"; }
+      else if (btn.dataset.label) btn.textContent = btn.dataset.label;
+      btn.disabled = on;
+      btn.setAttribute("aria-busy", on ? "true" : "false");
+    }
+    function dialog(id, opener) {
+      var d = document.getElementById(id);
+      if (!d) return null;
+      d.querySelectorAll("[data-close]").forEach(function (b) { b.addEventListener("click", function () { d.close(); }); });
+      d.addEventListener("click", function (e) { if (e.target === d) d.close(); });
+      d.addEventListener("close", function () { if (opener) opener.focus(); });
+      return d;
+    }
+    function countdown(btn, seconds, label) {
+      clearInterval(btn._timer);
+      var left = seconds;
+      btn.disabled = true;
+      function tick() {
+        if (left <= 0) { clearInterval(btn._timer); btn.disabled = false; btn.textContent = label; return; }
+        btn.textContent = label + "（" + left + " 秒）";
+        left -= 1;
+      }
+      tick();
+      btn._timer = setInterval(tick, 1000);
+    }
+
+    // ---------- 登录：填邮箱发验证码 → 填验证码 ----------
+    var emailForm = document.getElementById("login-email"), codeForm = document.getElementById("login-code");
+    if (emailForm) {
+      var emailInput = document.getElementById("acct-email"), codeInput = document.getElementById("acct-code");
+      var resend = document.getElementById("code-resend"), emailStatus = document.getElementById("email-status");
+      function sendCode(btn, status) {
+        var email = emailInput.value.trim();
+        if (!email) { say(status, "先填邮箱", true); emailInput.focus(); return; }
+        busy(btn, true, "正在发送…");
+        post("{{ url_for('account.send_code') }}", { email: email }).then(function (d) {
+          busy(btn, false);
+          if (!d.ok) { say(status, d.text, true); return; }
+          emailForm.hidden = true;
+          codeForm.hidden = false;
+          document.getElementById("code-sent").textContent = "已发到 " + email + "，10 分钟内有效。没收到的话看看垃圾邮件";
+          say(document.getElementById("code-status"), "");
+          countdown(resend, d.wait || 60, "重新发送");
+          codeInput.value = "";
+          codeInput.focus();
+        });
+      }
+      emailForm.addEventListener("submit", function (e) { e.preventDefault(); sendCode(emailForm.querySelector("button[type=submit]"), emailStatus); });
+      resend.addEventListener("click", function () { sendCode(resend, document.getElementById("code-status")); });
+      document.getElementById("code-back").addEventListener("click", function () {
+        codeForm.hidden = true;
+        emailForm.hidden = false;
+        say(emailStatus, "不用密码，每次用邮箱收验证码登录；第一次登录就是注册");
+        emailInput.focus();
+      });
+      codeForm.addEventListener("submit", function (e) {
+        e.preventDefault();
+        var btn = codeForm.querySelector("button[type=submit]"), status = document.getElementById("code-status");
+        if (!/^\d{6}$/.test(codeInput.value.trim())) { say(status, "验证码是 6 位数字", true); codeInput.focus(); return; }
+        busy(btn, true, "正在登录…");
+        post("{{ url_for('account.login') }}", { email: emailInput.value.trim(), code: codeInput.value.trim() }).then(function (d) {
+          if (d.ok) { location.reload(); return; }
+          busy(btn, false);
+          say(status, d.text, true);
+          codeInput.select();
+        });
+      });
+    }
+
+    // ---------- 打开页面以后向服务器核对一次（别处改了昵称、邮箱，或者注销了：重新打开这一页） ----------
+    {% if me %}
+    post("{{ url_for('account.refresh') }}", {}).then(function (d) { if (d.ok && d.changed) location.reload(); });
+    {% endif %}
+
+    // ---------- 云备份 ----------
+    var backupBtn = document.getElementById("backup-now");
+    if (backupBtn) backupBtn.addEventListener("click", function () {
+      var status = document.getElementById("backup-status");
+      busy(backupBtn, true, "正在备份…");
+      say(status, "");
+      post("{{ url_for('account.backup') }}", {}).then(function (d) {
+        if (d.ok) { location.reload(); return; }
+        busy(backupBtn, false);
+        say(status, d.text, true);
+      });
+    });
+
+    var restoreOpen = document.getElementById("restore-open"), restoreDialog = dialog("restore-dialog", restoreOpen);
+    if (restoreOpen) {
+      var list = document.getElementById("restore-list"), restoreOk = document.getElementById("restore-ok");
+      var restoreStatus = document.getElementById("restore-status");
+      restoreOpen.addEventListener("click", function () {
+        list.textContent = "";
+        restoreOk.disabled = true;
+        say(restoreStatus, "正在问云端…");
+        restoreDialog.showModal();
+        document.getElementById("h-restore").focus();
+        fetch("{{ url_for('account.backups') }}", { headers: { "X-Evo-Fetch": "1" } }).then(function (r) { return r.json(); })
+          .catch(function () { return { ok: false, text: "Evo 没有回答" }; })
+          .then(function (d) {
+            if (!d.ok) { say(restoreStatus, d.text, true); return; }
+            if (!d.backups.length) { say(restoreStatus, "云端还没有备份：在有战绩的电脑上登录、点\"立即备份\""); return; }
+            say(restoreStatus, "选一份恢复");
+            d.backups.forEach(function (b, i) {
+              var li = document.createElement("li"), label = document.createElement("label");
+              label.className = "restore-item";
+              var input = document.createElement("input");
+              input.type = "radio";
+              input.name = "restore";
+              input.value = b.device + "|" + b.day;
+              input.addEventListener("change", function () { restoreOk.disabled = false; });
+              var main = document.createElement("span");
+              main.className = "restore-main";
+              var title = document.createElement("span");
+              title.className = "restore-label";
+              title.textContent = (b.label || "电脑") + (b.mine ? "（这台电脑）" : "");
+              var desc = document.createElement("span");
+              desc.className = "setting-desc";
+              desc.style.display = "block";
+              var when = b.at ? new Date(b.at).toLocaleString("zh-CN", { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" }) : b.day;
+              desc.textContent = when + " · " + (b.matches == null ? "?" : b.matches) + " 局 · " + b.size_text + (b.version ? " · Evo " + b.version : "");
+              main.appendChild(title);
+              main.appendChild(desc);
+              label.appendChild(input);
+              label.appendChild(main);
+              li.appendChild(label);
+              list.appendChild(li);
+              if (i === 0) { input.checked = true; restoreOk.disabled = false; }
+            });
+          });
+      });
+      restoreOk.addEventListener("click", function () {
+        var picked = list.querySelector("input:checked");
+        if (!picked) return;
+        var parts = picked.value.split("|");
+        busy(restoreOk, true, "正在恢复…");
+        say(restoreStatus, "正在下载、核对、恢复…");
+        post("{{ url_for('account.restore') }}", { device: parts[0], day: parts[1] }).then(function (d) {
+          if (d.ok) { location.reload(); return; }
+          busy(restoreOk, false);
+          say(restoreStatus, d.text, true);
+        });
+      });
+    }
+
+    // ---------- 换邮箱 ----------
+    var emailOpen = document.getElementById("email-open"), emailDialog = dialog("email-dialog", emailOpen);
+    if (emailOpen) {
+      var newEmail = document.getElementById("new-email"), newCode = document.getElementById("new-code");
+      var sendNew = document.getElementById("new-email-send"), okNew = document.getElementById("new-email-ok");
+      var emailDialogStatus = document.getElementById("email-dialog-status");
+      emailOpen.addEventListener("click", function () {
+        say(emailDialogStatus, "");
+        emailDialog.showModal();
+        newEmail.focus();
+      });
+      sendNew.addEventListener("click", function () {
+        if (!newEmail.value.trim()) { say(emailDialogStatus, "先填新邮箱", true); newEmail.focus(); return; }
+        busy(sendNew, true, "正在发送…");
+        post("{{ url_for('account.email_code') }}", { email: newEmail.value.trim() }).then(function (d) {
+          busy(sendNew, false);
+          if (!d.ok) { say(emailDialogStatus, d.text, true); return; }
+          document.getElementById("new-code-row").hidden = false;
+          okNew.disabled = false;
+          say(emailDialogStatus, "验证码发到了新邮箱，10 分钟内有效");
+          countdown(sendNew, d.wait || 60, "重新发送");
+          newCode.focus();
+        });
+      });
+      document.getElementById("email-form").addEventListener("submit", function (e) {
+        e.preventDefault();
+        busy(okNew, true, "正在换…");
+        post("{{ url_for('account.change_email') }}", { email: newEmail.value.trim(), code: newCode.value.trim() }).then(function (d) {
+          if (d.ok) { location.reload(); return; }
+          busy(okNew, false);
+          say(emailDialogStatus, d.text, true);
+        });
+      });
+    }
+
+    // ---------- 注销 ----------
+    var deleteOpen = document.getElementById("delete-open"), deleteDialog = dialog("delete-dialog", deleteOpen);
+    if (deleteOpen) {
+      deleteOpen.addEventListener("click", function () { say(document.getElementById("delete-status"), ""); deleteDialog.showModal(); document.getElementById("h-delete").focus(); });
+      document.getElementById("delete-ok").addEventListener("click", function () {
+        var btn = this;
+        busy(btn, true, "正在注销…");
+        post("{{ url_for('account.delete') }}", {}).then(function (d) {
+          if (d.ok) { location.reload(); return; }
+          busy(btn, false);
+          say(document.getElementById("delete-status"), d.text, true);
+        });
+      });
+    }
+
+    // ---------- 换头像：点一个就换好；关掉弹窗时重新打开这一页（侧边栏、菜单的头像跟着变） ----------
+    var avOpen = document.getElementById("av-open"), avDialog = dialog("av-dialog", avOpen);
+    if (avOpen) {
+      var changed = false, preview = document.getElementById("av-preview");
+      var colors = document.getElementById("av-colors"), hint = document.getElementById("av-hint"), avStatus = document.getElementById("av-status");
+      avOpen.addEventListener("click", function () { avDialog.showModal(); document.getElementById("h-av").focus(); });
+      document.getElementById("av-close").addEventListener("click", function () { avDialog.close(); });
+      avDialog.addEventListener("close", function () { if (changed) location.reload(); });
+      function showPick(pick) {
+        avDialog.querySelectorAll(".av-pick[role=radio]").forEach(function (b) { b.setAttribute("aria-checked", b === pick ? "true" : "false"); });
+        var src = pick.querySelector(".avatar"), target = preview.querySelector(".avatar");
+        target.className = "avatar lg" + Array.prototype.filter.call(src.classList, function (c) { return c.indexOf("is-") === 0; })
+          .map(function (c) { return " " + c; }).join("");
+        target.innerHTML = src.innerHTML;
+        var fixed = pick.dataset.kind === "rank" || pick.dataset.kind === "photo";
+        colors.hidden = fixed;
+        hint.hidden = !fixed;
+      }
+      avDialog.addEventListener("click", function (e) {
+        var pick = e.target.closest(".av-pick[role=radio]");
+        if (pick) {
+          post("{{ url_for('account.set_avatar') }}", { kind: pick.dataset.kind, value: pick.dataset.value || "" }).then(function (d) {
+            if (!d.ok) { say(avStatus, d.text || "没换成", true); return; }
+            changed = true;
+            showPick(pick);
+          });
+          return;
+        }
+        var sw = e.target.closest(".av-swatch");
+        if (sw) {
+          post("{{ url_for('account.set_avatar') }}", { color: sw.dataset.avcolor }).then(function (d) {
+            if (!d.ok) return;
+            changed = true;
+            colors.querySelectorAll(".av-swatch").forEach(function (b) { b.setAttribute("aria-checked", b === sw ? "true" : "false"); });
+            avDialog.dataset.avcolor = sw.dataset.avcolor;
+            preview.querySelector(".avatar").dataset.avcolor = sw.dataset.avcolor;
+          });
+        }
+      });
+      document.getElementById("av-file").addEventListener("change", function () {
+        var file = this.files[0];
+        if (!file) return;
+        var data = new FormData();
+        data.append("photo", file);
+        say(avStatus, "正在处理…");
+        post("{{ url_for('account.upload_photo') }}", data).then(function (d) {
+          if (!d.ok) { say(avStatus, d.text, true); return; }
+          changed = true;
+          avDialog.close();
+        });
+        this.value = "";
+      });
+    }
+
+    // ---------- 删除一个游戏账号：选了才能点；确认框写清楚删谁、几局 ----------
+    var delForm = document.getElementById("delete-account-form");
+    if (delForm) {
+      var select = document.getElementById("delete-account-select"), delBtn = document.getElementById("delete-account-btn");
+      function sync() { delBtn.disabled = !select.value; }
+      select.addEventListener("change", sync);
+      sync();
+      delForm.addEventListener("submit", function (e) {
+        var opt = select.options[select.selectedIndex];
+        if (!select.value || !confirm("确定删除游戏账号 " + opt.dataset.name + " 的全部记录吗？\n"
+            + opt.dataset.games + " 局战绩（连同队友、武器）、回大厅读到的段位、历史赛季数据"
+            + {{ ('' if keep_shots else '，以及这些局的截图') | tojson }} + "都会删掉。\n"
+            + "删除前会自动备份一份数据库" + {{ ('' if keep_shots else '；截图删了就找不回来') | tojson }} + "。")) {
+          e.preventDefault();
+          return;
+        }
+        delBtn.disabled = true;
+        delBtn.setAttribute("aria-busy", "true");
+        delBtn.textContent = "正在删除…";
+      });
+    }
+  })();
+</script>
+{% endblock %}
