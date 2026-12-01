@@ -58,6 +58,13 @@ LEFTOVER_SUFFIX = "_未完成"  # Evo 崩了、OBS 录到一半的文件转成 M
 # OBS 的 N 卡插件编译用的 NVENC 版本 → 要的最低驱动（NVIDIA 的 Video Codec SDK 说明）。OBS 33.0.1 是 13.0：驱动 570 以上
 # （2026-11-30 查的；Evo 自己的精简版 ffmpeg 当初特意用 12.1 的头文件，531.61 就行）
 NVENC_MIN_DRIVER = {"13.0": "570.0", "12.2": "551.76", "12.1": "531.61", "12.0": "522.25"}
+# 内置 OBS（33.0.1）的 N 卡插件编译用的 NVENC 版本。探编码器时驱动太旧，N 卡插件的测试程序（obs-nvenc-test.exe）只回一句
+# "outdated_driver"，OBS 日志里没有"NVENC version: … (compiled)"那一行，就按这个换算（换 OBS 版本时跟着改）
+NVENC_COMPILED = "13.0"
+# N 卡插件探显卡失败时 OBS 日志里写的（OBS 33 的 obs-nvenc.dll：测试程序回的原因，如 outdated_driver、no_devices、
+# no_supported_devices、nvenc_lib；测试程序崩了、启动不了另有一句）
+NVENC_TEST_FAILED = re.compile(r"\[NVENC\] Test process failed: (\S+)")
+NVENC_TEST_OTHER = {"NVENC test subprocess crashed": "test_crashed", "Failed to launch the NVENC test process": "test_not_started"}
 # 内置 OBS 不联网：启动时把代理设成本机一个没人听的端口（OBS 联网用的 libcurl 认这几个环境变量），它自己的更新检查
 # （rtmp-services 的推流平台列表、win-capture 的游戏采集兼容名单，2026-11-30 实测会连 OBS 官网）一下就失败，录像用不着网
 NO_NETWORK_PROXY = "http://127.0.0.1:9"
@@ -163,12 +170,25 @@ def encoder_settings(rules, encoder, kbps):
     return out
 
 
+def nvenc_failure(log_text):
+    """OBS 的 N 卡插件探显卡失败的原因（"outdated_driver"、"no_devices"……），没失败（或者没有 N 卡插件的消息）返回 None。
+    没有 N 卡的电脑上也是 no_devices 之类：只写进日志帮着排查，不拿来判断。"""
+    m = NVENC_TEST_FAILED.search(log_text)
+    if m:
+        return m.group(1)
+    return next((reason for text, reason in NVENC_TEST_OTHER.items() if text in log_text), None)
+
+
 def nvenc_driver_needed(log_text):
-    """OBS 日志里 N 卡插件说驱动太旧时，要的最低驱动版本（"570.0"）；没说太旧返回 None。认不出编译版本时返回 "新版"。"""
-    if "does not support this NVENC version" not in log_text and "OutdatedDriver" not in log_text:
+    """OBS 日志里 N 卡插件说驱动太旧时，要的最低驱动版本（"570.0"）；没说太旧返回 None。认不出编译版本时返回 "新版"。
+    两种说法：探编码器时是测试程序回的"outdated_driver"（2026-12-01 反馈版 #28、#40：驱动 531–569 的 N 卡笔记本，
+    0.7.6 还能录，Evo 只说"没有能用的显卡硬件编码器"，因为以前只认下面那种）；开始录时才发现的是
+    "Current driver version does not support this NVENC version" / 界面文字的键 OutdatedDriver。"""
+    if ("does not support this NVENC version" not in log_text and "OutdatedDriver" not in log_text
+            and nvenc_failure(log_text) != "outdated_driver"):
         return None
     m = re.search(r"NVENC version: (\d+\.\d+) \(compiled\)", log_text)
-    return NVENC_MIN_DRIVER.get(m.group(1), "新版") if m else "新版"
+    return NVENC_MIN_DRIVER.get(m.group(1) if m else NVENC_COMPILED, "新版")
 
 
 _probe_lock = threading.Lock()
@@ -177,7 +197,8 @@ _probed = {}  # OBS 的文件夹 → 探的结果（每次运行记录程序探�
 
 def probe(obs_dir, log=print, timeout=PROBE_SECONDS, fresh=False):
     """这台电脑上的内置 OBS 能用哪些视频编码器：用一份只有 x264（一定有）的设置隐藏启动一次，读它日志里列的，关掉。
-    返回 {"encoders": [...], "driver": N 卡驱动太旧时要的版本或 None, "started": OBS 启动好了没有}。
+    返回 {"encoders": [...], "driver": N 卡驱动太旧时要的版本或 None, "started": OBS 启动好了没有,
+    "nvenc": N 卡插件探显卡失败的原因或 None（nvenc_failure，写进 evo.log 帮着排查）}。
     记录程序开始时（看到 Apex 启动）在后台先探（warm_up），开局时就不用等。"""
     key = str(Path(obs_dir).resolve())
     with _probe_lock:
@@ -192,7 +213,7 @@ def probe(obs_dir, log=print, timeout=PROBE_SECONDS, fresh=False):
                 proc = launch(obs_dir)
             except OSError as e:
                 log(f"录像：内置 OBS 打不开（{e.strerror or e}）")
-                return {"encoders": [], "driver": None, "started": False}
+                return {"encoders": [], "driver": None, "started": False, "nvenc": None}
             try:
                 deadline = time.monotonic() + timeout
                 while time.monotonic() < deadline and proc.poll() is None:
@@ -205,7 +226,8 @@ def probe(obs_dir, log=print, timeout=PROBE_SECONDS, fresh=False):
                             break
             finally:
                 quit_obs(proc)
-        result = {"encoders": found, "driver": nvenc_driver_needed(text), "started": "Startup complete" in text}
+        result = {"encoders": found, "driver": nvenc_driver_needed(text), "started": "Startup complete" in text,
+                  "nvenc": nvenc_failure(text)}
         if not found:
             log("录像：没探出内置 OBS 能用的编码器" + ("（OBS 没启动好）" if not result["started"] else ""))
         _probed[key] = result

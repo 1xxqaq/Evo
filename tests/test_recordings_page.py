@@ -842,7 +842,8 @@ def encoder_check_checks(client, token):
         if machine["driver_ok"]:
             return {"encoders": ["obs_nvenc_av1_tex", "obs_nvenc_h264_tex", "h264_texture_amf", "obs_x264"],
                     "driver": None, "started": True}
-        return {"encoders": ["obs_x264"], "driver": "570.0", "started": True}  # 驱动太旧：OBS 不列 N 卡的编码器
+        return {"encoders": ["obs_x264"], "driver": "570.0", "started": True,  # 驱动太旧：OBS 不列 N 卡的编码器
+                "nvenc": "outdated_driver"}
     obs_engine.probe = fake_probe
     evo_log, lines = logging.getLogger("evo"), []
     catcher = logging.Handler()
@@ -863,8 +864,9 @@ def encoder_check_checks(client, token):
             said == "alert:无法开启：NVIDIA 显卡驱动太旧，请更新至 570.0 以上，更新以后请点击重新检测"
             and app_settings.get("recording_enabled") is not True and check.get("h264") is None and asked == [True])
         said_log = lines[-1] if lines else ("", "")
-        out[f"检测不过：evo.log 里写一行，原因和 OBS 列出的编码器（{said_log}）"] = (
-            said_log[0] == "WARNING" and "内置 OBS" in said_log[1] and "570.0" in said_log[1] and "obs_x264" in said_log[1])
+        out[f"检测不过：evo.log 里写一行，原因、OBS 列出的编码器、N 卡插件说的原因（{said_log}）"] = (
+            said_log[0] == "WARNING" and "内置 OBS" in said_log[1] and "570.0" in said_log[1] and "obs_x264" in said_log[1]
+            and "N 卡插件：outdated_driver" in said_log[1])
         blocked = re.findall(r'id="rec-blocked">([^<]*)<', box)
         switch = re.findall(r'<button type="submit" class="switch"[^>]*aria-labelledby="rec-name"[^>]*>', box)
         out[f"开关下面写原因（{blocked}），开关不能点，下面有\"重新检测\"按钮（点了显示\"正在检测…\"）"] = (

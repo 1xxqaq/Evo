@@ -52,6 +52,21 @@ SAMPLE_LOG = """20:10:47.879: ---------------------------------
 20:10:47.879: ==== Startup complete ===============================================
 """
 
+# 驱动太旧的电脑上探编码器时 OBS 33.0.1 日志里的样子（obs-nvenc.dll 的"[NVENC] Test process failed: %s"，
+# 原因是 obs-nvenc-test.exe 回的 reason=outdated_driver；编码器是反馈版 #28 那份 evo.log 里 OBS 列出的）
+OLD_DRIVER_LOG = """20:10:47.512: [NVENC] Test process failed: outdated_driver
+20:10:47.512: NVENC not supported
+20:10:47.513: Failed to initialize module 'obs-nvenc.dll'
+20:10:47.879: Available Encoders:
+20:10:47.879:   Video Encoders:
+20:10:47.879: 	- ffmpeg_svt_av1 (SVT-AV1)
+20:10:47.879: 	- ffmpeg_aom_av1 (AOM AV1)
+20:10:47.879: 	- obs_x264 (x264)
+20:10:47.879:   Audio Encoders:
+20:10:47.879: 	- ffmpeg_aac (FFmpeg AAC)
+20:10:47.879: ==== Startup complete ===============================================
+"""
+
 
 def unit_checks(tmp):
     out = {}
@@ -65,6 +80,17 @@ def unit_checks(tmp):
     out["N 卡驱动太旧：从 OBS 日志里认出来，按它编译用的 NVENC 13.0 换算成要 570 以上；没说太旧是 None"] = (
         obs_engine.nvenc_driver_needed(old) == "570.0" and obs_engine.nvenc_driver_needed(SAMPLE_LOG) is None
         and obs_engine.nvenc_driver_needed("NVENC version: 14.0 (compiled)\nOutdatedDriver") == "新版")
+    # 反馈版 #28（GTX 1650 Ti 笔记本，0.7.6 用 ffmpeg 还能录）：探编码器时驱动太旧，N 卡插件的测试程序只回"outdated_driver"，
+    # 日志里没有"NVENC version: … (compiled)"那一行，OBS 也不列 N 卡的编码器（他那份 evo.log 里 OBS 列的就是下面这三个）
+    outdated = OLD_DRIVER_LOG
+    out["探编码器时驱动太旧（测试程序回 outdated_driver）：认出来，按内置 OBS 的 NVENC 13.0 换算成要 570 以上"] = (
+        obs_engine.nvenc_driver_needed(outdated) == "570.0" and obs_engine.nvenc_failure(outdated) == "outdated_driver"
+        and obs_engine.parse_encoders(outdated) == ["ffmpeg_svt_av1", "ffmpeg_aom_av1", "obs_x264"])
+    no_nv = OLD_DRIVER_LOG.replace("outdated_driver", "no_devices")
+    out["N 卡插件别的原因（如没有 N 卡 no_devices）：不说驱动太旧，原因照样认出来写日志；测试程序崩了也认得；正常的日志没有原因"] = (
+        obs_engine.nvenc_driver_needed(no_nv) is None and obs_engine.nvenc_failure(no_nv) == "no_devices"
+        and obs_engine.nvenc_failure("[NVENC] Seems the NVENC test subprocess crashed. Better there than here I guess.")
+        == "test_crashed" and obs_engine.nvenc_failure(SAMPLE_LOG) is None)
     found = obs_engine.parse_encoders(SAMPLE_LOG)
     out[f"从 OBS 日志里读能用的视频编码器，音频编码器不算（{found}）"] = found == [
         "ffmpeg_svt_av1", "h264_texture_amf", "obs_nvenc_h264_tex", "obs_x264"]

@@ -591,6 +591,8 @@ def check_encoders(obs_dir):
     rules = recorder.load_rules()
     result = obs_engine.probe(obs_dir, log=log.warning, fresh=True)
     found = {"obs": str(obs_dir), "version": CHECK_VERSION, "encoders": result["encoders"], "why": None}
+    if result.get("nvenc"):  # N 卡插件探显卡失败的原因（只写进 evo.log 帮着排查）
+        found["nvenc"] = result["nvenc"]
     for codec in rules["encoders"]:
         picked = obs_engine.pick_encoder(rules, codec, result["encoders"])
         found[codec] = picked[1] if picked[0] == codec else None
@@ -605,12 +607,16 @@ def check_encoders(obs_dir):
 
 
 def check_log_text(found, rules):
-    """检测完记进 evo.log 的一行：每种编码格式用哪个编码器；都不能用时写上原因和 OBS 列出来的。"""
+    """检测完记进 evo.log 的一行：每种编码格式用哪个编码器；都不能用时写上原因和 OBS 列出来的。
+    OBS 的 N 卡插件探显卡失败时把它说的原因也写上（"N 卡插件：outdated_driver"）：反馈版 #28 那份日志里只看得到
+    "没有能用的"，看不出 N 卡为什么不行。"""
     head = "录像：检测显卡硬件编码器（内置 OBS）："
+    nvenc = f"（N 卡插件：{found['nvenc']}）" if found.get("nvenc") else ""
     picked = "、".join(f"{CODEC_NAMES.get(c, c)} 用 {found.get(c) or '不能用'}" for c in rules["encoders"])
     if found.get(recorder.FALLBACK_CODEC):
-        return head + picked
-    return head + (found.get("why") or NO_ENCODER) + "（OBS 列出的：" + (", ".join(found["encoders"]) or "一个都没有") + "）"
+        return head + picked + nvenc
+    return (head + (found.get("why") or NO_ENCODER) + "（OBS 列出的：" + (", ".join(found["encoders"]) or "一个都没有") + "）"
+            + nvenc)
 
 
 def encoders(obs_dir, run=False):
