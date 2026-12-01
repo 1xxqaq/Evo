@@ -428,6 +428,9 @@ table.matches { width: 100%; min-width: 900px; border-collapse: collapse; }
 .field { display: flex; flex-direction: column; gap: 6px; }
 .field input, .field select { background: var(--inset); padding: 8px 10px; width: 100%; }
 .field input.warn { border: 2px solid var(--warn-btn); }
+.identity-field { grid-column: 1 / -1; }
+.identity-group { grid-column: 1 / -1; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px; align-items: end; }
+.identity-group > .label { grid-column: 1 / -1; }
 .actions { display: flex; gap: 8px; justify-content: flex-end; margin-top: auto; }
 .actions form { margin: 0; }
 .action-hint { margin: 0; color: var(--muted); font-size: 12px; text-align: right; }

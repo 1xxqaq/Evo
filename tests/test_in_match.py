@@ -344,8 +344,8 @@ def panel_checks():
     match_id = storage.insert_match(conn, {"ended_at": "2026-10-18 21:00:00", "placement": 3, "kills": 2, "assists": 1,
                                            "participation": 4, "damage": 800, "rp_delta": 25, "rp_source": "对局中",
                                            "review_note": HUD_ONLY_NOTE})
-    storage.save_teammates(conn, match_id, [{"slot": "hud1", "name": "MateA", "legend": "地平线"},
-                                            {"slot": "hud2", "name": "MateB", "legend": None}])
+    storage.save_teammates(conn, match_id, [{"slot": "hud1", "name": "MateA", "player_id": "111", "legend": "地平线"},
+                                            {"slot": "hud2", "name": "MateB", "player_id": "222", "legend": None}])
     conn.close()
     panel_app.app.config.update(DB=path, TESTING=True)
     client = panel_app.app.test_client()
@@ -353,15 +353,20 @@ def panel_checks():
     detail = client.get(f"/matches?open={match_id}&detail=1").get_data(as_text=True)
     token = panel_app.app.config["TOKEN"]
     form = {"token": token, "placement": "3", "kills": "2", "assists": "1", "knockdowns": "", "participation": "6",
-            "damage": "800", "rp_delta": "25"}
+            "damage": "800", "rp_delta": "25", "player_name": "MyMain",
+            "mate_name_hud1": "MateA-fixed", "mate_id_hud1": "0111",
+            "mate_name_hud2": "MateB-fixed", "mate_id_hud2": "0222"}
     client.post(f"/matches/{match_id}/update", data=form)
     conn = storage.connect(path)
     saved = storage.get_match(conn, match_id)["participation"]
+    saved_name = storage.get_match(conn, match_id)["player_name"]
+    saved_mates = [(m["slot"], m["name"], m["player_id"]) for m in storage.teammates_of(conn, match_id)]
     conn.close()
     return {
         "战绩页：点开一局，队友那一行显示对局中认出的传奇": ">地平线<" in opened and "MateB" in opened,
         "详情：有老板分、RP 从哪来（对局中右上角）": "老板分 4" in detail and "RP 来自对局中右上角" in detail,
         "修改表单：能改老板分": 'name="participation"' in detail and saved == 6,
+        "详情：能修改本人游戏名和队友名字、ID": saved_name == "MyMain" and saved_mates == [("hud1", "MateA-fixed", "0111"), ("hud2", "MateB-fixed", "0222")],
     }
 
 
