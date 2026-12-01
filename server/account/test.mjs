@@ -147,6 +147,8 @@ check(cleanText("一二三四五六七八九十一二三四五六七", 16).lengt
   check(s1 === 200 && r1.ok && r1.wait === 60, "发验证码：回 ok 和 60 秒");
   const mail = env.EMAIL.sent[0];
   check(mail.to === "player@qq.com" && mail.from.email === "noreply@evotracker.cn" && /\d{6}/.test(mail.text), "信发给小写的邮箱、带验证码");
+  check(mail.text.includes("APEX 爱好家") && mail.html.includes("APEX 爱好家") && mail.subject.startsWith("Evo 登录验证码："),
+        "信里有口号\"APEX 爱好家\"（纯文字和网页两种都有），标题不变");
   const row = env.DB.rows("SELECT * FROM codes")[0];
   check(row && row.purpose === "login" && row.h.length === 64 && !row.h.includes(env.EMAIL.lastCode("player@qq.com")), "只存验证码的 SHA-256");
   const [s2, r2] = await call(env, "POST", "/v1/code", { body: { email: "player@qq.com" } });

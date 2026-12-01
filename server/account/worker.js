@@ -142,15 +142,21 @@ function accountView(row) {
 
 // ---------- 验证码 ----------
 
+// 邮件里的口号"APEX 爱好家"（12-01 用户要的，和官网的一样；蓝色用官网的 --blue）
+export const SLOGAN = "APEX 爱好家";
+
 function mailBody(code, purpose) {
   const what = purpose === "change" ? "换绑邮箱" : "登录";
-  const text = `你的 Evo ${what}验证码是 ${code}，${CODE_MINUTES} 分钟内有效。\n\n`
-    + `如果不是你本人在${what === "登录" ? "登录 Evo" : "给 Evo 账户换邮箱"}，不用理会这封邮件。\n\n— Evo（evotracker.cn）`;
+  const who = what === "登录" ? "登录 Evo" : "给 Evo 账户换邮箱";
+  const text = `Evo · ${SLOGAN}\n\n你的 Evo ${what}验证码是 ${code}，${CODE_MINUTES} 分钟内有效。\n\n`
+    + `如果不是你本人在${who}，不用理会这封邮件。\n\n— Evo · ${SLOGAN}（evotracker.cn）`;
   const html = `<div style="font-family:'Microsoft YaHei',sans-serif;font-size:15px;line-height:1.7;color:#17191E">`
+    + `<p style="margin:0 0 20px;font-size:18px;font-weight:700;letter-spacing:2px">EVO`
+    + `<span style="margin-left:10px;color:#0F47C4;letter-spacing:1px">${SLOGAN}</span></p>`
     + `<p>你的 Evo ${what}验证码是</p>`
     + `<p style="font-size:30px;font-weight:700;letter-spacing:8px;margin:8px 0 16px">${code}</p>`
-    + `<p>${CODE_MINUTES} 分钟内有效。如果不是你本人在${what === "登录" ? "登录 Evo" : "给 Evo 账户换邮箱"}，不用理会这封邮件。</p>`
-    + `<p style="color:#5F6670;font-size:13px">— Evo（evotracker.cn）</p></div>`;
+    + `<p>${CODE_MINUTES} 分钟内有效。如果不是你本人在${who}，不用理会这封邮件。</p>`
+    + `<p style="color:#5F6670;font-size:13px">— Evo · ${SLOGAN}（evotracker.cn）</p></div>`;
   return { subject: `Evo ${what}验证码：${code}`, text, html };
 }
 
