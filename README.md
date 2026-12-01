@@ -8,6 +8,15 @@
 
 > 现在是 **预览版**：支持简体中文、繁体中文和英文游戏界面，排位和匹配（三人赛）都能记录。官网和下载：**[evotracker.cn](https://evotracker.cn)**
 
+## English
+
+Evo is a lightweight, open-source match tracker for Apex Legends on Windows. While you play, it passively captures the screen and uses OCR to read each match's results, such as placement, kills, assists, damage and ranked points (RP), and shows your match history and rank trend in its own window. When a reading is uncertain, Evo flags it for you to confirm instead of saving it silently.
+
+- **Hands off the game**: Evo only captures what is shown on screen, the same way screen-recording software does. It never injects code into the game, reads or writes game memory, draws overlays on the game or simulates keyboard or mouse input.
+- **Optional features**: match recording, esports schedules and live streams, and syncing matches to the WeChat mini program 派圈助手 (Paiquan Assistant). What Evo connects to, and when, is described in the [privacy policy](PRIVACY.md), which includes an English version.
+- **Languages**: Evo reads Simplified Chinese, Traditional Chinese and English game clients. Most of its users are Chinese-speaking players, so Evo's own interface and documentation are in Chinese.
+- **License**: [AGPL-3.0](LICENSE). Evo is an independent project and is not affiliated with EA or Respawn. Website and downloads: [evotracker.cn](https://evotracker.cn)
+
 ## 功能
 
 - **自动记录每一局**：名次、击杀 / 助攻 / 击倒、老板分、伤害、生存时间、急救、重生，结算画面一出现就自动读取；开局时顺便记下模式和地图，对局中认出你和队友用的传奇。很快跳过了结算画面也不怕：击杀、助攻、伤害、RP 用对局中右上角最后读到的数
