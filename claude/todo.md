@@ -297,7 +297,7 @@
   - 地址：`https://www.bohedata.site/data/weekly_pulse_eternal_live.json`（约 130 KB，带 ETag / Last-Modified，能"没变就不下载"）；GitHub 上的直链 404，以官网为准。更新靠他自己电脑上的 Windows 定时任务（11-30 晚上约 25 分钟一次），他不保证时效
   - **第一阶段 12-01 代码做完了，统计服务器 12-01 部署了（`387b55cf`，见 `docs/底座.md`），Evo 还没发布**（用户 12-01 同意服务器照猎杀线的做法做）：服务器 `server/stats/scrims.js`（每 3 分钟带 ETag 去他网站问一次、转存，`wrangler.toml` 的 `SCRIMS` 是开关），Evo `code/scrims_data.py` + 电竞页左边一栏子页 + `esports_scrims.html`。做法和样子写在 `docs/底座.md`"训练赛积分"、`docs/面板.md`"电竞页的子页和「训练赛积分」"（样子图用户看过的那些都照做了）。剩下：
     - [ ] 真的 Evo 窗口里看一眼（只在 Claude 的浏览器面板里看过样子图和本机测试服务器的数据）
-    - [ ] 发版：更新内容写一句；官网隐私页 `site/privacy.html` 照 `PRIVACY.md` 这次加的「训练赛积分」同步（中英文）
+    - [ ] 发版：更新内容写一句（官网隐私页 `site/privacy.html` 的「训练赛积分」12-01 夜里同步了，中英文，随发版上传）
     - [ ] 等他回答（写进给他的 PDF）：好读的赛事名、"进行中 / 已结束"字段（现在按最后一局 75 分钟内猜）、选手统计、第 31 赛季的枪械文件
     - 要时再做：国内备用线路加 `scrims`（派圈 `evo_pc` 和 `cloud_relay.NAMES` 各加一个名字，用户部署）；队名对不上队徽的加一张手动对照表
   - 以后：第二批枪械基础参数（放数据页哪里再定）；第三批 ALS / Overstat 的赛事数据（他说尽量和 Eternal 一个格式）；猜圈游戏的 Evo 页面；普通玩家和职业的对比
