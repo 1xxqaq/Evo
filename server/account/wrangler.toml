@@ -21,7 +21,7 @@ crons = ["13 3 * * *"]  # 每天一次：删掉一天以前的发信记录和过
 [[d1_databases]]
 binding = "DB"
 database_name = "evo-account"
-database_id = "00000000-0000-0000-0000-000000000000"  # 还没建：第一次部署前 wrangler d1 create 以后填真的
+database_id = "c1467720-16fe-4059-95e8-7e5f9568b30d"  # 2026-12-01 建的，在亚太地区（APAC）
 
 # 云备份：不公开的存储桶，每个账户、每台电脑留最近 7 天（worker.js 自己删旧的）
 [[r2_buckets]]
