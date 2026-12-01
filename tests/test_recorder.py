@@ -621,7 +621,7 @@ def highlight_record_checks(ffmpeg, tmp, video, codec="h264"):
     if codec != "h264":
         return out
 
-    # 只录高光：切好再删整局；一个勾了的事件都没有、切不成：整局留着
+    # 只录高光：切好再删整局；一个勾了的事件都没有：整局也删（2026-12-01 用户改的，#43）；切不成：整局留着
     def copy_to(name):
         folder = tmp / name / video.parent.name
         folder.mkdir(parents=True)
@@ -634,9 +634,9 @@ def highlight_record_checks(ffmpeg, tmp, video, codec="h264"):
         len(kept) == 2 and not only.exists() and not only.with_suffix(".json").exists() and all(c.exists() for c in kept))
     none = copy_to("hl-none")
     nothing = {k: {**c, "on": False} for k, c in picked.items()}
-    out["只录高光、一个勾了的事件都没有：整局留着，日志里说一句"] = (
-        highlights.keep_only(ffmpeg, none, nothing, log=said.append) == [] and none.exists()
-        and any("整局留着" in line for line in said))
+    out["只录高光、一个勾了的事件都没有：整局也删了（MP4、.json 都删，#43），日志里说一句"] = (
+        highlights.keep_only(ffmpeg, none, nothing, log=said.append) == [] and not none.exists()
+        and not none.with_suffix(".json").exists() and any("没有勾了的事件" in line and "整局删了" in line for line in said))
     broken = copy_to("hl-broken")
     real_run = recorder.run_ffmpeg
     recorder.run_ffmpeg = lambda *a, **k: (1, "假装切的时候出错")
