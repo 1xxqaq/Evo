@@ -1,4 +1,4 @@
-"""云同步（cloud_sync.py、二维码 qr.py、设置页"微信小程序"一栏 panel_cloud.py）。不联网：云开发的匿名登录和
+"""云同步（cloud_sync.py、二维码 qr.py、账户页"微信小程序"一块 panel_cloud.py）。不联网：云开发的匿名登录和
 云函数 pc 由本机的小服务器冒充，绝不连真正的云端。
 
 - 二维码：版本 1–10 画出来的码，OpenCV 自带的识别器都读得回原文（中文也行）；绑定用的网址里有绑定码
@@ -8,8 +8,8 @@
   没有变化不联网；改过的局、删掉的局、账号变了都再传；连不上、云端拒绝时不算传过，下次再传
 - 在手机上解绑（云端回 not_bound）：这边也改成没绑定，不再传；重新绑定时全部重新传
 - 令牌：登录一次用到过期；令牌失效（401）时重新登录再试一次
-- 设置页：没绑定时"绑定微信"、绑定对话框（5 分钟内再打开用回同一个码；自己画的二维码提醒要在小程序里扫）；
-  绑定了显示时间、上次同步、"立即同步""解绑…"；没回答时在这一栏接着问；
+- 账户页（2026-12-01 从设置页挪过来，设置页不再有这一栏）：没绑定时"绑定微信"、绑定对话框（5 分钟内再打开用回同一个码；自己画的二维码提醒要在小程序里扫）；
+  绑定了显示时间、上次同步、"立即同步""解绑…"；没回答时在这一块接着问；
   解绑时选要不要删云端的数据；看演示数据时不能绑定；没带口令被拒
 
 运行：python tests/test_cloud_sync.py
@@ -334,14 +334,18 @@ def panel_checks(conn):
     fetch = {"X-Evo-Fetch": "1"}
 
     def card():
-        html = " ".join(client.get("/settings").get_data(as_text=True).split())
+        html = " ".join(client.get("/account").get_data(as_text=True).split())
         return html.split('id="cloud"')[1].split("</section>")[0], html
 
     section, html = card()
-    out["设置页：没绑定时有说明和\"绑定微信\"（用户定的说法：随时查看并且分享自己的战绩）"] = (
+    settings = " ".join(client.get("/settings").get_data(as_text=True).split())
+    out["微信小程序在账户页左栏最下面（云备份那块后面、游戏账号那一列前面），设置页没有了（2026-12-01 用户要的）"] = (
+        html.index('id="cloud"') < html.index('id="h-games"') and 'id="cloud"' not in settings
+        and 'id="cloud-bind-btn"' not in settings and 'href="#h-cloud"' not in settings)
+    out["账户页（没登录也有）：没绑定时有说明和\"绑定微信\"（用户定的说法：随时查看并且分享自己的战绩）"] = (
         "在手机上看战绩" in section and 'id="cloud-bind-btn"' in section
         and "绑定后，即可在微信小程序「派圈助手」上随时查看并且分享自己的战绩" in section and 'id="cloud-bind-dialog"' in html)
-    out["只是打开设置页：不联网"] = not Cloud.calls and Cloud.signins == 0
+    out["只是打开账户页：不联网"] = not Cloud.calls and Cloud.signins == 0
 
     panel_cloud._last_bind.update(got=None, until=0.0)
     got = client.post("/cloud/bind", data={"token": token}, headers=fetch).get_json()
@@ -388,19 +392,21 @@ def panel_checks(conn):
     section, _ = card()
     out["上次同步：写传了几局"] = "上次同步：" in section and "传了 1 局" in section and "要不要也传上去" not in section
 
-    out["打开设置页时问一次：还绑着"] = client.post("/cloud/refresh", data={"token": token}, headers=fetch).get_json() == {
+    out["打开账户页时问一次：还绑着"] = client.post("/cloud/refresh", data={"token": token}, headers=fetch).get_json() == {
         "ok": True, "bound": True}
     Cloud.bound = False
     got = client.post("/cloud/refresh", data={"token": token}, headers=fetch).get_json()
-    out["打开设置页时问一次：在手机上解绑了，这边改成没绑定（页面重新打开）"] = (
+    out["打开账户页时问一次：在手机上解绑了，这边改成没绑定（页面重新打开）"] = (
         got == {"ok": True, "bound": False} and not cloud_sync.bound() and "绑定微信" in card()[0])
     Cloud.bound = True
     client.post("/cloud/check", data={"token": token}, headers=fetch)
-    out["设置页（绑定了）：打开时在后台问一次"] = "/cloud/refresh" in card()[1]
+    out["账户页（绑定了）：打开时在后台问一次"] = "/cloud/refresh" in card()[1]
 
     Cloud.calls.clear()
+    got = client.post("/cloud/sync", data={"token": token})
     page = client.post("/cloud/sync", data={"token": token}, follow_redirects=True).get_data(as_text=True)
-    out["立即同步：回到设置页，提示正在同步"] = "正在同步" in page
+    out["立即同步：回到账户页的这一块，提示正在同步"] = (
+        got.headers["Location"].endswith("/account#cloud") and "正在同步" in page and 'id="h-acct"' in page)
 
     unbind_dialog = card()[1].split('id="cloud-unbind-dialog"')[1].split("</dialog>")[0]
     out["解绑对话框：没有\"只解绑、云端留着\"，写明云端的战绩一起删、电脑上的不受影响（2026-11-11 用户决定）"] = (
@@ -426,7 +432,7 @@ def panel_checks(conn):
 
 
 def main():
-    print("云同步（二维码、绑定、上传、重传、删除、连不上、手机上解绑、令牌失效、设置页）")
+    print("云同步（二维码、绑定、上传、重传、删除、连不上、手机上解绑、令牌失效、账户页）")
     server, base = start_server()
     url = cloud_sync.CLOUD_URL
     cloud_sync.CLOUD_URL = base  # 绝不连到真正的云端

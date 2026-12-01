@@ -1,8 +1,8 @@
-"""设置页"微信小程序"一栏（云同步见 cloud_sync.py，方案见 docs/小程序.md）：绑定、绑定前的局要不要传、立即同步、解绑。
+"""账户页"微信小程序"一块（云同步见 cloud_sync.py，方案见 docs/小程序.md）：绑定、绑定前的局要不要传、立即同步、解绑。
 
-页面：panel/templates/_cloud.html（settings.html 里 include）。绑定对话框用脚本：点"绑定微信"→ POST /cloud/bind 拿二维码 →
+页面：panel/templates/_cloud.html（account.html 左栏最下面 include；2026-12-01 以前在设置页"常规"下面）。绑定对话框用脚本：点"绑定微信"→ POST /cloud/bind 拿二维码 →
 每 2 秒 POST /cloud/check 问绑定好了没有 → 绑好后问绑定前记录的局要不要也传（POST /cloud/old）。
-"立即同步""解绑"是普通表单，提交后回到设置页的这一栏。看演示数据时不能绑定（免得把演示数据传上去）。
+"立即同步""解绑"是普通表单，提交后回到账户页的这一块。看演示数据时不能绑定（免得把演示数据传上去）。
 绑定码 5 分钟内重新打开对话框时用回同一个（_bind_code）：云端每给一个码就从码池领走一张小程序码，领空了玩家
 拿到的是 Evo 自己画的二维码，用微信的扫一扫扫它会打开官网的网址（2026-12-01 反馈版 #32：以前那里是 404）。
 """
@@ -17,7 +17,7 @@ import cloud_sync
 import storage
 
 bp = Blueprint("cloud", __name__)
-MINI_NAME = "派圈助手"  # 小程序在微信里的名字（设置页的说明里写），改名时一起改。2026-10-27 起是合作者的小程序（之前是我们自己的 EVO Tracker）
+MINI_NAME = "派圈助手"  # 小程序在微信里的名字（账户页的说明里写），改名时一起改。2026-10-27 起是合作者的小程序（之前是我们自己的 EVO Tracker）
 REUSE_LEFT = 60  # 上一个绑定码还剩这么多秒以上，重新打开对话框时就用回它（剩得太少来不及扫码、点"绑定"）
 _last_bind = {"got": None, "until": 0.0}  # 上一次要到的绑定码（cloud_sync.start_bind 的结果）和它过期的时间；本进程里记着
 
@@ -44,7 +44,7 @@ def _when(text):
 
 
 def view():
-    """设置页这一栏要显示的。"""
+    """账户页这一块要显示的。"""
     s = cloud_sync.status(_db_path())
     last, last_text = s["last"], None
     if last:
@@ -69,7 +69,7 @@ def _wants_json():
 
 
 def _back():
-    return redirect(url_for("settings") + "#cloud")
+    return redirect(url_for("account.page") + "#cloud")
 
 
 def _bind_code():
@@ -112,7 +112,7 @@ def check():
 
 @bp.post("/cloud/refresh")
 def refresh():
-    """打开设置页时在后台问一次还绑没绑定：在手机上解绑了，这一栏要马上改过来。"""
+    """打开账户页时在后台问一次还绑没绑定：在手机上解绑了，这一块要马上改过来。"""
     return jsonify(ok=True, bound=cloud_sync.refresh())
 
 

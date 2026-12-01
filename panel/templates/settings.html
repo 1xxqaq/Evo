@@ -3,14 +3,15 @@
 {% from "_shots.html" import usage_desc, clean_desc, clean_button %}
 {% block title %}设置 · Evo{% endblock %}
 
-{# 设置页（/settings）：常规、提示音、识别、录像、账号、数据与隐私、匿名统计、更新、关于 Evo、支持我 #}
+{# 设置页（/settings）：常规、提示音、识别、录像、数据与隐私、匿名统计、电竞、更新、关于 Evo、支持我
+   （"账号""微信小程序"两栏 2026-12-01 挪到了账户页） #}
 
 {% block content %}
 {# 左边一列分类（2026-11-21 用户要的）：还是一整页，点分类平滑滚到那一栏，滚动时高亮正在看的那一栏；点分类时把侧边栏收起
-   （离开设置页展开回来，见 base.html 的 evoAutoCollapseSide）。只列这一页上真有的栏：小程序、录像有时没有（游戏账号 2026-12-01 挪到了账户页）。
+   （离开设置页展开回来，见 base.html 的 evoAutoCollapseSide）。只列这一页上真有的栏：录像有时没有（游戏账号、微信小程序 2026-12-01 挪到了账户页）。
    录像那一栏要不要显示在 recording_settings() 里算，它会取走只显示一次的提示，所以只调一次，下面的 _settings_recording.html 接着用 #}
 {% set rec_view = recording_settings() %}
-{% set categories = [("h-general", "常规", true), ("h-cloud", "微信小程序", cloud_view is defined), ("h-sounds", "提示音", true),
+{% set categories = [("h-general", "常规", true), ("h-sounds", "提示音", true),
                      ("h-rec", "识别", true), ("h-video", "录像", rec_view.shown),
                      ("h-data", "数据与隐私", true), ("h-stats", "匿名统计", true), ("h-follow", "电竞", true),
                      ("h-update", "更新", true)] %}
@@ -127,9 +128,7 @@
       </div>
     </section>
 
-    {# 微信小程序（_cloud.html、panel_cloud.py）：放在"常规"下面（2026-11-13 用户要求，以前在"数据与隐私"下面）。
-       这两个文件不在 GitHub 上（只在开发者电脑上，0.5.0 起打进安装包），没有就不显示 #}
-    {% if cloud_view is defined %}{% include "_cloud.html" %}{% endif %}
+    {# 微信小程序一栏 2026-12-01 挪到了账户页左栏最下面（用户要的；account.html） #}
 
     {# 提示音（sounds.py，什么时候响见 live_collect.SoundCues）：开关、声音包（三声一起换）、音量、每一声的"试听"（不管开关；
        脚本提交，不刷新页面）。选"自己的文件"时每一声还能"选择文件…"（窗口先转成 WAV，见下面的脚本）、"恢复默认" #}

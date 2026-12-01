@@ -59,8 +59,8 @@ import telemetry
 import update_check
 import updater
 import paths
-try:  # 设置页"微信小程序"一栏。打包时可以去掉它（tools/evo.spec 的 WITH_CLOUD，小程序上线前的 0.4.x 就是这样）
-    import panel_cloud  # ：没有就不显示这一栏
+try:  # 账户页"微信小程序"一块（2026-12-01 以前在设置页）。打包时可以去掉它（tools/evo.spec 的 WITH_CLOUD，小程序上线前的 0.4.x 就是这样）
+    import panel_cloud  # ：没有就不显示这一块
 except ImportError:
     panel_cloud = None
 from paths import CAPTURES_DIR, CONFIG_DIR, PANEL_DIR, data_absolute
@@ -247,7 +247,7 @@ app.secret_key = secrets.token_hex(16)  # 每次启动随机生成，用于页�
 app.config["TOKEN"] = secrets.token_urlsafe(16)  # 修改、删除时要带上的口令
 app.config["DB"] = storage.DB_PATH
 if panel_cloud is not None:
-    app.register_blueprint(panel_cloud.bp)  # 设置页"微信小程序"：绑定、解绑、立即同步（panel_cloud.py）
+    app.register_blueprint(panel_cloud.bp)  # 账户页"微信小程序"：绑定、解绑、立即同步（panel_cloud.py）
 app.register_blueprint(panel_seasons.bp)  # "赛季"页面：录入历史赛季数据（panel_seasons.py）
 app.register_blueprint(panel_account.bp)  # 账户页：Evo 账户、云备份、游戏账号、换头像（panel_account.py；从侧边栏的账户块进）
 app.register_blueprint(panel_esports.bp)  # "电竞"页面：赛事列表，从这里进看直播页（panel_esports.py）

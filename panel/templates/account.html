@@ -101,6 +101,10 @@
       </div>
     </section>
     {% endif %}
+
+    {# 微信小程序（_cloud.html、panel_cloud.py；2026-12-01 用户要的，从设置页"常规"下面挪过来）：放在左栏最下面，跟云备份挨着。
+       绑定微信不用登录，没登录也显示；打包时去掉了 panel_cloud 就没有这一块 #}
+    {% if cloud_view is defined %}{% include "_cloud.html" %}{% endif %}
   </div>
 
   <div class="acct-col">

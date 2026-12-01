@@ -1,8 +1,8 @@
-{# 微信小程序（云同步 cloud_sync.py，路由 panel_cloud.py，方案见 docs/小程序.md）：绑定以后每局战绩同步到云端，
+{# 微信小程序（账户页左栏最下面；云同步 cloud_sync.py，路由 panel_cloud.py，方案见 docs/小程序.md）：绑定以后每局战绩同步到云端，
    在微信小程序里看。没绑定：说明 + "绑定微信"（对话框里显示二维码，5 分钟内有效，每 2 秒问一次绑定好了没有；
    绑好后问绑定前记录的局要不要也传，2026-10-24 用户决定要问）。绑定了：绑定时间、上次同步、"立即同步"、"解绑…"
    （确认一次，云端的数据一起删：2026-11-11 用户决定，原来"只解绑、云端留着"的数据手机上看不到也删不掉）。
-   看演示数据时不能绑定 #}
+   看演示数据时不能绑定。2026-12-01 以前在设置页"常规"下面，用户要求挪到账户页 #}
 {% set cloud = cloud_view() %}
 <section class="card settings-card" id="cloud" aria-labelledby="h-cloud">
   <h2 id="h-cloud">微信小程序</h2>
@@ -83,7 +83,7 @@
     </div>
     <div data-step="old" hidden>
       <p class="cloud-ok">绑定成功</p>
-      <p class="dialog-desc">绑定前记录的 <span class="num" id="cloud-old-count"></span> 局要不要也传上去？回答之前只传绑定以后的对局，以后也可以在这一栏回答。</p>
+      <p class="dialog-desc">绑定前记录的 <span class="num" id="cloud-old-count"></span> 局要不要也传上去？回答之前只传绑定以后的对局，以后也可以在账户页的这一块回答。</p>
     </div>
     <div data-step="done" hidden>
       <p class="cloud-ok">绑定成功</p>
@@ -130,7 +130,7 @@
 
     var unbindBtn = document.getElementById("cloud-unbind-btn");
     if (unbindBtn) {
-      // 打开设置页时问一次云端：在手机上解绑了，就重新打开页面，这一栏显示"没绑定"
+      // 打开账户页时问一次云端：在手机上解绑了，就重新打开页面，这一块显示"没绑定"
       post("{{ url_for('cloud.refresh') }}").then(function (s) { if (s.bound === false) location.reload(); }).catch(function () {});
       var unbindDialog = document.getElementById("cloud-unbind-dialog");
       unbindBtn.addEventListener("click", function () { unbindDialog.showModal(); });
@@ -242,7 +242,7 @@
     });
     dialog.addEventListener("close", function () {
       stop();
-      if (bound) location.reload();  // 绑定成功：重新打开页面，这一栏显示"已绑定"
+      if (bound) location.reload();  // 绑定成功：重新打开页面，这一块显示"已绑定"
     });
     closeBtn.addEventListener("click", function () { dialog.close(); });
     dialog.querySelector('[data-cloud-action="retry"]').addEventListener("click", start);

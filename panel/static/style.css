@@ -896,7 +896,7 @@ table.stats-table { width: 100%; border-collapse: collapse; }
 .support-qr { display: block; align-self: center; width: 276px; max-width: 100%; height: auto; max-height: calc(100vh - 160px);
   object-fit: contain; border-radius: 12px; }
 
-/* 设置页"微信小程序"（_cloud.html）：绑定了时名字后面一个绿点；绑定对话框里的二维码总是白底黑块（扫码要），深色主题也一样 */
+/* 账户页"微信小程序"（_cloud.html，2026-12-01 从设置页挪过来）：绑定了时名字后面一个绿点；绑定对话框里的二维码总是白底黑块（扫码要），深色主题也一样 */
 .cloud-on { display: inline-block; width: 8px; height: 8px; margin-left: 8px; border-radius: 50%; background: var(--good); vertical-align: middle; }
 .dialog.cloud-dialog { width: min(420px, calc(100vw - 32px)); }
 .cloud-body { display: flex; flex-direction: column; gap: 16px; padding: 24px; }

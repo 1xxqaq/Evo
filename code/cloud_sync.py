@@ -3,8 +3,8 @@
 
 - 身份：云开发的匿名登录。第一次绑定时随机生成一个设备编号（存在设置里），同一个编号永远是同一个匿名用户，
   云端按它认电脑（云函数 miniprogram/cloud/pc）。Evo 里不放任何密钥
-- 绑定：设置页点"绑定微信"→ 云端给一个绑定码（5 分钟内有效）→ Evo 画成二维码（qr.py）→ 小程序里"扫码绑定"。
-  设置页每 2 秒问一次绑定好了没有（check_bind）；绑好后问一次绑定前记录的局要不要也传（choose_old，用户决定要问）
+- 绑定：账户页点"绑定微信"→ 云端给一个绑定码（5 分钟内有效）→ Evo 画成二维码（qr.py）→ 小程序里"扫码绑定"。
+  账户页每 2 秒问一次绑定好了没有（check_bind）；绑好后问一次绑定前记录的局要不要也传（choose_old，用户决定要问）
 - 上传：托盘程序启动 1 分钟（开机自启 3 分钟）后一次，之后每 2 分钟看一次（start）；只传没传过、或传过以后又变了的
   （大厅校准、在战绩页修正、合并账号），电脑上删掉的局云端也删。传过的摘要记在 data/cloud_sent.json。
   记录子进程不联网，不影响游戏；一局只有几 KB
@@ -12,7 +12,7 @@
   2026-11-15 起每局还带自己每把武器拿在手上几秒（weapons，和匿名统计、数据页"最常用武器"一样只算第一次拿到武器
   1 分钟以后的；小程序首页「最常用武器」用）。没记下武器的局（0.4.0 以前）不带这一项，传过的这些局摘要不变、不重传。
   不传截图、各来源的原始读数（readings）、日志、设置
-- 解绑：设置页或小程序里都能解绑，解绑就删掉这台电脑传到云端的数据（2026-11-11 用户决定；原来每次问删不删，
+- 解绑：账户页或小程序里都能解绑，解绑就删掉这台电脑传到云端的数据（2026-11-11 用户决定；原来每次问删不删，
   "只解绑、云端留着"的数据手机上看不到、也删不掉，玩家以为全没了）。在手机上解绑后，下次上传时云端回
   not_bound，Evo 这边也改成没绑定
 
@@ -21,7 +21,7 @@
 - cloud_bound：True 绑定了；cloud_bound_at：绑定的时间
 - cloud_from：绑定时最新的局号、大厅读数编号（{"match", "reading"}），之前的算"绑定前记录的"
 - cloud_old：绑定前记录的要不要传（True / False；None = 还没回答，先只传绑定以后的）
-- cloud_last：上次上传的时间和结果（设置页显示）
+- cloud_last：上次上传的时间和结果（账户页显示）
 
 测试时把 CLOUD_URL 换成本机的测试地址（或者设环境变量 EVO_CLOUD_URL）：tests/test_cloud_sync.py。
 用法：python code/cloud_sync.py   → 打印绑定状态和一局要传的内容（不联网）
@@ -69,7 +69,7 @@ MATE_FIELDS = ("slot", "name", "player_id", "legend", "kills", "assists", "knock
 MATCH_FIELDS = ("match_id", "started_at", "ended_at", "player_name", "mode", "map", "legend", "placement",
                 "squad_kills", "kills", "assists", "knockdowns", "participation", "damage", "survival_time", "revives",
                 "respawns", "rp_delta", "rp_source", "rank_tier", "rank_division", "rank_progress", "app_version")
-_lock = threading.Lock()  # 托盘的定时上传和设置页的按钮可能同时来，一次只让一个传
+_lock = threading.Lock()  # 托盘的定时上传和账户页的按钮可能同时来，一次只让一个传
 _token = {"value": None, "expires": 0.0, "device": None}  # 匿名登录拿到的令牌（2 小时有效），本进程里记着
 _hello = {"at": 0.0}  # 上次问云端绑没绑定的时间（本进程里记着）
 
@@ -112,7 +112,7 @@ def old_count(db_path=DB_PATH):
 
 
 def status(db_path=DB_PATH):
-    """设置页显示的：绑定了没有、什么时候绑定的、绑定前的局要不要传（还没回答时有几局）、上次上传。"""
+    """账户页显示的：绑定了没有、什么时候绑定的、绑定前的局要不要传（还没回答时有几局）、上次上传。"""
     on = bound()
     old = app_settings.get(OLD_KEY)
     return {"bound": on, "bound_at": app_settings.get(BOUND_AT_KEY) if on else None,
@@ -287,7 +287,7 @@ def call(action, **body):
     return reply
 
 
-# ---------- 绑定、解绑（设置页） ----------
+# ---------- 绑定、解绑（账户页） ----------
 
 def start_bind():
     """要一个绑定码。云端的码池里有小程序码就用它（image：PNG 的 base64，用微信扫一扫直接打开小程序的绑定页；
@@ -306,7 +306,7 @@ def start_bind():
 
 
 def check_bind(db_path=DB_PATH):
-    """问云端绑定好了没有（设置页显示二维码时每 2 秒一次）。刚绑好时记下绑定前最新的局号，回 old_count（绑定前记录的局数）。"""
+    """问云端绑定好了没有（账户页显示二维码时每 2 秒一次）。刚绑好时记下绑定前最新的局号，回 old_count（绑定前记录的局数）。"""
     reply = call("hello")
     if not reply.get("bound"):
         return {"bound": False}
@@ -327,7 +327,7 @@ def check_bind(db_path=DB_PATH):
 
 
 def refresh():
-    """问云端还绑没绑定（设置页打开时、托盘程序没东西传时每 30 分钟）。在手机上解绑了就改成没绑定，回 False；
+    """问云端还绑没绑定（账户页打开时、托盘程序没东西传时每 30 分钟）。在手机上解绑了就改成没绑定，回 False；
     还绑着回 True；没绑定、连不上回 None（连不上时保持原样）。"""
     if not bound():
         return None
@@ -416,7 +416,7 @@ def sync(db_path=DB_PATH):
 
 
 def sync_in_background(db_path=DB_PATH):
-    """设置页的按钮（如"立即同步"、刚回答了要不要传绑定前的局）：在后台传一次，页面不用等。"""
+    """账户页的按钮（如"立即同步"、刚回答了要不要传绑定前的局）：在后台传一次，页面不用等。"""
     threading.Thread(target=sync, args=(db_path,), name="cloud-sync-now", daemon=True).start()
 
 
