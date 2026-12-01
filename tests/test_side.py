@@ -1,6 +1,6 @@
 """Evo 窗口左边的侧边栏（_side.html、base.html，2026-11-19 用户要求，代替原来顶部那一行）。不用截图，不开浏览器（Flask 自带的测试客户端）。
 
-- 每一页都有侧边栏：EVO 标志、导航（总览、战绩、数据、赛季、赛事、反馈、设置，"反馈""设置"推到最下面）、「Evo 占用」、展开 / 收起按钮
+- 每一页都有侧边栏：EVO 标志、导航（总览、战绩、录像（2026-12-01 起常驻）、数据、赛季、赛事、反馈、设置，"反馈""设置"推到最下面）、「Evo 占用」、展开 / 收起按钮
 - 导航每一项有图标和文字；这一页的那一项写着 aria-current，垫着底色（nav-pill）
 - 从别的页面点过来：底色带着"从第几项过来"，脚本按实际位置量出滑多远；同一页里的操作不滑
 - 主题按钮两个（展开时在标志右边、收起时在最下面），都能切换；展开 / 收起按钮控制侧边栏
@@ -25,7 +25,7 @@ import storage
 
 ROOT = Path(__file__).resolve().parent.parent
 FOLDER = Path(tempfile.mkdtemp(prefix="evo-side-", dir=storage.DB_PATH.parent.parent))
-PAGES = {"/": "总览", "/matches": "战绩", "/stats": "数据", "/seasons": "赛季", "/esports": "电竞", "/feedback": "反馈",
+PAGES = {"/": "总览", "/matches": "战绩", "/recordings": "录像", "/stats": "数据", "/seasons": "赛季", "/esports": "电竞", "/feedback": "反馈",
          "/settings": "设置"}
 
 
@@ -55,7 +55,7 @@ def main():
         for s in sides.values())
     nav = re.findall(r'<nav class="nav".*?</nav>', sides["/"], re.S)[0]
     links = re.findall(r"<a .*?</a>", nav, re.S)
-    out["导航：总览、战绩、数据、赛季、赛事、反馈、设置，每一项一个图标"] = (
+    out["导航：总览、战绩、录像（常驻）、数据、赛季、电竞、反馈、设置，每一项一个图标"] = (
         text(nav).split() == list(PAGES.values()) and all('class="nav-icon"' in a for a in links))
     out["\"反馈\"\"设置\"推到最下面：\"反馈\"上有 nav-end，只有它（2026-11-30 加的反馈）"] = (
         [text(a) for a in links if "nav-end" in a] == ["反馈"])
@@ -67,8 +67,8 @@ def main():
 
     came = client.get("/", headers={"Referer": "http://localhost/settings"}).get_data(as_text=True)
     same = client.get("/", headers={"Referer": "http://localhost/"}).get_data(as_text=True)
-    out["从设置页点过来：底色从下面第 6 项滑过来（脚本量距离）；同一页里不滑"] = (
-        re.search(r'class="nav-pill slide" data-shift="6"', came) is not None
+    out["从设置页点过来：底色从下面第 7 项滑过来（脚本量距离；录像常驻以后多了一项）；同一页里不滑"] = (
+        re.search(r'class="nav-pill slide" data-shift="7"', came) is not None
         and "nav-pill slide" not in same and "offsetTop" in came)
 
     home = pages["/"]
