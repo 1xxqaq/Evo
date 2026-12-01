@@ -5,7 +5,7 @@
 {% from "_range.html" import range_seg, range_empty_text with context %}
 {% block title %}总览 · Evo{% endblock %}
 
-{# 总览页（/）：段位卡片和 RP 走势、统计数字、猎杀线、地图轮换、最近对局、六维图、传奇表现、关注我 #}
+{# 总览页（/）：段位卡片和 RP 走势、统计数字、地图轮换、最近对局、猎杀线、关注我、六维图、传奇表现 #}
 
 {% macro follow_card() %}
 {# 关注我：开发者的 B 站、小黑盒主页、Evo 官网和 Oopz 频道（2026-11-21 用户要求加；有对局时在左边一列"最近对局"下面，2026-10-28 用户要求：放在下面全宽会凸出来；没有对局时在提示下面）。target="_blank" 交给系统浏览器打开（和设置页"意见反馈"一样），Evo 自己不联网。
@@ -76,8 +76,8 @@
 <div class="card empty-card">
   Evo 当前还没有任何对局记录。
 </div>
-{% if predator %}{% with error=None %}{% include "_predator.html" %}{% endwith %}{% endif %}
 {% if maps %}{% with error=None %}{% include "_maps.html" %}{% endwith %}{% endif %}
+{% if predator %}{% with error=None %}{% include "_predator.html" %}{% endwith %}{% endif %}
 {{ follow_card() }}
 {% else %}
 
@@ -159,9 +159,9 @@
 </div>
 
 <div class="ov-bottom">
-  {# 左边一列：猎杀线（钻石以上的账号默认出现、先问一句；predator_line.py）、地图轮换（还没问过时只问一句；不要了就没有）、最近对局、关注我 #}
+  {# 左边一列：地图轮换（还没问过时只问一句；不要了就没有）、最近对局、猎杀线（钻石以上的账号默认出现、先问一句；predator_line.py；
+     2026-12-01 用户要的：放在"最近对局"和下面放链接的"关注我"中间）、关注我 #}
   <div class="ov-main">
-  {% if predator %}{% with error=None %}{% include "_predator.html" %}{% endwith %}{% endif %}
   {% if maps %}{% with error=None %}{% include "_maps.html" %}{% endwith %}{% endif %}
 
   <section class="card list-card" aria-label="最近对局">
@@ -191,6 +191,7 @@
     </ul>
     {% endif %}
   </section>
+  {% if predator %}{% with error=None %}{% include "_predator.html" %}{% endwith %}{% endif %}
   {{ follow_card() }}
   </div>
 

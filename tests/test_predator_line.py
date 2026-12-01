@@ -124,8 +124,9 @@ def checks():
         reply.status_code == 302 and reply.headers["Location"].endswith("/") and predator_line.enabled()
         and 'data-fetch="1"' in card(first) and "正在获取…" in card(first) and "/predator/refresh" in first
         and not Handler.requests)
-    out["卡片在左边一列最上面（\"当前地图\"、\"最近对局\"上面）"] = (
-        re.search(r'<div class="ov-main">\s*<section class="card predator-card".*?aria-label="最近对局"', first, re.S) is not None)
+    out["卡片在左边一列\"最近对局\"下面、放链接的\"关注我\"上面（用户 2026-12-01 定的）"] = (
+        re.search(r'<div class="ov-main">.*?aria-label="最近对局".*?<section class="card predator-card".*?aria-label="关注我', first, re.S)
+        is not None)
     out["卡片上没有跳到别的网站的链接"] = "apexlegendsstatus.com" not in card(first) and "<a " not in card(first)
     out["打开以后：白金的账号也显示（在设置页打开就是给没到钻石的人用的）"] = (
         "predator-card" in overview(make_db("predator-plat.db", [("Me", "白金", "I", 300)])))
