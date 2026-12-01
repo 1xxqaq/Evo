@@ -29,6 +29,9 @@ PROJECT = source_run.PROJECT_DIR
 def redirect_checks(folder):
     """use_installed_data()：什么时候改、改成什么。"""
     installed = folder / "Evo Tracker Data"
+    # 真建出来：记下的文件夹不在时，source_run 会改读 %LOCALAPPDATA%\Evo\data_location.txt（0.7.7 起每次打开 Evo 都写），
+    # 装过 Evo 的电脑上那里指向真的数据文件夹，测试就看错了（2026-12-01 查出来的）
+    installed.mkdir(parents=True, exist_ok=True)
     pointer, empty, missing = folder / "pointer.txt", folder / "empty.txt", folder / "missing.txt"
     pointer.write_text(f"{installed}\n", encoding="utf-8")
     empty.write_text("\n", encoding="utf-8")
@@ -80,6 +83,7 @@ def probe(environ):
 def paths_checks(folder):
     """改了以后各个路径在哪里。"""
     installed = folder / "Evo Tracker Data"
+    installed.mkdir(parents=True, exist_ok=True)  # 同上：不建的话会改读本机的 data_location.txt
     env = {}
     source_run.use_installed_data(env, _pointer(folder, installed))
     on = probe(env)
