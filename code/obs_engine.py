@@ -391,6 +391,89 @@ def adapters():
     return out
 
 
+class PROPERTYKEY(ctypes.Structure):
+    _fields_ = [("fmtid", ctypes.c_byte * 16), ("pid", wt.DWORD)]
+
+
+def _guid(text):
+    return (ctypes.c_byte * 16).from_buffer_copy(uuid.UUID(text).bytes_le)
+
+
+def playback_devices():
+    """正在用的播放设备 [{"id": 设备 ID（OBS 的 wasapi_output_capture 的 device_id 就是它）, "name": 名字,
+    "default": 是不是 Windows 默认的}]，按 Windows 列的顺序。只读 Windows 的音频设备列表（MMDevice 接口），不录、不改；
+    设置页列给玩家选、开录时核对选的还在不在（2026-12-02）。只在本机用，不进匿名统计。出错返回 []（或读到的那几个）。"""
+    ole32 = ctypes.WinDLL("ole32")
+    hr = ole32.CoInitializeEx(None, 2)  # COINIT_APARTMENTTHREADED；已经初始化过（别的模式）也照样往下做
+    out, enum = [], ctypes.c_void_p()
+    try:
+        if ole32.CoCreateInstance(ctypes.byref(_guid("BCDE0395-E52F-467C-8E3D-C4579291692E")), None, 1,  # MMDeviceEnumerator
+                                  ctypes.byref(_guid("A95664D2-9614-4F35-A746-DE8DB63617E6")), ctypes.byref(enum)) != 0:
+            return out
+        default_id = None
+        device = ctypes.c_void_p()
+        try:  # IMMDeviceEnumerator::GetDefaultAudioEndpoint(eRender, eConsole)
+            _com(enum, 4, 0, 0, ctypes.byref(device), argtypes=(ctypes.c_int, ctypes.c_int, ctypes.POINTER(ctypes.c_void_p)))
+            default_id = _device_id(ole32, device)
+        except OSError:
+            pass
+        finally:
+            _release(device)
+        found = ctypes.c_void_p()  # EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE)
+        _com(enum, 3, 0, 1, ctypes.byref(found), argtypes=(ctypes.c_int, wt.DWORD, ctypes.POINTER(ctypes.c_void_p)))
+        try:
+            count = wt.UINT()
+            _com(found, 3, ctypes.byref(count), argtypes=(ctypes.POINTER(wt.UINT),))
+            for i in range(count.value):
+                device = ctypes.c_void_p()
+                _com(found, 4, i, ctypes.byref(device), argtypes=(wt.UINT, ctypes.POINTER(ctypes.c_void_p)))
+                try:
+                    did = _device_id(ole32, device)
+                    out.append({"id": did, "name": _device_name(ole32, device) or did, "default": did == default_id})
+                finally:
+                    _release(device)
+        finally:
+            _release(found)
+    except OSError:
+        pass
+    finally:
+        _release(enum)
+        if hr in (0, 1):  # S_OK、S_FALSE：这一次初始化了，要配一次
+            ole32.CoUninitialize()
+    return out
+
+
+def _device_id(ole32, device):
+    """IMMDevice::GetId（虚表第 5 个）。"""
+    text = ctypes.c_void_p()
+    _com(device, 5, ctypes.byref(text), argtypes=(ctypes.POINTER(ctypes.c_void_p),))
+    try:
+        return ctypes.wstring_at(text.value)
+    finally:
+        ole32.CoTaskMemFree(text)
+
+
+def _device_name(ole32, device):
+    """设备的名字（PKEY_Device_FriendlyName，"耳机 (HyperX Cloud III)" 这样），读不出返回 ""。"""
+    store = ctypes.c_void_p()
+    try:  # IMMDevice::OpenPropertyStore(STGM_READ)
+        _com(device, 4, 0, ctypes.byref(store), argtypes=(wt.DWORD, ctypes.POINTER(ctypes.c_void_p)))
+    except OSError:
+        return ""
+    value = (ctypes.c_byte * 24)()  # PROPVARIANT
+    key = PROPERTYKEY(_guid("A45C254E-DF1C-4EFD-8020-67D146A850E0"), 14)
+    try:  # IPropertyStore::GetValue
+        _com(store, 5, ctypes.byref(key), ctypes.byref(value), argtypes=(ctypes.POINTER(PROPERTYKEY), ctypes.c_void_p))
+        if ctypes.c_ushort.from_buffer(value).value == 31:  # VT_LPWSTR
+            return ctypes.wstring_at(ctypes.c_void_p.from_buffer(value, 8).value)
+        return ""
+    except OSError:
+        return ""
+    finally:
+        ole32.PropVariantClear(ctypes.byref(value))
+        _release(store)
+
+
 def monitor_of(hwnd=None):
     """窗口在哪块显示器上（HMONITOR）；hwnd 是 None 时是主显示器。"""
     if hwnd:
@@ -525,7 +608,8 @@ def make_plan(rules, options, encoder, capture, rec_dir):
     sound = None
     if options.audio and rules.get("audio", True):
         if options.audio_source == "system":
-            sound = ("system", {"kind": "wasapi_output_capture", "name": GAME_AUDIO, "settings": {"device_id": "default"}})
+            sound = ("system", {"kind": "wasapi_output_capture", "name": GAME_AUDIO,  # 设置里选的播放设备（没选是默认）
+                                "settings": {"device_id": options.audio_device or "default"}})
         elif capture.get("spec"):
             sound = ("game", {"kind": "wasapi_process_output_capture", "name": GAME_AUDIO,
                               "settings": {"window": capture["spec"], "priority": 2}})
@@ -768,6 +852,7 @@ class EmbeddedRecording(obs_control.ObsRecording):
             self.log(f"录像：这台电脑编不了 {opts.codec}，改用 {codec}")
             opts.codec = codec
         capture = self._capture(apex_pid)
+        self._check_device(opts)
         self.rec_dir.mkdir(parents=True, exist_ok=True)
         self.plan = make_plan(self.rules, opts, encoder, capture, self.rec_dir)
         self.encoder, self.capture_mode = encoder, capture["mode"]
@@ -810,6 +895,17 @@ class EmbeddedRecording(obs_control.ObsRecording):
             text = focus_text(status)
             if text:
                 self.log(text)
+
+    def _check_device(self, opts):
+        """录电脑上所有的声音、设置里选了播放设备：现在没连着（耳机拔了）就这一局录 Windows 默认的，日志里说一句。
+        读不出设备列表（[]）时照设置的录。"""
+        if not (opts.audio and opts.audio_source == "system" and opts.audio_device):
+            return
+        ids = {d["id"] for d in playback_devices()}
+        if ids and opts.audio_device not in ids:
+            self.log(f"录像：设置里选的播放设备（{opts.audio_device_name or opts.audio_device}）现在没连着，"
+                     "这一局录 Windows 默认的播放设备")
+            opts.audio_device = opts.audio_device_name = ""
 
     def _ask(self, command, timeout=2.0):
         return pipe_request(self.pipe, command, timeout)
@@ -884,7 +980,8 @@ class EmbeddedRecording(obs_control.ObsRecording):
     def start_text(self, fps):
         where = "只抓游戏窗口" if self.capture_mode == "window" else "整个主显示器"
         bf = self.plan["encoder_settings"].get("bf")
-        sounds = "和".join(TRACK_NAMES.get(t, t) for t in self.plan["audio_tracks"] if t != "mix")
+        device = f"（{self.options.audio_device_name or self.options.audio_device}）" if self.options.audio_device else ""
+        sounds = "和".join(TRACK_NAMES.get(t, t) + (device if t == "system" else "") for t in self.plan["audio_tracks"] if t != "mix")
         gpu = f"显卡 {self.gpu}，" if self.gpu else ""
         return (f"录像：开始（内置 OBS {self.version}，{where}，{self.size[0]}×{self.size[1]} {fps:g} 帧，{self.encoder}，{gpu}"
                 f"{self.plan['bitrate'] / 1e6:.0f} Mbps，{f'B 帧 {bf}' if bf else '不开 B 帧'}{'，录' + sounds if sounds else ''}）")

@@ -406,8 +406,9 @@ def main():
         shutil.rmtree(panel_recordings.folder(), ignore_errors=True)
         for key in ("recording_enabled", panel_recordings.CHECK_KEY, "recording_size", "recording_fps",
                     "recording_quality", "recording_kbps", "recording_codec", "recording_limit_gb", "recording_audio_source", "recording_mic",
-                    "recording_mic_volume", "recording_mode", "recording_highlights"):
+                    "recording_mic_volume", "recording_mode", "recording_highlights", "recording_audio_device"):
             app_settings.set_value(key, None)
+        panel_recordings.PLAYBACK_DEVICES = None
 
 
 def section(raw):
@@ -719,10 +720,41 @@ def settings_checks(client, token, base):
             and len(mic_switch) == 1 and 'aria-checked="false"' in mic_switch[0]
             and 'id="rec-mic-volume" name="volume" min="0" max="200"' in box and 'value="100"' in box
             and 'id="rec-mic-test"' in box)
+        # 录哪个播放设备（2026-12-02 用户要的）：假装这台电脑上有三个（NGENUITY 把游戏、语音分开，最后混好的是耳机本身）
+        devices = [{"id": "{dev-spatial}", "name": "NGENUITY - 8 Channel Spatial", "default": True},
+                   {"id": "{dev-chat}", "name": "NGENUITY - Chat", "default": False},
+                   {"id": "{dev-headset}", "name": "耳机 (HyperX Cloud III)", "default": False}]
+        panel_recordings.PLAYBACK_DEVICES = lambda: list(devices)
+        game_box = section(client.get("/settings").get_data(as_text=True))  # 只录 Apex 的声音时这一行藏着
         box, said = note(client, "/settings/recording/quality", {**good, "audio_source": "system"}, token)
         out[f"选电脑上所有的声音：存下，页面上选着（{said}）"] = (
             said.startswith("status:保存了") and app_settings.get("recording_audio_source") == "system"
             and '<option value="system" selected>电脑上所有的声音' in box)
+        row = re.findall(r'<div class="setting" id="rec-device-row"[^>]*>.*?</select>', box, re.S)
+        row = row[0] if row else ""
+        names = re.findall(r'<option value="[^"]*"[^>]*>([^<]*)</option>', row)
+        out[f"电脑上所有的声音：下面有'录哪个播放设备'（没藏），默认 Windows 默认、写着现在是哪个，列出正在用的（{names}），"
+            f"下面写着建议选和游戏、语音软件一样的输出设备"] = (
+            bool(row) and 'id="rec-device-row" hidden' not in box
+            and names == ["Windows 默认（现在是：NGENUITY - 8 Channel Spatial）", "NGENUITY - 8 Channel Spatial",
+                          "NGENUITY - Chat", "耳机 (HyperX Cloud III)"]
+            and '<option value="" selected>' in row and "建议选择和你的游戏、语音软件一样的输出设备" in row
+            and 'id="rec-device-row" hidden' in game_box)
+        box, said = note(client, "/settings/recording/quality", {**good, "audio_source": "system", "audio_device": "{dev-headset}"}, token)
+        out[f"选耳机本身：存下设备 ID 和名字，页面上选着（{said}）"] = (
+            said.startswith("status:保存了")
+            and app_settings.get("recording_audio_device") == {"id": "{dev-headset}", "name": "耳机 (HyperX Cloud III)"}
+            and '<option value="{dev-headset}" selected>耳机 (HyperX Cloud III)</option>' in box)
+        _, said = note(client, "/settings/recording/quality", {**good, "audio_source": "system", "audio_device": "{nope}"}, token)
+        out[f"列表里没有的设备不保存（{said}）"] = (
+            said.startswith("alert:没保存") and app_settings.get("recording_audio_device", {}).get("id") == "{dev-headset}")
+        devices.pop()  # 耳机拔了
+        box = section(client.get("/settings").get_data(as_text=True))
+        out["选过的设备没连着：照样列出来、选着，写着录的时候用 Windows 默认（设置没丢）"] = (
+            '<option value="{dev-headset}" selected>耳机 (HyperX Cloud III)（没连着，录的时候用 Windows 默认）</option>' in box)
+        _, said = note(client, "/settings/recording/quality", {**good, "audio_source": "system", "audio_device": ""}, token)
+        out[f"改回 Windows 默认：设置里不再记设备（{said}）"] = (
+            said.startswith("status:保存了") and app_settings.get("recording_audio_device") is None)
         _, said = note(client, "/settings/recording/quality", {**good, "audio_source": "everything"}, token)
         out["声音乱填的不保存"] = said.startswith("alert:没保存") and app_settings.get("recording_audio_source") == "system"
         box, said = note(client, "/settings/recording/mic", {"on": "1"}, token)

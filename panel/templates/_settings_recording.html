@@ -197,6 +197,19 @@
         {% for one in rec.audio_sources %}<option value="{{ one.value }}" {{ 'selected' if one.value == rec.current.audio_source }}>{{ one.name }}</option>{% endfor %}
       </select>
     </div>
+    {# 录哪个播放设备（2026-12-02 用户要的）：只在"电脑上所有的声音"时显示（页面脚本跟着声音那一项藏、显示），
+       和画质一起保存；下面那句是用户选的说法 #}
+    {% if rec.devices %}
+    <div class="setting" id="rec-device-row" {{ 'hidden' if rec.current.audio_source != 'system' }}>
+      <div class="setting-text">
+        <label class="setting-name" for="rec-device">录哪个播放设备</label>
+        <div class="setting-desc" id="rec-device-hint">{{ rec.device_hint }}</div>
+      </div>
+      <select id="rec-device" name="audio_device" aria-describedby="rec-device-hint">
+        {% for one in rec.devices %}<option value="{{ one.value }}" {{ 'selected' if one.selected }}>{{ one.name }}</option>{% endfor %}
+      </select>
+    </div>
+    {% endif %}
     <div class="setting">
       <div class="setting-text">
         <div class="setting-desc" id="rec-estimate" aria-live="polite">{{ rec.estimate or '' }}</div>
@@ -378,11 +391,13 @@
       if (!form) return;
       var table = JSON.parse(form.dataset.estimates || "{}"), out = document.getElementById("rec-estimate");
       var labels = JSON.parse(form.dataset.qualityLabels || "{}"), kbpsRow = document.getElementById("rec-kbps-row");
+      var deviceRow = document.getElementById("rec-device-row");  // 录哪个播放设备：只在"电脑上所有的声音"时显示
       form.addEventListener("change", function () {
         var f = form.elements, custom = f.quality.value === "custom";
         var names = labels[[f.size.value, f.fps.value, f.codec.value].join("|")] || {};
         Array.prototype.forEach.call(f.quality.options, function (o) { if (names[o.value]) o.textContent = names[o.value]; });
         if (kbpsRow) kbpsRow.hidden = !custom;
+        if (deviceRow && f.audio_source) deviceRow.hidden = f.audio_source.value !== "system";
         var text = table[custom ? "custom|" + f.kbps.value : [f.size.value, f.fps.value, f.quality.value, f.codec.value].join("|")];
         if (text) out.textContent = text;
       });

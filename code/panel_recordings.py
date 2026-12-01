@@ -104,6 +104,9 @@ QUALITY_NAMES = {"best": "很高", "high": "高", "standard": "标准（推荐�
 CODEC_NAMES = {"h264": "H.264", "av1": "AV1"}
 CODEC_NEEDS = {"av1": "（要 RTX 40、RX 7000、Intel Arc 及以后的显卡）"}  # 显卡编不了时写在原因后面
 AUDIO_SOURCE_NAMES = {"game": "只录 Apex 的声音", "system": "电脑上所有的声音"}  # 2026-11-21 用户定的两档
+# 电脑上所有的声音录哪个播放设备（2026-12-02 用户要的）：下面那句是用户改定的说法
+DEVICE_HINT = "建议选择和你的游戏、语音软件一样的输出设备"
+PLAYBACK_DEVICES = None  # 测试用：换掉列播放设备（默认 obs_engine.playback_devices）
 MIC_TEST_SECONDS = 5  # 测试麦克风录几秒（2026-11-21 用户要的，像 Zoom 那样：录一段、按滑块的音量放给自己听）
 MIC_TEST_DIR = Path(tempfile.gettempdir())  # 测试录音只放临时文件夹：每次一个新文件（上一段可能还被播放占着，Windows 删不掉），
 # 旧的能删就删，面板关掉时再删一遍
@@ -765,6 +768,7 @@ def settings_view():
                     "why": f"这台电脑的显卡编不了 {CODEC_NAMES.get(k, k)}{CODEC_NEEDS.get(k, '')}"}
                    for k in rules["encoders"]],
         "audio_sources": [{"value": k, "name": AUDIO_SOURCE_NAMES.get(k, k)} for k in recorder.AUDIO_SOURCES],
+        "devices": device_options(settings) if enabled and strategy == "evo" else [], "device_hint": DEVICE_HINT,
         "mic_volume_range": recorder.MIC_VOLUME, "mic_test_seconds": MIC_TEST_SECONDS,
         "current": opts, "estimates": estimates,
         "estimate": estimates.get(f"{recorder.CUSTOM}|{opts['kbps']}" if custom
@@ -774,6 +778,23 @@ def settings_view():
         "folder": str(base), "custom_folder": bool(app_settings.get("recording_dir")),
         "note": note if isinstance(note, dict) else None,
     }
+
+
+def _playback_devices():
+    return (PLAYBACK_DEVICES or obs_engine.playback_devices)()
+
+
+def device_options(settings, found=None):
+    """设置页"录哪个播放设备"的下拉框：第一项 Windows 默认（写着现在默认的是哪个），后面是正在用的播放设备；
+    选过的设备现在没连着时也列出来（写"没连着"），免得玩家以为设置丢了。[{"value": 设备 ID 或 "", "name", "selected"}]。"""
+    found = _playback_devices() if found is None else found
+    chosen, chosen_name = recorder.device_choice(settings)
+    default = next((d["name"] for d in found if d.get("default")), None)
+    out = [{"value": "", "name": f"Windows 默认（现在是：{default}）" if default else "Windows 默认", "selected": not chosen}]
+    out += [{"value": d["id"], "name": d["name"], "selected": d["id"] == chosen} for d in found]
+    if chosen and not any(d["id"] == chosen for d in found):
+        out.append({"value": chosen, "name": f"{chosen_name or chosen}（没连着，录的时候用 Windows 默认）", "selected": True})
+    return out
 
 
 class MicTest:
@@ -929,9 +950,17 @@ def save_quality():
     found = encoders(_obs_dir(), run=True)
     if found and not found.get(codec):
         return _done("quality", f"没保存：这台电脑的显卡编不了 {CODEC_NAMES.get(codec, codec)}", error=True)
+    device = form.get("audio_device")
+    if device is not None:  # 录哪个播放设备（2026-12-02）：""= Windows 默认；只认列出来的（或原来选的、现在没连着的）
+        names = {o["value"]: o["name"] for o in device_options(app_settings.load())}
+        if device not in names:
+            return _done("quality", "没保存：这个播放设备现在没有了，刷新一下页面再选", error=True)
     for key, value in (("recording_size", size), ("recording_fps", fps), ("recording_quality", quality),
                        ("recording_codec", codec), ("recording_audio_source", audio_source)):
         app_settings.set_value(key, value)
+    if device is not None and device != recorder.device_choice(app_settings.load())[0]:
+        found = {d["id"]: d["name"] for d in _playback_devices()}
+        app_settings.set_value(recorder.AUDIO_DEVICE_KEY, {"id": device, "name": found.get(device, "")} if device else None)
     return _done("quality", "保存了：从下一局开始按这个录")
 
 

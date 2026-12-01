@@ -131,6 +131,34 @@ def unit_checks(tmp):
     narrow = obs_engine.make_plan(rules, opts, "obs_nvenc_h264_tex", {**window, "size": (1440, 1080)}, tmp / "rec")
     out[f"画布跟着游戏的比例（1080p 档）：16:10 → 1728×1080、4:3 → 1440×1080、21:9 → 2580×1080，差一点点的照旧 1920×1080（{got}）；"
         f"码率按画布算"] = (got == shapes and narrow["bitrate"] == recorder.bitrate(rules, 1440, 1080, 60, "h264", "standard"))
+    # 电脑上所有的声音录哪个播放设备（2026-12-02 用户要的：NGENUITY 把语音分到别的设备，默认那个录不到队友）
+    picked = obs_engine.make_plan(rules, recorder.Options(audio=True, audio_source="system", audio_device="{dev-headset}"),
+                                  "obs_nvenc_h264_tex", window, tmp / "rec")
+    dev_of = lambda plan: [s["settings"]["device_id"] for s in plan["sources"] if s["kind"] == "wasapi_output_capture"]
+    chosen = recorder.options_from({"recording_audio_device": {"id": "{dev-headset}", "name": "耳机 (HyperX Cloud III)"}}, rules)
+    junk = [recorder.options_from({"recording_audio_device": v}, rules).audio_device for v in ("耳机", {"id": 3}, {"name": "x"}, None)]
+    out[f"电脑上所有的声音：录设置里选的播放设备（{dev_of(picked)}），没选录默认（{dev_of(native)}）；设置读得对，乱的当没选（{junk}）"] = (
+        dev_of(picked) == ["{dev-headset}"] and dev_of(native) == ["default"]
+        and (chosen.audio_device, chosen.audio_device_name) == ("{dev-headset}", "耳机 (HyperX Cloud III)") and junk == ["", "", "", ""])
+    logs = []
+    rec = obs_engine.EmbeddedRecording("ffmpeg.exe", recorder.Options(audio=True, audio_source="system", audio_device="{dev-headset}",
+                                                                    audio_device_name="耳机 (HyperX Cloud III)"),
+                                       tmp / "rec", log=logs.append, rules=rules, obs_dir=fake)
+    real_devices = obs_engine.playback_devices
+    try:
+        obs_engine.playback_devices = lambda: [{"id": "{dev-headset}", "name": "耳机 (HyperX Cloud III)", "default": False}]
+        rec._check_device(rec.options)
+        kept = rec.options.audio_device
+        obs_engine.playback_devices = lambda: []  # 读不出设备列表：照设置的录
+        rec._check_device(rec.options)
+        unknown = rec.options.audio_device
+        obs_engine.playback_devices = lambda: [{"id": "{dev-spatial}", "name": "NGENUITY - 8 Channel Spatial", "default": True}]
+        rec._check_device(rec.options)  # 耳机拔了
+    finally:
+        obs_engine.playback_devices = real_devices
+    out[f"开录时选的播放设备还在：照它录；读不出列表：照设置；没连着（耳机拔了）：这一局录默认，日志说一句（{logs}）"] = (
+        kept == "{dev-headset}" and unknown == "{dev-headset}" and rec.options.audio_device == ""
+        and len(logs) == 1 and "耳机 (HyperX Cloud III)" in logs[0] and "没连着" in logs[0])
     silent = obs_engine.make_plan(rules, recorder.Options(audio=False), "obs_nvenc_h264_tex",
                                   {"mode": "monitor", "spec": None, "size": (1920, 1200), "monitor_id": "MON"}, tmp / "rec")
     out["不录声音、录整个屏幕：只有显示器采集（亮着），没有声音源"] = (

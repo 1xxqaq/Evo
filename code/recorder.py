@@ -77,6 +77,10 @@ class Options:
     kbps: int = 12000  # 画质选 custom 时的码率（config 的 custom_kbps 里的一项，2026-11-28）
     audio: bool = True
     audio_source: str = "game"  # 声音：game = 只录 Apex；system = 电脑上所有的声音（系统内录，2026-11-21 用户要的两档）
+    # 电脑上所有的声音录哪个播放设备（2026-12-02 用户要的：NGENUITY、Sonar 这类耳机软件把游戏和语音分成几个设备，
+    # 只录 Windows 默认的那个录不到队友语音）：设备 ID（obs_engine.playback_devices），"" = Windows 默认；名字写日志用
+    audio_device: str = ""
+    audio_device_name: str = ""
     mic: bool = False  # 同时录麦克风（默认关）：开了以后第 1 条音轨是混好的，原声各自另存一条
     mic_volume: int = 100  # 麦克风的音量（%，设置页的滑块，0–200）
 
@@ -107,6 +111,17 @@ def track_title_args(tracks):
     return args
 
 
+AUDIO_DEVICE_KEY = "recording_audio_device"  # {"id": 设备 ID, "name": 名字}；没有 = Windows 默认（2026-12-02）
+
+
+def device_choice(settings):
+    """设置里选的播放设备 (ID, 名字)，没选（Windows 默认）、不对的是 ("", "")。"""
+    value = settings.get(AUDIO_DEVICE_KEY)
+    if isinstance(value, dict) and isinstance(value.get("id"), str) and value["id"]:
+        return value["id"], str(value.get("name") or "")
+    return "", ""
+
+
 def options_from(settings, rules=None):
     """设置（settings.json 的内容）→ Options。没设过的、配置里已经没有的那一档（比如以前的 "low"）用默认。"""
     rules = rules or load_rules()
@@ -126,6 +141,7 @@ def options_from(settings, rules=None):
                    kbps=pick("recording_kbps", rules["custom_kbps"], rules["custom_kbps_default"], int),
                    audio=bool(settings.get("recording_audio", default.audio)),
                    audio_source=pick("recording_audio_source", AUDIO_SOURCES, default.audio_source),
+                   audio_device=device_choice(settings)[0], audio_device_name=device_choice(settings)[1],
                    mic=settings.get("recording_mic") is True,
                    mic_volume=pick("recording_mic_volume", range(MIC_VOLUME[0], MIC_VOLUME[1] + 1), default.mic_volume, int))
 
