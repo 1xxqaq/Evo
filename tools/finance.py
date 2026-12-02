@@ -3,7 +3,10 @@
 
     python tools/finance.py               检查表 → 打印预览（合计、每一笔）→ 输入 y 才上传 → 下载回来核对
     python tools/finance.py --check       只检查表、打印预览，不上传
-    python tools/finance.py --out 文件    只生成 json 写到这个文件，不上传（在本机看效果用：EVO_FINANCE_URL=file:///…）
+    python tools/finance.py --out 文件    只生成 json 写到这个文件，不上传（示例行也放过）。在本机看效果：
+        python tools/finance.py --out finance/preview.json
+        $env:EVO_FINANCE_URL = "file:///E:/Evo/finance/preview.json"（PowerShell，只对这个窗口有效）
+        python code/evo_app.py   → 设置页右下角的卡片读这份文件（安装版的 Evo 要先关掉）
     python tools/finance.py --show        看线上现在是什么
     python tools/finance.py --init        finance/ 里还没有表时，建一张示例表
 
@@ -87,8 +90,8 @@ def parse_amount(text):
         return None
 
 
-def check(rows):
-    """检查每一行，返回 finance.json 里的 items；有不对的一起列出来停下。"""
+def check(rows, examples=False):
+    """检查每一行，返回 finance.json 里的 items；有不对的一起列出来停下。examples：示例行也放过（--out 生成本机预览用，上传时不放过）。"""
     items, errors = [], []
     for number, row in rows:
         where = f"第 {number} 行"
@@ -104,7 +107,7 @@ def check(rows):
             errors.append(f"{where}：金额要是不小于 0 的数字、最多两位小数（现在是「{row['金额']}」）")
         if len(row["备注"]) > finance_data.NOTE_MAX:
             errors.append(f"{where}：备注最多 {finance_data.NOTE_MAX} 个字（现在 {len(row['备注'])} 个）")
-        if EXAMPLE in row["名称"] or EXAMPLE in row["备注"]:
+        if not examples and (EXAMPLE in row["名称"] or EXAMPLE in row["备注"]):
             errors.append(f"{where}：还是示例（带「{EXAMPLE}」两个字），换成真的或删掉")
         if kind and row["名称"] and amount is not None:
             item = {"kind": kind, "name": row["名称"], "amount": float(amount) if amount % 1 else int(amount)}
@@ -196,7 +199,7 @@ def main():
             current = online()
             print(f"线上的 {NAME}：\n" + ("  没有这个文件" if current is None else describe(current)))
             return 0
-        data = build(check(read_table(path)))
+        data = build(check(read_table(path), examples=bool(args.out)))
         if args.check:
             print("表没有问题，Evo 里会显示：\n" + describe(data))
             return 0
