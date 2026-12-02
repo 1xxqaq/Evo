@@ -58,6 +58,7 @@ SECTIONS = [
                               "code/secret_store.py", "code/qr.py"]),
     ("页面", "反馈版", ["code/panel_feedback.py", "code/feedback.py"]),
     ("页面", "Evo 账户和云备份", ["code/panel_account.py", "code/account.py", "code/cloud_backup.py"]),
+    ("页面", "素材池（帮 Evo 变得更准）", ["code/panel_pool.py", "code/pool_upload.py"]),
     ("页面", "模板（panel/templates/）", ["panel/templates/*.html", "panel/templates/share/*.svg"]),
     ("页面", "图片、字体", [
         ("panel/static/", "样式表 style.css、字体、finance_water.js（设置页收支公示卡片里的水池），图标（legends/ 传奇头像由 tools/legend_icons.py 生成、ranks/ 段位、"

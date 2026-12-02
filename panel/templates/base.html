@@ -593,11 +593,12 @@
     function clearAutoCollapse() { clearTimeout(autoTimer); autoTimer = null; }
     function armAutoCollapse() {
       clearAutoCollapse();
-      var seasonOpen = document.getElementById("season-cd-open");
+      var seasonOpen = document.getElementById("season-cd-open"), poolOpen = document.getElementById("pool-open");
       if (!autoSeconds || collapsed() || document.hidden || side.matches(":hover") ||
           (keyboardFocus && side.contains(document.activeElement)) ||
           document.getElementById("usage-open").getAttribute("aria-expanded") === "true" ||
-          (seasonOpen && seasonOpen.getAttribute("aria-expanded") === "true")) return;
+          (seasonOpen && seasonOpen.getAttribute("aria-expanded") === "true") ||
+          (poolOpen && poolOpen.getAttribute("aria-expanded") === "true")) return;
       autoTimer = setTimeout(function () { hideTip(); setCollapsed(true); }, autoSeconds * 1000);
     }
     window.evoSetAutoSeconds = function (seconds) { autoSeconds = seconds; armAutoCollapse(); };  // 设置页改了秒数，存好了马上按新的算
@@ -611,6 +612,8 @@
     new MutationObserver(armAutoCollapse).observe(document.getElementById("usage-open"), { attributes: true, attributeFilter: ["aria-expanded"] });
     var seasonBtn = document.getElementById("season-cd-open");
     if (seasonBtn) new MutationObserver(armAutoCollapse).observe(seasonBtn, { attributes: true, attributeFilter: ["aria-expanded"] });
+    var poolBtn = document.getElementById("pool-open");  // 「帮 Evo 变得更准」的浮层开着时也不自动收起（_pool.html）
+    if (poolBtn) new MutationObserver(armAutoCollapse).observe(poolBtn, { attributes: true, attributeFilter: ["aria-expanded"] });
     armAutoCollapse();
     function hideTip() { tip.hidden = true; }
     function showTip(el) {
