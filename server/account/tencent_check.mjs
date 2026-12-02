@@ -2,7 +2,8 @@
 //   $env:TENCENT_SECRET_ID = "AKID…"; $env:TENCENT_SECRET_KEY = "…"
 //   node server/account/tencent_check.mjs                  只读：发信域名验证了没有、发件地址、模板审核到哪了（顺便证明签名对）
 //   node server/account/tencent_check.mjs --send 邮箱地址   再用模板真发一封验证码信（验证码是随便生成的），看进没进收件箱
-// 地域、发件地址、模板编号从 wrangler.toml 的 [vars] 读，和线上一样；模板编号还没填进去时，可以先用 --template 编号 试。
+// 地域、发件地址、模板编号从 wrangler.toml 的 [vars] 读，和线上一样；还没填进去时，可以先用 --template 编号、--region 地域 试
+// （列表全是 0 个、真发回"请检查Region参数"：东西建在另一个地域，12-03 用户第一次试就是这样）。
 // 只调腾讯云的接口，不碰 Cloudflare、不碰账户数据库。
 
 import { readFileSync } from "node:fs";
@@ -14,7 +15,7 @@ const arg = (name) => { const at = process.argv.indexOf(name); return at > 0 ? p
 const env = {
   TENCENT_SECRET_ID: process.env.TENCENT_SECRET_ID || "",
   TENCENT_SECRET_KEY: process.env.TENCENT_SECRET_KEY || "",
-  TENCENT_SES_REGION: tomlVar("TENCENT_SES_REGION"),
+  TENCENT_SES_REGION: arg("--region") ?? tomlVar("TENCENT_SES_REGION"),  // 腾讯云邮件推送分广州（ap-guangzhou）、香港（ap-hongkong）
   TENCENT_SES_FROM: tomlVar("TENCENT_SES_FROM"),
   TENCENT_SES_TEMPLATE: arg("--template") ?? tomlVar("TENCENT_SES_TEMPLATE"),
 };

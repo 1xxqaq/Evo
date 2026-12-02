@@ -39,9 +39,9 @@ allowed_sender_addresses = ["noreply@evotracker.cn"]
 #   wrangler secret put TENCENT_SECRET_ID
 #   wrangler secret put TENCENT_SECRET_KEY
 [vars]
-TENCENT_SES_REGION = "ap-guangzhou"
+TENCENT_SES_REGION = "ap-hongkong"  # 用户在腾讯云香港地域开通的（12-03；广州地域里没有）
 TENCENT_SES_FROM = "Evo <noreply@mail.evotracker.cn>"
-TENCENT_SES_TEMPLATE = "0"
+TENCENT_SES_TEMPLATE = "239358"  # 12-03 审核通过；用户用 tencent_check.mjs 真发过一封，QQ 邮箱收到了
 
 # 素材池（server/pool，Worker evo-pool）：注销时调它的 AccountHooks.deleteAccount(账户编号)，把这个账户贡献的素材一起删（2026-12-02）。
 # evo-pool 没部署之前部署这里会报找不到 evo-pool：先部署 evo-pool（急着修别的、素材池又还没上线时，先把下面四行注释掉）
