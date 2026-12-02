@@ -2,26 +2,29 @@
 //   $env:TENCENT_SECRET_ID = "AKID…"; $env:TENCENT_SECRET_KEY = "…"
 //   node server/account/tencent_check.mjs                  只读：发信域名验证了没有、发件地址、模板审核到哪了（顺便证明签名对）
 //   node server/account/tencent_check.mjs --send 邮箱地址   再用模板真发一封验证码信（验证码是随便生成的），看进没进收件箱
-// 地域、发件地址、模板编号从 wrangler.toml 的 [vars] 读，和线上一样。只调腾讯云的接口，不碰 Cloudflare、不碰账户数据库。
+// 地域、发件地址、模板编号从 wrangler.toml 的 [vars] 读，和线上一样；模板编号还没填进去时，可以先用 --template 编号 试。
+// 只调腾讯云的接口，不碰 Cloudflare、不碰账户数据库。
 
 import { readFileSync } from "node:fs";
 import { newCode, tencentCall, tencentReady, tencentSend } from "./worker.js";
 
 const toml = readFileSync(new URL("./wrangler.toml", import.meta.url), "utf-8");
 const tomlVar = (name) => (new RegExp(`^${name}\\s*=\\s*"([^"]*)"`, "m").exec(toml) || [])[1] || "";
+const arg = (name) => { const at = process.argv.indexOf(name); return at > 0 ? process.argv[at + 1] || "" : null; };
 const env = {
   TENCENT_SECRET_ID: process.env.TENCENT_SECRET_ID || "",
   TENCENT_SECRET_KEY: process.env.TENCENT_SECRET_KEY || "",
   TENCENT_SES_REGION: tomlVar("TENCENT_SES_REGION"),
   TENCENT_SES_FROM: tomlVar("TENCENT_SES_FROM"),
-  TENCENT_SES_TEMPLATE: tomlVar("TENCENT_SES_TEMPLATE"),
+  TENCENT_SES_TEMPLATE: arg("--template") ?? tomlVar("TENCENT_SES_TEMPLATE"),
 };
 
 if (!env.TENCENT_SECRET_ID || !env.TENCENT_SECRET_KEY) {
   console.log("先在这个 PowerShell 窗口里设好密钥：$env:TENCENT_SECRET_ID = \"…\"; $env:TENCENT_SECRET_KEY = \"…\"");
   process.exit(1);
 }
-console.log(`地域 ${env.TENCENT_SES_REGION}，发件地址 ${env.TENCENT_SES_FROM}，模板编号 ${env.TENCENT_SES_TEMPLATE}（wrangler.toml）\n`);
+console.log(`地域 ${env.TENCENT_SES_REGION}，发件地址 ${env.TENCENT_SES_FROM}，`
+  + `模板编号 ${env.TENCENT_SES_TEMPLATE}（${arg("--template") === null ? "wrangler.toml" : "--template"}）\n`);
 
 async function show(title, action, body, print) {
   try {
@@ -49,16 +52,15 @@ await show("模板", "ListEmailTemplates", { Limit: 50, Offset: 0 }, (r) => {
   const list = r.TemplatesMetadata || [];
   console.log(`模板（${list.length} 个）：`);
   for (const t of list) {
-    const mine = String(t.TemplateID) === env.TENCENT_SES_TEMPLATE ? "  ← wrangler.toml 里填的就是这个" : "";
+    const mine = String(t.TemplateID) === env.TENCENT_SES_TEMPLATE ? "  ← 现在用的就是这个" : "";
     console.log(`  编号 ${t.TemplateID}  ${t.TemplateName}  ${states[t.TemplateStatus] ?? `状态 ${t.TemplateStatus}`}${t.ReviewReason ? `（${t.ReviewReason}）` : ""}${mine}`);
   }
 });
 
-const at = process.argv.indexOf("--send");
-if (at > 0) {
-  const to = process.argv[at + 1] || "";
+const to = arg("--send");
+if (to !== null) {
   if (!tencentReady(env)) {
-    console.log("\n还不能真发：wrangler.toml 里的 TENCENT_SES_TEMPLATE 还是 0（等模板审核通过、填上编号）");
+    console.log("\n还不能真发：模板编号还是 0（加上 --template 编号，或填进 wrangler.toml 的 TENCENT_SES_TEMPLATE）");
     process.exit(1);
   }
   const code = newCode();
