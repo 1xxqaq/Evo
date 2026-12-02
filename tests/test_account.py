@@ -336,6 +336,8 @@ def panel_checks():
     out["登录了：头像、昵称、打码的邮箱、云备份、退出、注销；页面顶部说已登录"] = (
         "已登录：" in page and 'id="h-backup"' in page and 'id="av-open"' in page and "m***@qq.com" in page
         and 'id="logout-form"' in page and 'id="delete-open"' in page and 'value="测试玩家甲"' in page)
+    out["注销确认框：说清楚素材池里传的截图和数据也一起删（服务器注销时先删素材池）"] = (
+        re.search(r'id="delete-dialog".*?所有电脑的备份、你传到 Evo 素材池的截图和数据都会删掉.*?</dialog>', page, re.S) is not None)
     home = client.get("/").get_data(as_text=True)
     out["侧边栏账户块：头像（昵称第一个字）和昵称"] = (
         re.search(r'class="avatar" data-avcolor="red" aria-hidden="true">测</span>', home) is not None

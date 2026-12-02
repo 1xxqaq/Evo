@@ -321,7 +321,8 @@
 <dialog class="dialog" id="delete-dialog" aria-labelledby="h-delete">
   <div class="dialog-body">
     <h2 id="h-delete" tabindex="-1">注销账户？</h2>
-    <p>云端的账户（{{ me.masked }}）和所有电脑的备份都会删掉，<strong>不能恢复</strong>。这台电脑上的战绩不受影响，这台电脑也会退出登录。</p>
+    {# 素材池（「帮 Evo 变得更准」）里这个账户传的也一起删：账户服务器注销时先删素材池（server/account deleteAccount，12-02 用户定的） #}
+    <p>云端的账户（{{ me.masked }}）、所有电脑的备份、你传到 Evo 素材池的截图和数据都会删掉，<strong>不能恢复</strong>。这台电脑上的战绩不受影响，这台电脑也会退出登录。</p>
     <div class="setting-desc acct-status" id="delete-status" role="status" aria-live="polite"></div>
     <div class="dialog-actions">
       <button type="button" class="btn" data-close>取消</button>
