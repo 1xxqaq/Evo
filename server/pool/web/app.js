@@ -33,7 +33,8 @@ const EVENTS = {
     boxes: [[6, 26, 16, 26], [24, 26, 16, 26], [42, 26, 16, 26], [60, 26, 16, 26], [78, 26, 16, 26], [6, 58, 16, 26], [24, 58, 16, 26]], screen: "pack" },
   in_match: { label: "对局中任意画面", what: "跑图、开箱、打架、看地图都行", boxes: [[2, 3, 96, 94, "soft"]], screen: "in_match" },
 };
-const LANGS = [["zh-CN", "简体中文"], ["zh-TW", "繁體中文"], ["en", "English"], ["ja", "日本語"], ["ko", "한국어"], ["ru", "Русский"]];
+// 游戏语言只放这三种（2026-12-02 用户定的；Evo 也只认这三种）
+const LANGS = [["zh-CN", "简体中文"], ["zh-TW", "繁體中文"], ["en", "English"]];
 const LANG = Object.fromEntries(LANGS);
 // 画面比例（2026-12-02 用户定的）：4:3 分拉伸和带黑边，其他的让玩家填游戏的长和宽
 const ASPECT_LABEL = { "4:3-stretch": "4:3 拉伸", "4:3-bars": "4:3 带黑边", other: "其他" };
@@ -148,8 +149,7 @@ function guessAspect() {
 function guessLang() {
   const l = (navigator.language || "zh-CN").toLowerCase();
   if (l.startsWith("zh")) return /tw|hk|mo|hant/.test(l) ? "zh-TW" : "zh-CN";
-  for (const [code] of LANGS) if (l.startsWith(code)) return code;
-  return "zh-CN";
+  return "en";  // 浏览器不是中文的，多半玩英文
 }
 function loadSetup() {
   const saved = store();
@@ -196,27 +196,20 @@ function wireCustom() {  // 画面比例选"其他"：长、宽两个框，填�
 
 // ---------- 征集清单的卡片 ----------
 
-function asked(event) {  // 开发者点名要的（征集清单里写了条件的）有没有包括这一格
-  const { lang, aspect } = state.setup;
-  return ((state.needs && state.needs.campaigns) || []).some((c) => c.event === event
-    && (!c.lang || c.lang === lang) && (!c.aspect || c.aspect === aspect));
-}
-
 function renderCards() {
   const list = $("#cards");
   list.removeAttribute("aria-busy");
   const { lang, aspect } = state.setup;
   const order = state.events.filter((e) => EVENTS[e]);
-  const rows = order.map((event, i) => ({ event, i, n: have(lang, aspect, event), asked: asked(event) }))
-    .sort((a, b) => (b.asked - a.asked) || (a.n - b.n) || (a.i - b.i));
-  list.replaceChildren(...rows.map(({ event, n, asked: wanted }) => {
+  const rows = order.map((event, i) => ({ event, i, n: have(lang, aspect, event) })).sort((a, b) => (a.n - b.n) || (a.i - b.i));
+  list.replaceChildren(...rows.map(({ event, n }) => {
     const lv = levelOf(n);
     const info = EVENTS[event];
     return el("li", {}, el("button", {
       type: "button", class: `ecard lv${lv}${lv <= 1 ? " need" : ""}`, onclick: () => openSheet({ lang, aspect, event, res: customRes(state.setup) }),
       "aria-label": `${info.label}，已有 ${n} 份，${LEVEL_TEXT[lv]}，点了交这一类`,
     },
-    el("span", { class: "ecard-top" }, el("span", { class: "badge", text: LEVEL_TEXT[lv] }), wanted ? el("span", { class: "asked-badge", text: "开发者点名要" }) : null),
+    el("span", { class: "ecard-top" }, el("span", { class: "badge", text: LEVEL_TEXT[lv] })),
     el("h3", { text: info.label }),
     shot(event),
     el("p", { class: "ecard-what", text: info.what }),
@@ -227,18 +220,6 @@ function renderCards() {
     const lo = i ? state.levels[i - 1] : 0, hi = state.levels[i];
     return el("span", { class: `lv${i}` }, el("i"), `${t}（${hi ? `${lo}–${hi - 1}` : `${lo}+`} 份）`);
   }));
-  renderAsked();
-}
-
-function renderAsked() {  // 开发者点名要的、不在这张卡片表里的（别的语言、比例）：放在卡片上面一排
-  const box = $("#asked");
-  const campaigns = ((state.needs && state.needs.campaigns) || []);
-  box.hidden = !campaigns.length;
-  if (!campaigns.length) return;
-  box.replaceChildren(el("span", { class: "asked-title", text: "开发者点名要：" }), ...campaigns.map((c) => el("button", {
-    type: "button", class: "ask", title: c.note || "",
-    onclick: () => openSheet({ lang: c.lang || state.setup.lang, aspect: c.aspect || state.setup.aspect, event: c.event || "", title: c.title, note: c.note }),
-  }, c.title, el("small", { text: `已有 ${fmt(c.have)}` }))));
 }
 
 // ---------- 成果展示 ----------
@@ -246,8 +227,7 @@ function renderAsked() {  // 开发者点名要的、不在这张卡片表里的
 function renderShowcase() {
   const box = $("#smalls");
   box.removeAttribute("aria-busy");
-  const langsHere = new Set(["zh-CN", "zh-TW", "en"]);
-  for (const key of state.cube.keys()) { const l = key.split("|")[0]; if (l) langsHere.add(l); }
+  const langsHere = LANGS.map(([code]) => code);  // 只展示这三种语言
   const aspects = [...state.aspects, ""];
   const events = state.events.filter((e) => EVENTS[e]);
   const cell = (lang, aspect, event) => aspect ? have(lang, aspect, event)
