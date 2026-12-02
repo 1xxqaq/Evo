@@ -1,11 +1,12 @@
 // 账户服务器（worker.js）的测试：node server/account/test.mjs（不用 wrangler、不联网）。
 // 假的 D1（node:sqlite 内存数据库，表照 schema.sql）、假的 R2、假的限速、假的发信：
 // 发验证码和限频、登录（新建账户、输错、过期、作废）、登录钥匙、改昵称、换邮箱、退出、云备份（上传、只留 7 天、列出、下载、别人拿不到）、
-// 注销、定时清理。
+// 注销、定时清理；Cloudflare 额度用完时换腾讯云邮件推送（假的 fetch）、腾讯云签名（拿官方文档的示例核对）。
 
 import { readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
-import worker, { KEEP_DAYS, MAX_TRIES, SENDS_PER_HOUR, cleanEmail, cleanText, newCode, newToken, oneEditApart } from "./worker.js";
+import worker, { KEEP_DAYS, MAX_TRIES, SENDS_PER_HOUR, cleanEmail, cleanText, newCode, newToken, oneEditApart, sha256, tc3Sign }
+  from "./worker.js";
 
 const schema = readFileSync(new URL("./schema.sql", import.meta.url), "utf-8");
 
@@ -200,6 +201,89 @@ check(cleanText("一二三四五六七八九十一二三四五六七", 16).lengt
   const noMail = { ...newEnv(), EMAIL: undefined };
   const [s9, r9] = await call(noMail, "POST", "/v1/code", { body: { email: "a@b.com" } });
   check(s9 === 503 && r9.error === "send_failed", "没有发信绑定：send_failed");
+}
+
+// ---------- 腾讯云签名：拿官方文档（https://cloud.tencent.com/document/api/213/30654）的示例核对 ----------
+// 示例的密钥文档里打了码，最后的签名对不了；正文的哈希、规范请求串的哈希、待签名字符串和密钥无关，都能对
+{
+  const payload = '{"Limit": 1, "Filters": [{"Values": ["\\u672a\\u547d\\u540d"], "Name": "instance-name"}]}';
+  const signed = await tc3Sign({ secretId: "AKIDEXAMPLE", secretKey: "secret", service: "cvm", host: "cvm.tencentcloudapi.com",
+                                 action: "DescribeInstances", timestamp: 1551113065, payload });
+  check(await sha256(payload) === "35e9c5b0e3ae67532d3c9f17ead6c90222632e5b1ff7f6e89887f1398934f064", "腾讯云签名：正文的哈希和官方示例一样");
+  check(await sha256(signed.canonical) === "7019a55be8395899b900fb5564e4200d984910f34794a27cb3fb7d10ff6a1e84",
+        "腾讯云签名：规范请求串的哈希和官方示例一样");
+  check(signed.stringToSign === "TC3-HMAC-SHA256\n1551113065\n2019-02-25/cvm/tc3_request\n"
+        + "7019a55be8395899b900fb5564e4200d984910f34794a27cb3fb7d10ff6a1e84",
+        "腾讯云签名：待签名字符串一样（日期按 UTC 算：北京时间已经是 2019-02-26 凌晨）");
+  check(/^TC3-HMAC-SHA256 Credential=AKIDEXAMPLE\/2019-02-25\/cvm\/tc3_request, SignedHeaders=content-type;host;x-tc-action, Signature=[0-9a-f]{64}$/
+        .test(signed.authorization), "腾讯云签名：Authorization 头的格式对");
+}
+
+// ---------- Cloudflare 额度用完：换腾讯云邮件推送（假的 fetch） ----------
+{
+  const realFetch = globalThis.fetch;
+  const calls = [];
+  let answer = () => Response.json({ Response: { MessageId: "qcloudses-1", RequestId: "r1" } });
+  globalThis.fetch = async (url, init) => {
+    calls.push({ url: String(url), init, body: JSON.parse(init.body) });
+    return answer();
+  };
+  const tencentEnv = () => ({ ...newEnv(), TENCENT_SECRET_ID: "AKIDtest", TENCENT_SECRET_KEY: "key", TENCENT_SES_REGION: "ap-guangzhou",
+                              TENCENT_SES_FROM: "Evo <noreply@mail.evotracker.cn>", TENCENT_SES_TEMPLATE: "12345" });
+  try {
+    const env = tencentEnv();
+    const [s0] = await call(env, "POST", "/v1/code", { body: { email: "fine@qq.com" } });
+    check(s0 === 200 && env.EMAIL.sent.length === 1 && calls.length === 0, "Cloudflare 发得出去：不碰腾讯云");
+
+    env.EMAIL.error = "E_DAILY_LIMIT_EXCEEDED";
+    const [s1, r1] = await call(env, "POST", "/v1/code", { body: { email: "Late@QQ.com" } });
+    const c = calls[0];
+    check(s1 === 200 && r1.ok && calls.length === 1, "Cloudflare 回 E_DAILY_LIMIT_EXCEEDED：换腾讯云发出去，回 ok");
+    check(c.url === "https://ses.tencentcloudapi.com/" && c.init.method === "POST" && c.init.headers["X-TC-Action"] === "SendEmail"
+          && c.init.headers["X-TC-Version"] === "2020-10-02" && c.init.headers["X-TC-Region"] === "ap-guangzhou"
+          && c.init.headers.Authorization.startsWith("TC3-HMAC-SHA256 Credential=AKIDtest/"), "腾讯云的请求：地址、接口、版本、地域、签名头都对");
+    const sentCode = JSON.parse(c.body.Template.TemplateData).code;
+    check(c.body.Destination.join() === "late@qq.com" && c.body.FromEmailAddress === "Evo <noreply@mail.evotracker.cn>"
+          && c.body.Template.TemplateID === 12345 && /^\d{6}$/.test(sentCode) && Object.keys(JSON.parse(c.body.Template.TemplateData)).join() === "code"
+          && c.body.Subject === `Evo 登录验证码：${sentCode}` && c.body.TriggerType === 1,
+          "发给小写的邮箱、用模板 12345，模板变量只有验证码，标题和 Cloudflare 那封一样，触发类");
+    check(env.DB.rows("SELECT * FROM code_sends WHERE email = 'late@qq.com'").length === 1, "换腾讯云重发：发信记录只记一次（不多吃 1 小时的名额）");
+    const [sLogin, rLogin] = await call(env, "POST", "/v1/login", { body: { email: "late@qq.com", code: sentCode, device: DEVICE_A } });
+    check(sLogin === 200 && rLogin.ok && rLogin.account.email === "late@qq.com", "腾讯云发的验证码能登录");
+
+    env.EMAIL.error = "E_RATE_LIMIT_EXCEEDED";
+    const [s2] = await call(env, "POST", "/v1/code", { body: { email: "rate@163.com" } });
+    check(s2 === 200 && calls.length === 2, "Cloudflare 回 E_RATE_LIMIT_EXCEEDED：也换腾讯云");
+
+    answer = () => Response.json({ Response: { Error: { Code: "FailedOperation.ExceedSendLimit", Message: "超过每日额度" }, RequestId: "r2" } });
+    env.EMAIL.error = "E_DAILY_LIMIT_EXCEEDED";
+    const [s3, r3] = await call(env, "POST", "/v1/code", { body: { email: "both@qq.com" } });
+    check(s3 === 503 && r3.error === "busy" && env.DB.rows("SELECT * FROM codes WHERE email = 'both@qq.com'").length === 0
+          && env.DB.rows("SELECT * FROM code_sends WHERE email = 'both@qq.com'").length === 1,
+          "两边都发不出去（腾讯云回错误）：busy，不存验证码，发信记录一条");
+    answer = () => { throw new TypeError("network"); };
+    const [, r4] = await call(env, "POST", "/v1/code", { body: { email: "net@qq.com" } });
+    check(r4.error === "busy", "连不上腾讯云（超时、网络出错）：busy");
+    answer = () => new Response("bad gateway", { status: 502 });
+    const [, r5] = await call(env, "POST", "/v1/code", { body: { email: "gw@qq.com" } });
+    check(r5.error === "busy", "腾讯云回的不是 JSON（502）：busy");
+
+    answer = () => Response.json({ Response: { MessageId: "x", RequestId: "r3" } });
+    const before = calls.length;
+    env.EMAIL.error = "E_RECIPIENT_SUPPRESSED";
+    const [s6, r6] = await call(env, "POST", "/v1/code", { body: { email: "gone@qq.com" } });
+    check(s6 === 503 && r6.error === "send_failed" && calls.length === before, "Cloudflare 别的错误（地址被退过信）：send_failed，不换腾讯云");
+
+    const notSet = { ...tencentEnv(), TENCENT_SES_TEMPLATE: "0" };
+    notSet.EMAIL.error = "E_DAILY_LIMIT_EXCEEDED";
+    const [, r7] = await call(notSet, "POST", "/v1/code", { body: { email: "a@qq.com" } });
+    const noKey = { ...tencentEnv(), TENCENT_SECRET_KEY: undefined };
+    noKey.EMAIL.error = "E_DAILY_LIMIT_EXCEEDED";
+    const [, r8] = await call(noKey, "POST", "/v1/code", { body: { email: "a@qq.com" } });
+    check(r7.error === "busy" && r8.error === "busy" && calls.length === before, "模板编号还是 0、没填密钥：当没有这条通道，busy");
+  } finally {
+    globalThis.fetch = realFetch;
+  }
 }
 
 // ---------- 登录 ----------

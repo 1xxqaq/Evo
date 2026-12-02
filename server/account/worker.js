@@ -21,6 +21,8 @@
 //   每台电脑每天（UTC）一份，同一天再传就盖掉；每台电脑只留最近 KEEP_DAYS 份（上传了一份坏的，还能退回前几天的）
 // - GET  /v1/backups：这个账户所有电脑的备份，新的在前 {ok, backups: [{device, label, day, at, size, matches, last, version, schema}]}
 // - GET  /v1/backup?device=…&day=…：下载一份备份（原样的 gzip）
+// 发验证码：先用 Cloudflare Email Service（env.EMAIL）；它回"今天的额度用完了"时换腾讯云邮件推送再发一次（第二条通道，
+// 2026-12-03 用户定的：上线第一天晚上额度用完，705 个邮箱没登录上。见下面"腾讯云邮件推送"和 docs/底座.md）。
 // 不存 IP 地址、不写日志、不放 Cookie；不回 CORS 头（网页里的脚本没法调）。
 // 定时任务（每天一次）：删掉一天以前的发信记录和过期的验证码。
 //
@@ -187,7 +189,102 @@ function mailBody(code, purpose) {
   return { subject: `Evo ${what}验证码：${code}`, text, html };
 }
 
-// 发一个验证码：先查限速，再发信，发出去了才存验证码（发信失败的也记一次发信记录，算进 1 小时的次数）
+// ---------- 腾讯云邮件推送（第二条发信通道） ----------
+// Cloudflare 回额度错误（E_DAILY_LIMIT_EXCEEDED / E_RATE_LIMIT_EXCEEDED）时才用；别的错误（地址不存在、被退过信）不换，
+// 免得把坏地址也发到腾讯云、拖累那边的信誉。用控制台里审核通过的模板发（腾讯云只能用模板），交给它的只有收件邮箱和验证码。
+// 设置：wrangler.toml 的 [vars]（地域、发件地址、模板编号），密钥用 wrangler secret put TENCENT_SECRET_ID / TENCENT_SECRET_KEY
+// （用户自己填，最好是只能发邮件的子账号）。缺一样（比如模板编号还是 0）就当没有这条通道，和以前一样回 busy。
+// 接口：SendEmail（2020-10-02 版），签名 TC3-HMAC-SHA256（https://cloud.tencent.com/document/api/213/30654），用 WebCrypto 自己算、不加依赖。
+const TENCENT_HOST = "ses.tencentcloudapi.com";
+const TENCENT_VERSION = "2020-10-02";
+const TENCENT_TIMEOUT_MS = 8000;
+const TC3_CONTENT_TYPE = "application/json; charset=utf-8";
+
+const utf8 = (text) => new TextEncoder().encode(text);
+const toHex = (bytes) => [...new Uint8Array(bytes)].map((b) => b.toString(16).padStart(2, "0")).join("");
+
+async function hmac(key, text) {
+  const k = await crypto.subtle.importKey("raw", typeof key === "string" ? utf8(key) : key, { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  return new Uint8Array(await crypto.subtle.sign("HMAC", k, utf8(text)));
+}
+
+// TC3-HMAC-SHA256 签名（只签 content-type、host、x-tc-action 三个头，和官方示例一样）。canonical、stringToSign 也返回，测试拿官方示例核对
+export async function tc3Sign({ secretId, secretKey, service, host, action, timestamp, payload }) {
+  const date = new Date(timestamp * 1000).toISOString().slice(0, 10);  // 一定按 UTC 算日期（官方特意提醒：用北京时间凌晨会签错）
+  const signedHeaders = "content-type;host;x-tc-action";
+  const canonical = `POST\n/\n\ncontent-type:${TC3_CONTENT_TYPE}\nhost:${host}\nx-tc-action:${action.toLowerCase()}\n\n`
+    + `${signedHeaders}\n${await sha256(payload)}`;
+  const scope = `${date}/${service}/tc3_request`;
+  const stringToSign = `TC3-HMAC-SHA256\n${timestamp}\n${scope}\n${await sha256(canonical)}`;
+  const signing = await hmac(await hmac(await hmac(`TC3${secretKey}`, date), service), "tc3_request");
+  const signature = toHex(await hmac(signing, stringToSign));
+  return {
+    canonical, stringToSign,
+    authorization: `TC3-HMAC-SHA256 Credential=${secretId}/${scope}, SignedHeaders=${signedHeaders}, Signature=${signature}`,
+  };
+}
+
+// 调一次腾讯云邮件推送的接口，回 Response 里的内容；出错抛异常，e.code 是腾讯云的错误代号（或 HTTP_状态码）
+export async function tencentCall(env, action, body) {
+  const payload = JSON.stringify(body);
+  const timestamp = Math.floor(Date.now() / 1000);
+  const { authorization } = await tc3Sign({
+    secretId: env.TENCENT_SECRET_ID, secretKey: env.TENCENT_SECRET_KEY, service: "ses", host: TENCENT_HOST, action, timestamp, payload,
+  });
+  const response = await fetch(`https://${TENCENT_HOST}/`, {
+    method: "POST",
+    headers: {
+      "Content-Type": TC3_CONTENT_TYPE, Authorization: authorization, "X-TC-Action": action,
+      "X-TC-Timestamp": String(timestamp), "X-TC-Version": TENCENT_VERSION, "X-TC-Region": env.TENCENT_SES_REGION,
+    },
+    body: payload,
+    signal: AbortSignal.timeout(TENCENT_TIMEOUT_MS),
+  });
+  const data = await response.json().catch(() => null);
+  const error = data?.Response?.Error;
+  if (!response.ok || !data?.Response || error) {
+    throw Object.assign(new Error(error?.Message || `HTTP ${response.status}`), { code: error?.Code || `HTTP_${response.status}` });
+  }
+  return data.Response;
+}
+
+export function tencentReady(env) {
+  return Boolean(env.TENCENT_SECRET_ID && env.TENCENT_SECRET_KEY && env.TENCENT_SES_REGION && env.TENCENT_SES_FROM
+    && Number(env.TENCENT_SES_TEMPLATE) > 0);
+}
+
+// 模板（server/account/tencent_template.html）里只有一个变量 {{code}}；标题照 Cloudflare 那封（标题不进模板审核）。
+// TriggerType 1 = 触发类（验证码这种要马上到的）
+export async function tencentSend(env, email, code, purpose) {
+  return tencentCall(env, "SendEmail", {
+    FromEmailAddress: env.TENCENT_SES_FROM,
+    Destination: [email],
+    Subject: mailBody(code, purpose).subject,
+    Template: { TemplateID: Number(env.TENCENT_SES_TEMPLATE), TemplateData: JSON.stringify({ code }) },
+    TriggerType: 1,
+  });
+}
+
+// 发一封验证码信：Cloudflare 发出去回 null；发不出去回给玩家的错误代号（busy：今天的额度用完了；send_failed：别的原因）
+async function deliver(env, email, code, purpose) {
+  if (!env.EMAIL) return "send_failed";
+  try {
+    await env.EMAIL.send({ to: email, from: SENDER, ...mailBody(code, purpose) });
+    return null;
+  } catch (e) {
+    if (!(e && (e.code === "E_RATE_LIMIT_EXCEEDED" || e.code === "E_DAILY_LIMIT_EXCEEDED"))) return "send_failed";
+  }
+  if (!tencentReady(env)) return "busy";
+  try {
+    await tencentSend(env, email, code, purpose);
+    return null;
+  } catch {
+    return "busy";  // 两边都没发出去：玩家看到的还是"今天的验证码名额用完了"
+  }
+}
+
+// 发一个验证码：先查限速，再发信，发出去了才存验证码（发信失败的也记一次发信记录，算进 1 小时的次数；
+// 换腾讯云重发不再记一次，免得一次请求吃掉两次名额）
 async function sendCode(env, request, email, purpose, accountId = null) {
   if (await limited(env.CODE_LIMITER, request)) return fail("too_often", 429, { wait: RESEND_SECONDS });
   const now = Date.now();
@@ -202,13 +299,8 @@ async function sendCode(env, request, email, purpose, accountId = null) {
   }
   await env.DB.prepare("INSERT INTO code_sends (email, at) VALUES (?, ?)").bind(email, now).run();
   const code = newCode();
-  if (!env.EMAIL) return fail("send_failed", 503);
-  try {
-    await env.EMAIL.send({ to: email, from: SENDER, ...mailBody(code, purpose) });
-  } catch (e) {
-    const busy = e && (e.code === "E_RATE_LIMIT_EXCEEDED" || e.code === "E_DAILY_LIMIT_EXCEEDED");
-    return fail(busy ? "busy" : "send_failed", 503);
-  }
+  const problem = await deliver(env, email, code, purpose);
+  if (problem) return fail(problem, 503);
   await env.DB.prepare(
     "INSERT INTO codes (email, purpose, h, account_id, expires_at, tries, sent_at) VALUES (?, ?, ?, ?, ?, 0, ?) "
     + "ON CONFLICT (email, purpose) DO UPDATE SET h = excluded.h, account_id = excluded.account_id, "
