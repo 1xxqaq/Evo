@@ -22,7 +22,7 @@ const EVENTS = {
   knock: { label: "击倒提示", what: "画面中间\"击倒 名字 +150\"那一行，助攻击倒也算", boxes: [[30, 56, 40, 8]], screen: "in_match" },
   kill: { label: "击杀提示", what: "击杀对手那一刻：中间的提示，右上角击杀数变了", boxes: [[30, 56, 40, 8], [73, 4, 24, 15]], screen: "in_match" },
   eliminated: { label: "淘汰画面", what: "小队被淘汰时显示排名第几的画面", boxes: [[24, 30, 52, 30]], screen: "eliminated" },
-  champion: { label: "冠军横幅", what: "拿到冠军时的横幅", boxes: [[18, 12, 64, 26]], screen: "champion" },
+  champion: { label: "捍卫者横幅", what: "拿到第一名时顶上那条写着\"捍卫者\"的横幅", boxes: [[18, 12, 64, 26]], screen: "champion" },
   spectate: { label: "观战", what: "成盒以后观战队友或对手（顶上写着\"观战\"）", boxes: [[38, 4, 24, 9]], screen: "in_match" },
   // 开箱（2026-12-02 用户要的）：示意小图照用户给的两张截图标的位置
   pack_open: { label: "开箱界面", what: "开启组合包的那一页：左上角\"开启组合包\"和你有几个、中间的组合包、下面\"开启 1 个\"那一排按钮",
