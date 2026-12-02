@@ -133,8 +133,15 @@ def match_key(match_id):
     return hashlib.sha256(f"evo-pool:{account.device_id()}:{match_id}".encode()).hexdigest()[:16]
 
 
+def aspect_key(name, bars):
+    """画面比例换成素材池网站的写法（用户 12-02 定的：4:3 分拉伸和带黑边）：4:3 有黑边是 4:3-bars，没有是 4:3-stretch，别的照原样。"""
+    if name == "4:3":
+        return "4:3-bars" if bars else "4:3-stretch"
+    return name or ""
+
+
 def _aspect_of(shot):
-    """截图所在的那次记录用的游戏画面比例（文件夹里的 aspect.json，最后一条）；没有是空。"""
+    """截图所在的那次记录用的游戏画面比例（文件夹里的 aspect.json，最后一条；4:3 按黑边分开）；没有是空。"""
     for folder in (shot.parent, shot.parent.parent):
         record = folder / screenshots.ASPECT_RECORD
         try:
@@ -142,7 +149,7 @@ def _aspect_of(shot):
         except (OSError, ValueError, AttributeError):
             continue
         if changes and isinstance(changes[-1], dict):
-            return str(changes[-1].get("name") or "")
+            return aspect_key(str(changes[-1].get("name") or ""), changes[-1].get("bars"))
     return ""
 
 

@@ -176,8 +176,8 @@ class PoolCapture:
         h, w = image.shape[:2]
         aspect = layout.game_aspect()
         meta = {**meta, "match": self.key, "captured_at": int(now.timestamp() * 1000), "at": round(tick - self.t0, 1),
-                "aspect": game_aspect.name(aspect or w / h), "lang": self.lang() or "", "width": w, "height": h,
-                "bars": layout.bars()}
+                "aspect": pool_upload.aspect_key(game_aspect.name(aspect or w / h), layout.bars()), "lang": self.lang() or "",
+                "width": w, "height": h, "bars": layout.bars()}
         if meta["screen"] != "hud_top":  # 右上角那一小块的宽高不是游戏画面的比例
             self.aspect = meta["aspect"]
         name = f"{now:%Y%m%d_%H%M%S}_{now.microsecond // 1000:03d}_{secrets.token_hex(3)}"  # 按文件名排就是按时间排

@@ -28,6 +28,14 @@ const EVENTS = {
 };
 const LANGS = [["zh-CN", "简体中文"], ["zh-TW", "繁體中文"], ["en", "English"], ["ja", "日本語"], ["ko", "한국어"], ["ru", "Русский"]];
 const LANG = Object.fromEntries(LANGS);
+// 画面比例（2026-12-02 用户定的）：4:3 分拉伸和带黑边，其他的让玩家填游戏的长和宽
+const ASPECT_LABEL = { "4:3-stretch": "4:3 拉伸", "4:3-bars": "4:3 带黑边", other: "其他" };
+const ASPECT_HINT = {
+  "4:3-stretch": "4:3 拉伸：游戏是 4:3 的分辨率（如 1440×1080），拉满了 16:9 的屏幕，人物看起来变宽，没有黑边。",
+  "4:3-bars": "4:3 带黑边：游戏画面的上下或左右有黑边（4:3 的显示器、没加去黑边的启动项时常见）。",
+  other: "其他：填你在游戏里设的分辨率，长是横着的像素、宽是竖着的像素。",
+};
+const aspectName = (a) => ASPECT_LABEL[a] || a || "其他";
 const ERRORS = {
   bad_email: "邮箱格式不对", too_often: "太频繁了，过一会儿再试", send_failed: "验证码没发出去，过一会儿再试",
   busy: "今天发的验证码太多了，晚点再试", no_code: "先点\"发验证码\"", expired: "验证码过期了，重新发一个", bad_code: "验证码不对",
@@ -42,7 +50,7 @@ const STORE = "evo-pool-setup";
 const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
 const state = { me: null, before: null, needs: null, cube: new Map(), levels: [5, 30, 200], events: Object.keys(EVENTS),
-  aspects: ["16:9", "16:10", "4:3", "21:9", "32:9"], setup: { lang: "zh-CN", aspect: "16:9" }, guessed: null, sheet: null, after: null };
+  aspects: ["16:9", "16:10", "4:3-stretch", "4:3-bars", "21:9", "32:9"], setup: { lang: "zh-CN", aspect: "16:9", w: "", h: "" }, guessed: null, sheet: null, after: null };
 
 // ---------- 小工具 ----------
 
@@ -113,7 +121,11 @@ function shot(event, extra = "") {
   return box;
 }
 const levelOf = (n) => state.levels.findIndex((t) => n < t) === -1 ? 3 : state.levels.findIndex((t) => n < t);
-const have = (lang, aspect, event) => state.cube.get(`${lang}|${aspect}|${event}`) || 0;
+const have = (lang, aspect, event) => (aspect === "other" || aspect === ""
+  ? [...state.cube.entries()].filter(([k]) => { const [l, a, e] = k.split("|"); return l === lang && e === event && !state.aspects.includes(a); })
+    .reduce((sum, [, n]) => sum + n, 0)
+  : state.cube.get(`${lang}|${aspect}|${event}`) || 0);
+const customRes = (st) => (st.aspect === "other" && st.w && st.h ? `${st.w}×${st.h}` : "");
 const eventLabel = (e) => (EVENTS[e] ? EVENTS[e].label : e ? e : "都行");
 
 // ---------- 你的配置 ----------
@@ -121,7 +133,7 @@ const eventLabel = (e) => (EVENTS[e] ? EVENTS[e].label : e ? e : "都行");
 function guessAspect() {
   const w = Math.max(screen.width, screen.height), h = Math.min(screen.width, screen.height);
   const ratio = w / h;
-  const table = { "16:9": 16 / 9, "16:10": 16 / 10, "4:3": 4 / 3, "21:9": 21 / 9, "32:9": 32 / 9 };
+  const table = { "16:9": 16 / 9, "16:10": 16 / 10, "4:3-bars": 4 / 3, "21:9": 21 / 9, "32:9": 32 / 9 };  // 4:3 的显示器多半带黑边
   let best = null;
   for (const [name, v] of Object.entries(table)) if (Math.abs(v - ratio) < 0.04 && state.aspects.includes(name)) best = name;
   return best ? { aspect: best, size: `${Math.round(w * devicePixelRatio)}×${Math.round(h * devicePixelRatio)}` } : null;
@@ -137,7 +149,10 @@ function loadSetup() {
   state.guessed = guessAspect();
   state.setup = {
     lang: saved && LANG[saved.lang] ? saved.lang : guessLang(),
-    aspect: saved && state.aspects.includes(saved.aspect) ? saved.aspect : (state.guessed ? state.guessed.aspect : "16:9"),
+    aspect: saved && (state.aspects.includes(saved.aspect) || saved.aspect === "other") ? saved.aspect
+      : (state.guessed ? state.guessed.aspect : "16:9"),
+    w: saved && saved.w ? String(saved.w) : "",
+    h: saved && saved.h ? String(saved.h) : "",
   };
   state.chosen = !!saved;
 }
@@ -149,10 +164,27 @@ function renderSetup() {
     })));
   };
   pick($("#pick-lang"), LANGS, state.setup.lang, "lang");
-  pick($("#pick-aspect"), state.aspects.map((a) => [a, a]), state.setup.aspect, "aspect");
-  const hint = $("#setup-hint");
-  hint.textContent = state.chosen ? "记在这个浏览器里了，下次打开还是这个配置。"
-    : state.guessed ? `按你的屏幕（${state.guessed.size}）猜的是 ${state.guessed.aspect}，玩的时候不是这个比例就改一下。` : "选一下你玩的时候的游戏语言和画面比例。";
+  pick($("#pick-aspect"), [...state.aspects, "other"].map((a) => [a, aspectName(a)]), state.setup.aspect, "aspect");
+  $("#custom-res").hidden = state.setup.aspect !== "other";
+  $("#res-w").value = state.setup.w;
+  $("#res-h").value = state.setup.h;
+  const base = state.chosen ? "记在这个浏览器里了，下次打开还是这个配置。"
+    : state.guessed ? `按你的屏幕（${state.guessed.size}）猜的是 ${aspectName(state.guessed.aspect)}，玩的时候不是这个比例就改一下。`
+      : "选一下你玩的时候的游戏语言和画面比例。";
+  $("#setup-hint").textContent = ASPECT_HINT[state.setup.aspect] ? `${ASPECT_HINT[state.setup.aspect]} ${base}` : base;
+}
+
+function wireCustom() {  // 画面比例选"其他"：长、宽两个框，填了就记住
+  const ok = (v) => /^\d{3,5}$/.test(v) && +v >= 320 && +v <= 10000;
+  const save = () => {
+    const w = $("#res-w").value.trim(), h = $("#res-h").value.trim();
+    state.setup.w = ok(w) ? w : "";
+    state.setup.h = ok(h) ? h : "";
+    $("#res-msg").textContent = (w && !ok(w)) || (h && !ok(h)) ? "填 320 到 10000 之间的数字，比如 2560 和 1080" : "";
+    state.chosen = true;
+    store(state.setup);
+  };
+  ["#res-w", "#res-h"].forEach((id) => $(id).addEventListener("input", save));
 }
 
 // ---------- 征集清单的卡片 ----------
@@ -174,7 +206,7 @@ function renderCards() {
     const lv = levelOf(n);
     const info = EVENTS[event];
     return el("li", {}, el("button", {
-      type: "button", class: `ecard lv${lv}${lv <= 1 ? " need" : ""}`, onclick: () => openSheet({ lang, aspect, event }),
+      type: "button", class: `ecard lv${lv}${lv <= 1 ? " need" : ""}`, onclick: () => openSheet({ lang, aspect, event, res: customRes(state.setup) }),
       "aria-label": `${info.label}，已有 ${n} 份，${LEVEL_TEXT[lv]}，点了交这一类`,
     },
     el("span", { class: "ecard-top" }, el("span", { class: "badge", text: LEVEL_TEXT[lv] }), wanted ? el("span", { class: "asked-badge", text: "开发者点名要" }) : null),
@@ -222,15 +254,15 @@ function renderShowcase() {
       const sh = n === 0 ? 0 : n < 30 ? 1 : n < 200 ? 2 : 3;
       return el("td", {}, el("button", {
         type: "button", class: `sq sh${sh}`, text: n ? fmt(n) : "·",
-        title: `${LANG[lang] || lang} · ${aspect || "其他比例"} · ${EVENTS[event].label}：${n} 份`,
-        "aria-label": `${LANG[lang] || lang}，${aspect || "其他比例"}，${EVENTS[event].label}，${n} 份`,
-        onclick: () => openSheet({ lang, aspect, event }),
+        title: `${LANG[lang] || lang} · ${aspect ? aspectName(aspect) : "其他比例"} · ${EVENTS[event].label}：${n} 份`,
+        "aria-label": `${LANG[lang] || lang}，${aspect ? aspectName(aspect) : "其他比例"}，${EVENTS[event].label}，${n} 份`,
+        onclick: () => openSheet({ lang, aspect: aspect || "other", event }),
       }));
     })));
     return el("div", { class: "small" },
       el("h3", {}, LANG[lang] || lang, el("span", { text: `${fmt(total)} 份` })),
       el("table", { class: "sm" },
-        el("thead", {}, el("tr", {}, el("th", { class: "ev" }), ...aspects.map((a) => el("th", { scope: "col", text: a || "其他" })))),
+        el("thead", {}, el("tr", {}, el("th", { class: "ev" }), ...aspects.map((a) => el("th", { scope: "col", text: a ? aspectName(a).replace(" ", "\n") : "其他" })))),
         el("tbody", {}, body)));
   }));
 }
@@ -244,7 +276,7 @@ function openSheet(target) {
   $("#h-sheet").textContent = target.title || `交这一类：${eventLabel(event)}`;
   $("#sheet-chips").replaceChildren(
     el("span", { class: "chip" }, el("small", { text: "语言" }), LANG[lang] || lang || "都行"),
-    el("span", { class: "chip" }, el("small", { text: "比例" }), aspect || "都行"),
+    el("span", { class: "chip" }, el("small", { text: "比例" }), aspect ? `${aspectName(aspect)}${target.res ? `（${target.res}）` : ""}` : "都行"),
     el("span", { class: "chip" }, el("small", { text: "事件" }), eventLabel(event)));
   $("#sheet-shot").replaceWith(Object.assign(shot(event || "in_match", "shot-lg"), { id: "sheet-shot" }));
   $("#sheet-what").textContent = target.note || (EVENTS[event] ? `要的是：${EVENTS[event].what}。截图、录像片段都行。` : "什么画面都行。");
@@ -434,6 +466,10 @@ async function run() {
     if (target.event) Object.assign(meta, { event: target.event, screen: EVENTS[target.event] ? EVENTS[target.event].screen : "" });
     if (target.lang) meta.lang = target.lang;
     if (target.aspect) meta.aspect = target.aspect;
+    if (target.aspect === "other" && target.res) {
+      const [gw, gh] = target.res.split("×").map(Number);
+      Object.assign(meta, { game_width: gw, game_height: gh });
+    }
     if (target.note) meta.note = target.note;
     if (width) {
       Object.assign(meta, { width, height, image_aspect: aspectOf(width, height) });
@@ -480,7 +516,13 @@ function fillFreeForm() {
   const opts = (select, items, current) => select.replaceChildren(...items.map(([v, label]) => el("option", { value: v, text: label, selected: v === current })));
   opts($('[data-f="event"]', form), [["", "不知道 / 好几种"], ...state.events.filter((e) => EVENTS[e]).map((e) => [e, EVENTS[e].label])], "");
   opts($('[data-f="lang"]', form), [["", "不知道"], ...LANGS], state.setup.lang);
-  opts($('[data-f="aspect"]', form), [["", "其他 / 不知道"], ...state.aspects.map((a) => [a, a])], state.setup.aspect);
+  opts($('[data-f="aspect"]', form), [["", "不知道"], ...state.aspects.map((a) => [a, aspectName(a)]), ["other", "其他（填长和宽）"]], state.setup.aspect);
+  const sel = $('[data-f="aspect"]', form), box = $("[data-free-res]", form);
+  const sync = () => { box.hidden = sel.value !== "other"; };
+  sel.addEventListener("change", sync);
+  $('[data-f="w"]', form).value = state.setup.w;
+  $('[data-f="h"]', form).value = state.setup.h;
+  sync();
 }
 
 // ---------- 贡献榜 ----------
@@ -539,7 +581,8 @@ async function loadMine(reset) {
 
 function describe(item) {
   const what = EVENTS[item.event] ? EVENTS[item.event].label : "";
-  return [what, item.aspect, LANG[item.lang], item.width ? `${item.width}×${item.height}` : ""].filter(Boolean).join(" · ") || "没写是什么画面";
+  return [what, item.aspect ? aspectName(item.aspect) : "", LANG[item.lang], item.width ? `${item.width}×${item.height}` : ""].filter(Boolean).join(" · ")
+    || "没写是什么画面";
 }
 
 function tile(item) {
@@ -596,8 +639,14 @@ function wire() {
   $("#login-form").addEventListener("submit", login);
   wireUploader($("#sheet-form"), () => ({ ...state.sheet, note: $('#sheet [data-f="note"]').value.trim() || (state.sheet && state.sheet.title) || "" }));
   const free = $("#free-form");
-  wireUploader(free, () => ({ event: $('[data-f="event"]', free).value, lang: $('[data-f="lang"]', free).value,
-    aspect: $('[data-f="aspect"]', free).value, note: $('[data-f="note"]', free).value.trim() }));
+  wireUploader(free, () => {
+    const aspect = $('[data-f="aspect"]', free).value;
+    const w = $('[data-f="w"]', free).value.trim(), h = $('[data-f="h"]', free).value.trim();
+    const res = aspect === "other" && /^\d{3,5}$/.test(w) && /^\d{3,5}$/.test(h) ? `${w}×${h}` : "";
+    return { event: $('[data-f="event"]', free).value, lang: $('[data-f="lang"]', free).value, aspect, res,
+      note: $('[data-f="note"]', free).value.trim() };
+  });
+  wireCustom();
   $$("[data-show]").forEach((b) => b.addEventListener("click", () => { if (b.getAttribute("aria-checked") !== "true") setShowName(b.dataset.show === "1"); }));
   $("#mine-more").addEventListener("click", () => loadMine(false));
 }

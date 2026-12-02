@@ -11,8 +11,8 @@
      改了 app.css、app.js 要把下面两处 ?v= 换成新的（evotracker.cn 的浏览器缓存是 4 小时） -->
 <link rel="icon" href="favicon.ico" sizes="any">
 <link rel="icon" href="img/favicon-e-32.png" type="image/png">
-<link rel="stylesheet" href="app.css?v=3">
-<script src="app.js?v=3" defer></script>
+<link rel="stylesheet" href="app.css?v=4">
+<script src="app.js?v=4" defer></script>
 </head>
 <body>
 
@@ -79,6 +79,12 @@
         <div class="setup-group">
           <span class="setup-label" id="l-aspect">你的画面比例</span>
           <div class="pills" role="radiogroup" aria-labelledby="l-aspect" id="pick-aspect"></div>
+          <div class="res" id="custom-res" hidden>
+            <label class="res-field"><span>长</span><input type="text" id="res-w" inputmode="numeric" maxlength="5" placeholder="2560" aria-label="游戏分辨率的长（横着的像素）"></label>
+            <span class="res-x" aria-hidden="true">×</span>
+            <label class="res-field"><span>宽</span><input type="text" id="res-h" inputmode="numeric" maxlength="5" placeholder="1080" aria-label="游戏分辨率的宽（竖着的像素）"></label>
+            <span class="res-msg" id="res-msg" role="status"></span>
+          </div>
         </div>
         <p class="setup-hint" id="setup-hint"></p>
       </div>
@@ -112,6 +118,8 @@
           <label class="field"><span>是什么画面</span><select data-f="event"></select></label>
           <label class="field"><span>游戏语言</span><select data-f="lang"></select></label>
           <label class="field"><span>画面比例</span><select data-f="aspect"></select></label>
+          <div class="field res-free" data-free-res hidden><span>游戏的分辨率（长 × 宽）</span>
+            <div class="res"><input type="text" data-f="w" inputmode="numeric" maxlength="5" placeholder="长，如 2560" aria-label="长"><span class="res-x" aria-hidden="true">×</span><input type="text" data-f="h" inputmode="numeric" maxlength="5" placeholder="宽，如 1080" aria-label="宽"></div></div>
           <label class="field field-wide"><span>说明（选填）</span>
             <input type="text" data-f="note" maxlength="200" placeholder="比如：4:3 拉伸、开了去黑边的启动项；这一局 Evo 记错了名次"></label>
         </div>

@@ -233,10 +233,13 @@ check(pool.eventOf("in_match", "knock") === "knock" && pool.eventOf("in_match", 
   && pool.eventOf("in_match", "kill_change") === "kill" && pool.eventOf("in_match", "random") === "in_match"
   && pool.eventOf("summary", "match") === "summary" && pool.eventOf("other", "web", "spectate") === "spectate"
   && pool.eventOf("other", "web", "nonsense") === "" && pool.eventOf("", "", "") === "", "事件的算法");
+check(pool.aspectOf("4:3", null) === "4:3-stretch" && pool.aspectOf("4:3", [0, 0.1, 0, 0.1]) === "4:3-bars"
+  && pool.aspectOf("4:3-bars") === "4:3-bars" && pool.aspectOf("other") === "other" && pool.aspectOf("5:4") === "5:4"
+  && pool.aspectOf("wide") === "" && pool.aspectOf(5) === "", "画面比例的写法：4:3 按黑边分拉伸、带黑边，其他照收");
 const knockShot = await put(alice, jpeg(1300, 31), { m: { screen: "in_match", reason: "assist_knock", aspect: "4:3", lang: "en" } });
 check(DB.one("SELECT event FROM items WHERE id = ?", knockShot.json.id).event === "knock"
-  && DB.one("SELECT n FROM coverage WHERE aspect='4:3' AND lang='en' AND event='knock'")?.n === 1, "Evo 对局中存的助攻击倒：记成击倒，覆盖表按事件加一");
-check(await pool.deleteItem(env, knockShot.json.id) && DB.one("SELECT n FROM coverage WHERE aspect='4:3' AND lang='en' AND event='knock'").n === 0,
+  && DB.one("SELECT n FROM coverage WHERE aspect='4:3-stretch' AND lang='en' AND event='knock'")?.n === 1, "Evo 对局中存的助攻击倒：记成击倒，覆盖表按事件加一");
+check(await pool.deleteItem(env, knockShot.json.id) && DB.one("SELECT n FROM coverage WHERE aspect='4:3-stretch' AND lang='en' AND event='knock'").n === 0,
   "删掉它：覆盖表按事件减回去（后面的份数不受影响）");
 
 // 限速

@@ -65,9 +65,19 @@ const VERSION = /^[0-9A-Za-z.\-]{1,20}$/;
 const MATCH = /^[0-9a-f]{16}$/;
 // 征集清单的"事件"一维（2026-12-02 用户定的 10 种，加上对局中任意画面）：网站上选，Evo 传的按画面和挑它的原因算（eventOf）
 export const EVENTS = ["summary", "xp", "lobby", "match_start", "hud_top", "knock", "kill", "eliminated", "champion", "spectate", "in_match"];
-export const ASPECTS = ["16:9", "16:10", "4:3", "21:9", "32:9"];  // 网站上分开显示的画面比例，别的算"其他"
+// 网站上分开显示的画面比例（2026-12-02 用户定的：4:3 分拉伸和带黑边），别的算"其他"（other；网站上让玩家填游戏的长和宽，存在 meta 里）
+export const ASPECTS = ["16:9", "16:10", "4:3-stretch", "4:3-bars", "21:9", "32:9"];
 export const LEVELS = [5, 30, 200];  // 少于 5 份急缺、少于 30 还要、少于 200 有一些、再多够多了（照样收）
 const FROM_REASON = { knock: "knock", assist_knock: "knock", kill_change: "kill" };
+
+// 画面比例统一成网站上的写法：ASPECTS 里的、other 照收；只写了 4:3 的（老版本、别的写法）按有没有黑边分拉伸 / 带黑边；
+// 别的 16:9 这样的写法照收（网站上算"其他"）
+export function aspectOf(aspect, bars) {
+  if (typeof aspect !== "string") return "";
+  if (ASPECTS.includes(aspect) || aspect === "other") return aspect;
+  if (aspect === "4:3") return bars ? "4:3-bars" : "4:3-stretch";
+  return ASPECT.test(aspect) ? aspect : "";
+}
 
 // 一份素材算哪种事件：给了 EVENTS 里的就用它；Evo 对局中存的按挑它的原因（击倒、击杀数变了），别的按画面
 export function eventOf(screen, reason, event) {
@@ -337,7 +347,7 @@ export function cleanMeta(header, now = Date.now()) {
   const size = (v) => (Number.isInteger(v) && v > 0 && v <= 20000 ? v : null);
   return {
     screen: tag(raw.screen),
-    aspect: typeof raw.aspect === "string" && ASPECT.test(raw.aspect) ? raw.aspect : "",
+    aspect: aspectOf(raw.aspect, raw.bars),
     lang: typeof raw.lang === "string" && LANG.test(raw.lang) ? raw.lang : "",
     reason: tag(raw.reason),
     event: eventOf(tag(raw.screen), tag(raw.reason), tag(raw.event)),
@@ -643,7 +653,7 @@ export async function saveCampaign(env, c) {
   if (!title) return null;
   const note = cleanText(c.note ?? "", 300, true) ?? "";
   const kind = c.kind === "image" || c.kind === "clip" ? c.kind : "";
-  const aspect = typeof c.aspect === "string" && ASPECT.test(c.aspect) ? c.aspect : "";
+  const aspect = aspectOf(c.aspect, false);
   const lang = typeof c.lang === "string" && LANG.test(c.lang) ? c.lang : "";
   const event = EVENTS.includes(c.event) ? c.event : "";
   const active = c.active === false ? 0 : 1;

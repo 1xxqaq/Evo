@@ -337,3 +337,15 @@ p, li { text-wrap: pretty; }
   .ecard { padding: 14px 14px 12px; }
   .ecard-what { display: none; }
 }
+
+/* 画面比例选"其他"：填游戏的长和宽（2026-12-02 用户要的） */
+.res { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 4px; }
+.res-field { display: inline-flex; align-items: center; gap: 6px; font-size: 14px; font-weight: 700; }
+.res input { width: 96px; min-height: 40px; padding: 0 10px; border: 2px solid var(--line); background: var(--bg); font-family: var(--latin); font-size: 16px; }
+.res input:focus { border-color: var(--accent); outline: none; }
+.res-x { font-family: var(--latin); color: var(--muted); }
+.res-msg { font-size: 13px; color: var(--bad); }
+.res-free .res input { flex: 1; min-width: 0; width: auto; }
+.sm thead th { white-space: pre-line; line-height: 1.25; vertical-align: bottom; }
+.smalls { grid-template-columns: repeat(auto-fill, minmax(460px, 1fr)); }
+@media (max-width: 880px) { .smalls { grid-template-columns: 1fr; } }

@@ -165,6 +165,9 @@ def upload_checks(rows):
                                                and abs(plain["captured_at"] / 1000 - datetime.now().timestamp()) < 600)
     edited = by_reason.get("corrected", ({}, {}))[0]
     out["改过的局：注明 corrected、带改过哪几项"] = edited.get("answers", {}).get("edited") == ["kills"]
+    out["4:3 按有没有黑边分成拉伸、带黑边"] = (pool_upload.aspect_key("4:3", None) == "4:3-stretch"
+                                       and pool_upload.aspect_key("4:3", [0, 0.06, 0, 0.06]) == "4:3-bars"
+                                       and pool_upload.aspect_key("16:10", None) == "16:10")
     pending = by_reason.get("pending", ({}, {}))[0]
     out["过了 7 天还没确认的：照样传，注明没确认"] = pending.get("answers", {}).get("confirmed") is False
     keys = {m["match"] for m, _ in got}
