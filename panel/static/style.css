@@ -505,6 +505,11 @@ code { font-family: Consolas, monospace; font-size: 13px; padding: 1px 6px; bord
 .chart-empty { flex: 1; min-height: 200px; display: flex; align-items: center; justify-content: center; color: var(--muted); font-size: 13px;
   border: 1px dashed var(--dashed); border-radius: 6px; }
 
+/* 总览页去素材池网站校准识别的窄卡片（段位卡片和场均那一行中间）：一句话中间夹一个和「派圈助手」一样的按钮（Evo 图标 + Evo Pool），窄了就换行 */
+.pool-strip { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding: 6px 20px; font-size: 14px; line-height: 1.6; }
+.pool-strip-btn { min-height: 32px; padding: 3px 12px; }  /* 用户嫌整条太高（2026-12-03）：比「派圈助手」的按钮矮一些 */
+.pool-strip-btn .partner-icon { margin-left: 0; }
+
 .stat-row { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 12px; }
 .stat { padding: 18px 20px; }
 .stat-value { font-size: 30px; font-weight: 600; margin-top: 4px; }
@@ -2579,6 +2584,7 @@ button.watch-mate:focus-visible { outline: 2px solid var(--p3-bg); outline-offse
 .side-collapsed .pool-btn-body { flex-direction: column; align-items: center; gap: 0; }
 .side-collapsed .pool-rank, .side-collapsed .pool-cta-long, .side-collapsed .pool-state { display: none; }
 .pool-panel { position: fixed; left: calc(var(--side-w) + 8px); bottom: 12px; z-index: 30; display: flex; flex-direction: column; gap: 12px;
+  max-height: calc(100vh - 24px); overflow-y: auto;
   width: min(360px, calc(100vw - var(--side-w) - 24px)); padding: 16px; border: 1px solid var(--border); border-radius: 8px;
   background: var(--card); box-shadow: 0 16px 48px rgb(0 0 0 / 0.45); }
 [data-theme="light"] .pool-panel { box-shadow: 0 16px 40px rgb(0 0 0 / 0.12); }
