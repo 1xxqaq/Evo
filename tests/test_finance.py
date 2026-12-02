@@ -145,8 +145,8 @@ def checks():
         re.search(r'finance-label">收入</span>\s*<span class="num finance-amount finance-in">\+¥0\.30<', loaded) is not None
         and re.search(r'finance-label">支出</span>\s*<span class="num finance-amount finance-out">−¥1,272\.50<', loaded) is not None
         and "截至" in text(loaded) and "2026-12-02" in loaded and 'aria-haspopup="dialog"' in loaded)
-    out["水池：卡片里有画布（读屏软件跳过），水位写在 data-level；读屏念结余（支出比收入多时这样说）"] = (
-        re.search(r'<canvas class="finance-water" data-level="0" aria-hidden="true">', loaded) is not None
+    out["水池：卡片里有画布（读屏软件跳过）；支出比收入多：水位 0、标 data-deficit（画红色波浪线），读屏念\"支出比收入多\""] = (
+        re.search(r'<canvas class="finance-water" data-level="0" data-deficit="1" aria-hidden="true">', loaded) is not None
         and '<span class="sr-only">结余 −¥1,272.20，支出比收入多。</span>' in loaded)
     rows = table_rows(loaded)
     out["明细四列（类型、名称、金额、备注），按文件里的顺序，收入 +、支出 −"] = (
@@ -176,8 +176,8 @@ def checks():
     Handler.body = json.dumps({"v": 1, "updated": "2026-12-02", "items": [
         {"kind": "in", "name": "分成", "amount": 1000}, {"kind": "out", "name": "域名", "amount": 250}]}).encode("utf-8")
     half = card("?load=1")
-    out["有结余时：水位 0.75，读屏念\"结余 ¥750.00，占收入的 75%\""] = (
-        'data-level="0.75"' in half and "结余 ¥750.00，占收入的 75%。" in half)
+    out["有结余时：水位 0.75、没有 data-deficit，读屏念\"结余 ¥750.00，占收入的 75%\""] = (
+        'data-level="0.75" aria-hidden' in half and "data-deficit" not in half and "结余 ¥750.00，占收入的 75%。" in half)
 
     # ---- 没读到 ----
     saved = json.loads(finance_data.CACHE_PATH.read_text(encoding="utf-8"))
@@ -218,7 +218,7 @@ def checks():
     script.close()
     out["水池的脚本：设置页引入了、能取到；水面平静了就停（不一直画）、关了动画效果不动；深浅两套主题都有水的颜色"] = (
         "finance_water.js" in page and script.status_code == 200 and "evoFinanceWater" in water
-        and "prefers-reduced-motion" in water and "STILL" in water
+        and "prefers-reduced-motion" in water and "STILL" in water and "dataset.deficit" in water and "--bad" in water
         and len(re.findall(r"--water-rgb: [\d, ]+; --water-top: [\d.]+; --water-bottom: [\d.]+; --water-line: [\d.]+;", css)) == 2)
     return out
 

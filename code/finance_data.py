@@ -183,7 +183,7 @@ def view(result):
            "off": result["off"], "error": result["error"], "ok": result["ok"]}
     if data:
         income, balance = data["income"], data["income"] - data["expense"]
-        out.update(level=level(data),
+        out.update(level=level(data), deficit=balance < 0,  # 亏了：卡片底部一条红色的波浪线（12-02 用户要的）
                    balance=("" if balance >= 0 else "−") + money(abs(balance)),
                    share=round(balance * 100 / income) if income > 0 and balance >= 0 else None)
         out.update(income=money(data["income"]), expense=money(data["expense"]), updated=data["updated"],

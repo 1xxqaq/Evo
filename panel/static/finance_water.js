@@ -2,6 +2,8 @@
    照那种效果的样子自己写的，没有用 React Bits 的代码（它的许可证 MIT + Commons Clause 不让改写后再发布，和 AGPL 也合不到一起）。
 
    - 水位 = 结余占收入的比例（<canvas data-level="0–1">，finance_data.level 算好的），最高画到卡片的 MAX_LEVEL；0 就是空池子
+   - 支出比收入多（data-deficit="1"，12-02 用户要的）：没有水，卡片底部一条红色的波浪线（颜色是 --bad），
+     平静时也是弯的（DEFICIT_WAVE）；鼠标划过照样起波纹、溅起红色的小水珠
    - 打开时水从底下涨上来；水面是一排小柱子连成的弹簧（常见的一维水波：每根被拉回原位，再带动左右两根），
      鼠标在卡片上划过时按移动的快慢压一下那里的水面，波纹往两边散开、慢慢平静；刚打开、鼠标移进来时水面轻轻晃几下；
      划得快时溅起几颗小水珠，落回水面再荡一下（12-02 用户说"水花还不够大"，加大了波纹、加了水珠）
@@ -27,20 +29,25 @@
   var SWAY = 2.4;            // 轻轻晃的幅度（像素），每帧乘 SWAY_DECAY 慢慢停下
   var SWAY_DECAY = 0.988;
   var STILL = 0.04;          // 都小于这个就算平静了
+  var DEFICIT_PX = 7;        // 亏了：红色波浪线离卡片底边多少像素
+  var DEFICIT_WAVE = 2.5;    // 亏了：红色波浪线平静时的起伏（像素），停下以后照样是弯的
   var reduce = window.matchMedia("(prefers-reduced-motion: reduce)");
 
   function colors() {
     var s = getComputedStyle(document.documentElement);
     function num(name, fallback) { var v = parseFloat(s.getPropertyValue(name)); return isNaN(v) ? fallback : v; }
     return { rgb: s.getPropertyValue("--water-rgb").trim() || "76, 154, 255",
-             top: num("--water-top", 0.16), bottom: num("--water-bottom", 0.26), line: num("--water-line", 0.7) };
+             top: num("--water-top", 0.16), bottom: num("--water-bottom", 0.26), line: num("--water-line", 0.7),
+             bad: s.getPropertyValue("--bad").trim() || "#FF8A8A" };
   }
 
   window.evoFinanceWater = function (canvas) {
     if (!canvas || !canvas.getContext) return;
     var box = canvas.parentElement;
     var ctx = canvas.getContext("2d");
-    var target = Math.min(Math.max(parseFloat(canvas.dataset.level) || 0, 0), 1);
+    var deficit = canvas.dataset.deficit === "1";
+    // level：正常时是水位（0–1）；亏了时是红线从底边下面升上来的进度（0–1）
+    var target = deficit ? 1 : Math.min(Math.max(parseFloat(canvas.dataset.level) || 0, 0), 1);
     var level = reduce.matches ? target : 0;
     var started = performance.now();
     var width = 0, height = 0, h = [], v = [], drops = [];  // drops：溅起来的小水珠 {x, y, vx, vy, r}
@@ -57,11 +64,16 @@
       h.length = v.length = n;
     }
 
+    function base() {  // 平静时水面（亏了时是红线）离卡片顶多少像素
+      return deficit ? height + 4 - level * (DEFICIT_PX + 4) : height - level * height * MAX_LEVEL;
+    }
+
     function surface(i, back) {  // 第 i 根柱子的水面高度（离卡片顶多少像素）
       var x = i * GAP, wave = back
         ? sway * 0.8 * Math.sin(x * 0.045 - phase * 1.2 + 1.7)
         : sway * (0.65 * Math.sin(x * 0.03 + phase) + 0.35 * Math.sin(x * 0.075 - phase * 1.4));
-      var y = height - level * height * MAX_LEVEL + (back ? h[i] * 0.5 : h[i]) + wave;
+      if (deficit && !back) wave += DEFICIT_WAVE * Math.sin(x * 0.11 + phase * 0.5);  // 红线一直是弯的
+      var y = base() + (back ? h[i] * 0.5 : h[i]) + wave;
       return Math.min(Math.max(y, 2), height);  // 浪再大也不出卡片
     }
 
@@ -77,7 +89,20 @@
     function draw() {
       ctx.clearRect(0, 0, width, height);
       if (level <= 0.001 || !width) return;
-      var top = height - level * height * MAX_LEVEL;
+      if (!deficit) fillWater();
+      ctx.beginPath();  // 水面一道亮线；亏了时只有这一道红线
+      for (var i = 0; i < h.length; i++) ctx[i ? "lineTo" : "moveTo"](Math.min(i * GAP, width), surface(i, false));
+      ctx.strokeStyle = deficit ? paint.bad : "rgba(" + paint.rgb + "," + paint.line + ")";
+      ctx.lineWidth = deficit ? 2 : 1.5;
+      ctx.stroke();
+      if (drops.length) {  // 溅起来的小水珠
+        ctx.fillStyle = deficit ? paint.bad : "rgba(" + paint.rgb + "," + Math.min(1, paint.line + 0.15) + ")";
+        drops.forEach(function (d) { ctx.beginPath(); ctx.arc(d.x, d.y, d.r, 0, Math.PI * 2); ctx.fill(); });
+      }
+    }
+
+    function fillWater() {
+      var top = base();
       // 后面一层：淡一点、和前面错开，看起来有深度。只画在前面那层水面的上方（裁掉重叠的部分），
       // 不然两层叠在一起颜色变浓，浅色主题下压在水上的灰字就不够清楚了
       ctx.save();
@@ -97,15 +122,6 @@
       ctx.beginPath();
       trace(false);
       ctx.fill();
-      ctx.beginPath();  // 水面一道亮线
-      for (var i = 0; i < h.length; i++) ctx[i ? "lineTo" : "moveTo"](Math.min(i * GAP, width), surface(i, false));
-      ctx.strokeStyle = "rgba(" + paint.rgb + "," + paint.line + ")";
-      ctx.lineWidth = 1.5;
-      ctx.stroke();
-      if (drops.length) {  // 溅起来的小水珠
-        ctx.fillStyle = "rgba(" + paint.rgb + "," + Math.min(1, paint.line + 0.15) + ")";
-        drops.forEach(function (d) { ctx.beginPath(); ctx.arc(d.x, d.y, d.r, 0, Math.PI * 2); ctx.fill(); });
-      }
     }
 
     function fly() {  // 水珠往上飞、掉下来；落回水面时在那里再荡一下
@@ -175,7 +191,7 @@
       if (reduce.matches || level <= 0.001) return;
       var rect = canvas.getBoundingClientRect();
       var x = e.clientX - rect.left, y = e.clientY - rect.top;
-      if (y < height - level * height * MAX_LEVEL - 40) return;  // 离水面太远（在水面上方 40 像素以外）不起波纹
+      if (y < base() - 40) return;  // 离水面太远（在水面上方 40 像素以外）不起波纹
       if (x < 0 || x > width) return;
       var i = column(x), speed = Math.hypot(e.movementX || 0, e.movementY || 0);
       var push = Math.min(speed * PUSH, PUSH_MAX);

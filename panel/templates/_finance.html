@@ -14,8 +14,9 @@
   {%- elif f.state == "ready" %}
   <button type="button" class="finance-open" data-finance-open aria-haspopup="dialog">
     {# 水池（2026-12-02 用户选的：水位表示结余）：水位 = 结余占收入的比例，画在字的后面，鼠标划过起波纹（finance_water.js）。
+       支出比收入多（data-deficit）：没有水，卡片底部一条红色的波浪线（用户要的）。
        只是装饰：读屏软件念下面那句结余 #}
-    <canvas class="finance-water" data-level="{{ f.level }}" aria-hidden="true"></canvas>
+    <canvas class="finance-water" data-level="{{ f.level }}"{% if f.deficit %} data-deficit="1"{% endif %} aria-hidden="true"></canvas>
     <span class="sr-only">结余 {{ f.balance }}{% if f.share is not none %}，占收入的 {{ f.share }}%{% else %}，支出比收入多{% endif %}。</span>
     <span class="finance-row">
       <span class="finance-label">收入</span>
