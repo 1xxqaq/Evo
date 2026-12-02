@@ -58,7 +58,7 @@ SECTIONS = [
                               "code/watch_douyu.py", "code/flv_relay.py", "code/watch_douyin.py", "code/watch_bilibili.py", "code/watch_twitch.py", "code/hls_relay.py", "code/danmaku.py", "code/douyin_chat.py", "code/bili_login.py", "code/douyu_login.py", "code/login_window.py",
                               "code/secret_store.py", "code/qr.py"]),
     ("页面", "反馈版", ["code/panel_feedback.py", "code/feedback.py"]),
-    ("页面", "工具（百宝箱）", ["code/panel_tools.py", "code/launch_options.py"]),
+    ("页面", "工具（百宝箱）", ["code/panel_tools.py", "code/launch_options.py", "code/community.py", "tools/community_options.py"]),
     ("页面", "Evo 账户和云备份", ["code/panel_account.py", "code/account.py", "code/cloud_backup.py"]),
     ("页面", "素材池（帮 Evo 变得更准）", ["code/panel_pool.py", "code/pool_upload.py"]),
     ("页面", "模板（panel/templates/）", ["panel/templates/*.html", "panel/templates/share/*.svg"]),
@@ -94,7 +94,11 @@ SECTIONS = [
                          "录像片段，pool.js 上传、征集清单、贡献榜、我的、网站登录（转给账户服务器）、注销时全删、后台用的函数，"
                          "worker.js 外壳和只能经 service binding 调的 AccountHooks、Admin，schema.sql 建表（migrations/ 给已有的库加列），"
                          "test.mjs 测试（node server/pool/test.mjs），web/ 素材池网站（index.html、app.css、app.js，和官网同一套样子），"
-                         "wrangler.toml 部署配置")]),
+                         "wrangler.toml 部署配置"),
+        ("server/community/", "启动项方案分享的服务器 community.evotracker.cn（Cloudflare Worker + D1，2026-12-02 写的，还没部署）：community.js 分享、"
+                              "列表、赞踩、我的、注销时全删、后台用的函数，worker.js 外壳和只能经 service binding 调的 AccountHooks，"
+                              "options.js 白名单（tools/community_options.py 从 launch_options.py 生成），schema.sql 建表，"
+                              "test.mjs 测试（node server/community/test.mjs），wrangler.toml 部署配置")]),
     ("录像", None, ["code/recorder.py", "code/match_recording.py", "code/highlights.py",
                   "code/obs_control.py", "code/obs_engine.py", "code/panel_recordings.py"]),
     ("测试工具（给玩家的 Evo测试工具.exe）", None, [

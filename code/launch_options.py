@@ -86,3 +86,12 @@ def _add_previews():
 
 
 _add_previews()
+
+
+def export():
+    """给方案分享的服务器（server/community）按白名单检查用的清单，按页面上的顺序：
+    [{"id", "set"（选一个的组 id 或 None）, "label", "args", "fields": [{"key", "min", "max"}]}]。
+    tools/community_options.py 把它写成 server/community/options.js。"""
+    return [{"id": item["id"], "set": set_id, "label": item["label"], "args": item["args"],
+             "fields": [{"key": f["key"], "min": f["min"], "max": f["max"]} for f in item.get("fields", ())]}
+            for _, set_id, item in entries()]
