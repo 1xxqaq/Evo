@@ -32,6 +32,7 @@ import autostart
 import calibration
 import data_move
 import evo_usage
+import finance_data
 import game_aspect
 import game_lang
 import game_window
@@ -1999,6 +2000,15 @@ def shots_usage():
     return render_template("_shots.html", shots_locked=screenshots.in_project(), shots={
         "count": count, "size": size_text(size), "recording": screenshots.recording_folder() is not None,
         "clean_count": clean.deleted, "clean_convert": clean.converted, "clean_size": size_text(clean.freed)})
+
+
+@app.get("/settings/finance")
+def finance_card():
+    """设置页的「收支公示」卡片和明细弹窗（_finance.html，finance_data.py）：设置页先打开、卡片写着"正在读取…"，
+    页面上的脚本再来取，按 id 换掉。开着"自动检查新版本"时读线上的；关着时只给存着的，?load=1（玩家点了"读取"）才联网。"""
+    load = request.args.get("load") == "1"
+    return render_template("_finance.html", finance=finance_data.view(
+        finance_data.get(allowed=load or finance_data.enabled(), force=load)))
 
 
 @app.post("/settings/keep-shots")

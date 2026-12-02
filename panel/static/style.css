@@ -878,6 +878,52 @@ table.stats-table { width: 100%; border-collapse: collapse; }
 .support-text { margin: 0; line-height: 1.8; }
 .support-body .dialog-actions { flex-wrap: wrap; }
 .dialog.support-qr-dialog { width: min(340px, calc(100vw - 32px)); }
+/* 收支公示（2026-12-02，_finance.html）：右边一列最下面的小卡片，绿字收入、红字支出（还写着"收入""支出"和 + / −，不只靠颜色），
+   整块是一个按钮，点开弹窗看明细（类型、名称、金额、备注）。颜色用 --good / --bad：深色卡片上 9 : 1 以上、白色卡片上 5 : 1 以上 */
+.finance-card { padding: 20px 24px; }
+.finance-card h3 { margin: 0 0 10px; font-size: 14px; }
+.finance-slot { display: flex; flex-direction: column; gap: 10px; }
+.finance-open { display: flex; flex-direction: column; gap: 6px; width: 100%; margin: 0; padding: 12px 14px; text-align: left;
+  font: inherit; color: inherit; background: var(--inset); border: 1px solid var(--border); border-radius: 6px; cursor: pointer;
+  transition: border-color 150ms ease, background-color 150ms ease; }
+.finance-open:hover { border-color: var(--muted); }
+.finance-open:focus-visible { outline: 2px solid var(--p3-bg); outline-offset: 2px; }
+.finance-row { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+.finance-label { color: var(--muted); font-size: 13px; }
+.finance-amount { font-size: 20px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.finance-in { color: var(--good); }
+.finance-out { color: var(--bad); }
+.finance-more { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 4px; padding-top: 8px;
+  border-top: 1px solid var(--row-border); color: var(--muted); font-size: 12px; }
+.finance-go { display: inline-flex; align-items: center; gap: 2px; color: var(--text); }
+.finance-open:hover .finance-go svg { transform: translateX(2px); }
+.finance-go svg { transition: transform 150ms ease; }
+.finance-hint { margin: 0; color: var(--muted); font-size: 12px; line-height: 1.7; }
+.finance-hint .btn-text { font-size: 12px; padding: 0 2px; }
+.finance-error { color: var(--bad); }
+.finance-load-btn { align-self: flex-start; }
+.dialog.finance-dialog { width: min(720px, calc(100vw - 32px)); }
+.finance-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+.finance-date { color: var(--muted); font-size: 12px; }
+.finance-sum { display: flex; flex-wrap: wrap; gap: 8px 32px; padding: 12px 14px; border: 1px solid var(--border); border-radius: 6px;
+  background: var(--inset); }
+.finance-sum > div { display: flex; align-items: baseline; gap: 10px; }
+.finance-table-wrap { max-height: min(420px, calc(100vh - 300px)); overflow: auto; }
+.finance-table-wrap:focus-visible { outline: 2px solid var(--p3-bg); outline-offset: 2px; }
+.finance-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.finance-table th { position: sticky; top: 0; padding: 0 10px 8px; background: var(--card); font-weight: 500; font-size: 12px;
+  color: var(--muted); text-align: left; white-space: nowrap; }
+.finance-table td { padding: 10px; border-top: 1px solid var(--row-border); vertical-align: top; line-height: 1.6; }
+.finance-table th:first-child, .finance-table td:first-child { padding-left: 0; }
+.finance-table th:last-child, .finance-table td:last-child { padding-right: 0; }
+.finance-table .right { text-align: right; }
+.finance-table td.num { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.finance-table td:first-child { white-space: nowrap; }
+.finance-note { color: var(--muted); min-width: 120px; }
+.finance-kind { display: inline-block; padding: 1px 8px; border-radius: 4px; font-size: 12px; border: 1px solid currentColor; }
+.finance-kind-in { color: var(--good); }
+.finance-kind-out { color: var(--bad); }
+@media (prefers-reduced-motion: reduce) { .finance-open, .finance-go svg { transition: none; } }
 /* "意见反馈"下面的"发送日志"（2026-11-29）：和"意见反馈"一样宽；弹窗一步一步换内容（settings.html 的 data-logs-step） */
 .send-logs-btn { width: 100%; justify-content: center; min-height: 40px; margin-top: 12px; }
 .send-logs-btn svg { flex: none; color: var(--muted); }

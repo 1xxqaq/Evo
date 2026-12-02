@@ -611,6 +611,13 @@
     </div>
     {% endif %}
   </section>
+
+  {# 收支公示（2026-12-02 用户要的）：放在右边一列最下面（线上没有文件时整张藏起来，不挤动上面的卡片）。
+     先写"正在读取…"，页面上的脚本再取 /settings/finance 换上（_finance.html、finance_data.py） #}
+  <section class="card finance-card" id="finance" aria-labelledby="h-finance">
+    <h3 class="setting-name" id="h-finance">收支公示</h3>
+    {% with finance=None %}{% include "_finance.html" %}{% endwith %}
+  </section>
   </div>
 </div>
 
@@ -1033,6 +1040,48 @@
         el.textContent = "没统计出来，重新打开这一页再试";
       });
     });
+  // 收支公示（_finance.html）：页面先打开，再取 /settings/finance，按 id 换掉卡片和明细弹窗。"读取""重试"带 ?load=1（点了才联网）；
+  // 线上没有这个文件时整张卡片藏起来。卡片、弹窗会被换掉，所以点击都挂在 document 上
+  (function () {
+    var card = document.getElementById("finance");
+    function load(force) {
+      var slot = document.getElementById("finance-card");
+      slot.setAttribute("aria-busy", "true");
+      slot.querySelectorAll("[data-finance-load]").forEach(function (b) { b.disabled = true; b.textContent = "正在读取…"; });
+      fetch("{{ url_for('finance_card') }}" + (force ? "?load=1" : ""), { cache: "no-store" })
+        .then(function (r) { if (!r.ok) throw new Error(); return r.text(); })
+        .then(function (html) {
+          new DOMParser().parseFromString(html, "text/html").querySelectorAll("[data-finance]").forEach(function (el) {
+            var old = document.getElementById(el.id);
+            if (old) old.replaceWith(document.importNode(el, true));
+          });
+          card.hidden = !!document.querySelector("#finance-card[data-finance-missing]");
+          if (force) {  // 点了"读取""重试"：焦点放到换上来的卡片里，读屏软件也知道换好了
+            var next = document.querySelector("#finance-card [data-finance-open], #finance-card [data-finance-load]");
+            if (next) next.focus();
+          }
+        })
+        .catch(function () {
+          var now = document.getElementById("finance-card");
+          now.removeAttribute("aria-busy");
+          now.innerHTML = '<p class="finance-hint finance-error">没有读到，重新打开这一页再试</p>';
+        });
+    }
+    document.addEventListener("click", function (e) {
+      var dialog = document.getElementById("finance-dialog");
+      if (e.target.closest("[data-finance-open]") && dialog.showModal) {
+        dialog.showModal();
+        dialog.querySelector("h2").focus();
+      } else if (e.target.closest("[data-finance-load]")) {
+        load(true);
+      } else if (e.target.closest("[data-finance-close]") || e.target === dialog) {  // "关闭"、点弹窗外面（背景）
+        dialog.close();
+        var opener = document.querySelector("[data-finance-open]");
+        if (opener) opener.focus();
+      }
+    });
+    load(false);
+  })();
   // 删截图：确认后按钮变成"正在删除…"（截图多时要一两秒）
   document.getElementById("clean-form").addEventListener("submit", function (e) {
     if (e.defaultPrevented) return;  // 确认框里点了"取消"
