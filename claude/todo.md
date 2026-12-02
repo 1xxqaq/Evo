@@ -383,6 +383,7 @@
 
 ## 八、要你来做或决定的
 
+- [ ] **战绩默认放在带版本号的文件夹里面，整个删掉会连战绩一起删**（2026-12-02 一键更新失败小组排查反馈版 #76、#63 时发现，用户说先记进待办）：Windows 自带的"全部解压缩"会把 `Evo-0.8.0-win64.zip` 解到 `Evo-0.8.0-win64\Evo\`，战绩默认在程序旁边，也就成了 `Evo-0.8.0-win64\Evo Tracker Data`（在带版本号的文件夹里面）。本机日志里这样放的玩家不少（`D:\evo\Evo-0.7.6-win64\Evo`、`…\Downloads\Evo-0.7.4-win64\Evo` 等，#76 那位也是）。照使用说明"删掉旧程序文件夹、解压新的"时，要是把整个 `Evo-x.y.z-win64` 删了，战绩跟着没了。一键更新、下一版起的"找以前的战绩"（`code/old_data.py`）都管不了这种删法。**要用户定**怎么做：① 改使用说明（`release/使用说明.txt`、官网）写清"只删 Evo 那个文件夹"；② 改压缩包里的结构（比如最外层不套 `Evo/`，或战绩不默认放在程序旁边）——要连带看一键更新、补丁包、Mirror酱 的增量包、安装程序（`tools/evo.iss`）和 `paths.resolve_data_dir` 的找法；③ Evo 发现自己在 `Evo-x.y.z-win64\Evo` 这种位置时提醒一次。排查经过见 `bugs_test/一键更新失败_排查和方案_20261202.md`（不进 git）
 - [ ] **检查更新的结果显示得更清楚**（10-17 发现，还没决定要不要改）：① 点"检查更新"后页面跳回顶部，失败时只有按钮旁边一行灰色小字，容易看漏——改成结果显示在按钮旁边（失败用红色），点完停在"更新"这一栏；② `update_check.fetch_latest` 把所有错误（包括 404）都说成"连不上更新服务器"——分开说：网络不通 / 超时、服务器上没有版本文件、格式不对
 - [ ] **发布宣传片**：`release/宣传片/renders/Evo宣传片_1080p60.mp4`（不进 git）；发到 B 站等地方时，简介里要加音乐署名：`"Chill Wave" Kevin MacLeod (incompetech.com) Licensed under Creative Commons: By Attribution 4.0 License`；要改就改 `release/宣传片/` 里的文件再出片（命令见 `release/宣传片/分镜.md`）。11-08：`release/宣传片/` 用户自己删了（不用还原）
 - [ ] **发布第二支宣传片（Evo × 派圈助手）**：成片 `release/宣传片2/renders/Evo派圈助手宣传片_1080p60.mp4`（57.5 秒、1080p 60 帧、-15.8 LUFS，不进 git）；封面在 `release/宣传片2/封面/`（用户 11-08 倾向 A：`封面A_16x9.png`、`封面A_4x3.png`）。发到 B 站等地方时简介里要加音乐署名：`"Getting it Done" Kevin MacLeod (incompetech.com) Licensed under Creative Commons: By Attribution 4.0 License`。要改就改 `release/宣传片2/` 里的文件再出片（命令、分镜、用户定过的东西都在那里的 `分镜.md`）
