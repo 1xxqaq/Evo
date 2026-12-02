@@ -266,8 +266,26 @@ export async function tencentSend(env, email, code, purpose) {
   });
 }
 
+// 测试邮箱（secret TENCENT_TEST_EMAILS，逗号或空格分隔；2026-12-03 用户要的）：发给这些地址的验证码不管 Cloudflare 额度剩多少，
+// 都直接走腾讯云。用来随时确认线上存的密钥、模板真能用（平时额度没用完，腾讯云这条路走不到；密钥粘贴错了要等额度用完那天才暴露）。
+// 腾讯云发的信发件人是 noreply@mail.evotracker.cn（Cloudflare 的是 noreply@evotracker.cn）。存成 secret：开发者自己的邮箱不进 git
+export function tencentTestEmail(env, email) {
+  return String(env.TENCENT_TEST_EMAILS || "").toLowerCase().split(/[\s,，;；]+/).filter(Boolean).includes(email);
+}
+
 // 发一封验证码信：Cloudflare 发出去回 null；发不出去回给玩家的错误代号（busy：今天的额度用完了；send_failed：别的原因）
 async function deliver(env, email, code, purpose) {
+  if (tencentTestEmail(env, email)) {
+    // 测试邮箱：只走腾讯云。没配好（密钥被删了、模板编号是 0）或者发不出去都回 send_failed（"验证码没发出去"），
+    // 不退回 Cloudflare：退回去就看不出腾讯云坏了
+    if (!tencentReady(env)) return "send_failed";
+    try {
+      await tencentSend(env, email, code, purpose);
+      return null;
+    } catch {
+      return "send_failed";
+    }
+  }
   if (!env.EMAIL) return "send_failed";
   try {
     await env.EMAIL.send({ to: email, from: SENDER, ...mailBody(code, purpose) });

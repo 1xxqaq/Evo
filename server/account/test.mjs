@@ -281,6 +281,37 @@ check(cleanText("一二三四五六七八九十一二三四五六七", 16).lengt
     noKey.EMAIL.error = "E_DAILY_LIMIT_EXCEEDED";
     const [, r8] = await call(noKey, "POST", "/v1/code", { body: { email: "a@qq.com" } });
     check(r7.error === "busy" && r8.error === "busy" && calls.length === before, "模板编号还是 0、没填密钥：当没有这条通道，busy");
+
+    // 测试邮箱（TENCENT_TEST_EMAILS）：不管 Cloudflare 额度，直接走腾讯云
+    const testEnv = { ...tencentEnv(), TENCENT_TEST_EMAILS: "Dev@QQ.com， other@163.com  again@qq.com" };
+    const n0 = calls.length;
+    const [t1, tr1] = await call(testEnv, "POST", "/v1/code", { body: { email: "dev@qq.com" } });
+    check(t1 === 200 && tr1.ok && calls.length === n0 + 1 && testEnv.EMAIL.sent.length === 0
+          && calls.at(-1).body.Destination.join() === "dev@qq.com",
+          "测试邮箱：Cloudflare 好好的也直接走腾讯云（不区分大小写，中文逗号也认）");
+    const testCode = JSON.parse(calls.at(-1).body.Template.TemplateData).code;
+    const [t2, tr2] = await call(testEnv, "POST", "/v1/login", { body: { email: "dev@qq.com", code: testCode, device: DEVICE_A } });
+    check(t2 === 200 && tr2.ok, "测试邮箱：腾讯云发的验证码能登录");
+    const [t3] = await call(testEnv, "POST", "/v1/code", { body: { email: "player@qq.com" } });
+    check(t3 === 200 && testEnv.EMAIL.sent.length === 1 && calls.length === n0 + 1, "别的邮箱照旧走 Cloudflare");
+    answer = () => Response.json({ Response: { Error: { Code: "AuthFailure.SecretIdNotFound", Message: "密钥不存在" }, RequestId: "r4" } });
+    const [t4, tr4] = await call(testEnv, "POST", "/v1/code", { body: { email: "other@163.com" } });
+    check(t4 === 503 && tr4.error === "send_failed" && testEnv.EMAIL.sent.length === 1
+          && env.DB.rows("SELECT * FROM codes WHERE email = 'other@163.com'").length === 0,
+          "测试邮箱、腾讯云出错（比如密钥粘错了）：send_failed，不退回 Cloudflare（这样才看得出腾讯云坏了）");
+    const offEnv = { ...tencentEnv(), TENCENT_SECRET_KEY: undefined, TENCENT_TEST_EMAILS: "dev@qq.com" };
+    const [t5, tr5] = await call(offEnv, "POST", "/v1/code", { body: { email: "dev@qq.com" } });
+    const [t6] = await call(offEnv, "POST", "/v1/code", { body: { email: "player@qq.com" } });
+    check(t5 === 503 && tr5.error === "send_failed" && t6 === 200 && offEnv.EMAIL.sent.length === 1
+          && offEnv.EMAIL.sent[0].to === "player@qq.com",
+          "密钥被删了：测试邮箱回 send_failed（不悄悄改走 Cloudflare），别的邮箱照旧");
+    answer = () => Response.json({ Response: { MessageId: "y", RequestId: "r5" } });
+    const [t7] = await call(testEnv, "POST", "/v1/code", { body: { email: "again@qq.com" } });
+    const [t8, tr8] = await call(testEnv, "POST", "/v1/code", { body: { email: "again@qq.com" } });
+    check(t7 === 200 && t8 === 429 && tr8.error === "too_often"
+          && env.DB.rows("SELECT * FROM code_sends WHERE email = 'again@qq.com'").length === 0
+          && testEnv.DB.rows("SELECT * FROM code_sends WHERE email = 'again@qq.com'").length === 1,
+          "测试邮箱也照常限速（1 分钟 1 次）、发信记录一次一条，不能拿来刷信");
   } finally {
     globalThis.fetch = realFetch;
   }
