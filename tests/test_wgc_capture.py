@@ -9,7 +9,9 @@
   窗口没了、出错了退回截整个屏幕（出错 3 次不再用）；Apex 一直在前台却 20 秒没有像样的画面（独占全屏？）不再用，
   切出去、最小化时不算；"本次记录"一行写用了哪几种
 - 记录程序很久没看到游戏（NoGameWatch）：对局中 3 分钟没认出自己的界面和任何画面、Apex 在前台 → 写一行、重建截屏对象；
-  这中间 dxcam 访问丢失过 → 要求新开记录程序；切出去、不在对局中时不管，每段只做一次
+  这中间 dxcam 访问丢失过 → 要求新开记录程序；切出去、不在对局中时不管，每段只做一次；
+  Evo 自己卡住（两张隔了 5 秒以上）的时间最多算 5 秒（2026-12-02 日志 EU8PH6），一直很慢时照样会重建
+- 处理一张画面特别慢（SlowFrames）：超过 10 秒写一行慢在哪几步、CPU 用了多少；每 5 分钟的「占用」写这一段最慢的一张
 - dxcam 自己恢复截屏的说明也写进日志，访问丢失单独数
 - 真的抓一个小窗口：尺寸是窗口里面的大小（不含标题栏），颜色对（Windows 10 上跳过）
 
@@ -379,6 +381,70 @@ def no_game_checks():
     watch.update(True, False, 0, t0)
     got = [watch.update(False, False, s, t0) for s in range(1, 400)]
     out["不在对局中（大厅里逛商店等）：不管"] = not any(got)
+
+    # 2026-12-02 日志 EU8PH6：认出开局画面的那一张，上一局收尾拖了 5 分钟，卡完只看了半分钟
+    logs = []
+    watch = live_collect.NoGameWatch(logs.append, in_front=lambda: True)
+    watch.update(True, True, 0, t0)
+    got = [watch.update(False, True, 285 + s, t0, label="只抓 Apex 的窗口") for s in range(0, 31)]
+    calm = not any(got)
+    got = [watch.update(False, True, 315 + s, t0, label="只抓 Apex 的窗口") for s in range(1, 200)]
+    out[f"Evo 自己卡了 5 分钟、卡完半分钟没认出：不算 5 分钟，不重建；真看满 3 分钟才重建，日志写明卡住的没算（{logs}）"] = (
+        calm and got.count("reset") == 1 and got.index("reset") >= 140 and len(logs) == 1
+        and "对局中已经 3 分钟没看到游戏" in logs[0] and "没在看画面的 5 分钟没算进去" in logs[0])
+
+    watch = live_collect.NoGameWatch(logs.append, in_front=lambda: True)
+    watch.update(True, True, 0, t0)
+    got = [watch.update(False, True, s * 6, t0) for s in range(1, 60)]  # 一直很慢：每 6 秒才处理完一张
+    out["一直很慢（每 6 秒一张）：每张最多算 5 秒，照样会重建"] = got.count("reset") == 1 and got.index("reset") == 35
+    return out
+
+
+def slow_frame_checks():
+    out = {}
+    clock, cpu, logs = [100.0], [5.0], []
+    slow = live_collect.SlowFrames(logs.append, clock=lambda: clock[0], cpu=lambda: cpu[0])
+
+    def step(name, seconds, used=0.0):
+        clock[0] += seconds
+        cpu[0] += used
+        slow.lap(name)
+
+    slow.start()
+    step("截屏", 0.02)
+    step("认画面", 0.05)
+    step("对局中的数据", 20, 1.0)
+    step("经验值页、开局和上一局收尾", 290, 2.0)
+    took = slow.finish()
+    line = logs[0] if logs else ""
+    out[f"一张处理了 310 秒：写一行，慢的几步从慢到快，写 CPU 用了多少、其余时间在等（{line}）"] = (
+        len(logs) == 1 and round(took) == 310 and "这一张处理了 310 秒" in line
+        and "慢在：经验值页、开局和上一局收尾 290 秒、对局中的数据 20 秒；" in line and "认画面" not in line
+        and "CPU 用了 3.0 秒" in line and "其余时间在等" in line)
+
+    logs.clear()
+    slow.start()
+    step("截屏", 0.02)
+    step("认画面", 0.3, 0.3)
+    out["平时一张不到 1 秒：不写"] = round(slow.finish(), 2) == 0.32 and logs == []
+
+    slow.start()
+    step("认画面", 12, 11.5)
+    slow.finish()
+    out[f"一直在算（CPU 跟时间差不多）：不说在等（{logs}）"] = len(logs) == 1 and "其余时间在等" not in logs[0]
+
+    logs = []
+    usage = live_collect.Usage(logs.append)
+    usage.tick(10, True, took=0.3)
+    usage.tick(11, True, took=285.4)
+    usage.mark = (live_collect.perf_counter() - 420, live_collect.process_time())
+    usage.tick(12, True, took=0.2)
+    first = logs[0] if logs else ""
+    usage.mark = (live_collect.perf_counter() - 300, live_collect.process_time())
+    usage.tick(13, True, took=0.4)
+    second = logs[1] if len(logs) > 1 else ""
+    out[f"每 5 分钟的「占用」：这一段最慢的一张超过 1 秒才写，写完从头算（{first} / {second}）"] = (
+        len(logs) == 2 and "最慢的一张 285 秒" in first and "最慢的一张" not in second)
     return out
 
 
@@ -448,7 +514,7 @@ def real_checks():
 def main():
     print("截屏方式（wgc_capture.py）：默认截整个屏幕、可选只抓窗口；只抓窗口什么时候退回；很久没看到游戏时重建截屏对象")
     checks = {**rules_checks(), **choice_checks(), **panel_checks(), **camera_checks(), **no_game_checks(),
-              **dxcam_log_checks(), **real_checks()}
+              **slow_frame_checks(), **dxcam_log_checks(), **real_checks()}
     return report(checks)
 
 
