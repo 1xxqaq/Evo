@@ -18,7 +18,7 @@ routes = [
 [[d1_databases]]
 binding = "DB"
 database_name = "evo-pool"
-database_id = "00000000-0000-0000-0000-000000000000"  # 还没建（第 ① 步建了填真的）
+database_id = "4fb8346b-31ef-4521-92fb-daacbaf57b8c"  # 2026-12-02 建的，在亚太地区（APAC）
 
 [[r2_buckets]]
 binding = "FILES"

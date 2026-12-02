@@ -85,7 +85,7 @@ SECTIONS = [
         ("server/account/", "Evo 账户的服务器 account.evotracker.cn（Cloudflare Worker + D1 + 不公开的 R2，2026-12-01）：worker.js 邮箱验证码登录、"
                             "昵称、换邮箱、注销、云备份（每台电脑每天一份、留 7 份），schema.sql 建表，test.mjs 测试（node server/account/test.mjs），"
                             "wrangler.toml 部署配置"),
-        ("server/pool/", "素材池的服务器 pool.evotracker.cn（Cloudflare Worker + D1 + 不公开的 R2，2026-12-02，还没部署）：玩家贡献的截图、"
+        ("server/pool/", "素材池的服务器 pool.evotracker.cn（Cloudflare Worker + D1 + 不公开的 R2，2026-12-02 部署）：玩家贡献的截图、"
                          "录像片段，pool.js 上传、征集清单、贡献榜、我的、网站登录（转给账户服务器）、注销时全删、后台用的函数，"
                          "worker.js 外壳和只能经 service binding 调的 AccountHooks、Admin，schema.sql 建表，test.mjs 测试（node server/pool/test.mjs），"
                          "wrangler.toml 部署配置")]),
