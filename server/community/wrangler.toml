@@ -18,7 +18,7 @@ routes = [
 [[d1_databases]]
 binding = "DB"
 database_name = "evo-community"
-database_id = "填 wrangler d1 create 给的编号"
+database_id = "49fe54e6-0b22-4edd-a723-191e4e3f8fa4"  # 2026-12-03 建的，在亚太地区（APAC）
 
 # 认人：问 Evo 账户服务器（GET /v1/me）
 [[services]]
