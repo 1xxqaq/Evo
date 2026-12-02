@@ -65,13 +65,13 @@ const VERSION = /^[0-9A-Za-z.\-]{1,20}$/;
 const MATCH = /^[0-9a-f]{16}$/;
 // 征集清单的"事件"一维（2026-12-02 用户定的 10 种，加上开箱的两种画面、对局中任意画面）：网站上选，Evo 传的按画面和挑它的原因算（eventOf）。
 // 开箱：pack_open 开启组合包那一页；pack_multi 一次开多个组合包、开完的"组合包奖励"页（只开一个时没有这一页，用户说的）
-export const EVENTS = ["summary", "xp", "lobby", "match_start", "hud_top", "knock", "kill", "eliminated", "champion", "spectate",
-  "pack_open", "pack_multi", "in_match"];
+export const EVENTS = ["summary", "xp", "lobby", "match_start", "hud_top", "knock", "assist_knock", "kill", "eliminated", "champion",
+  "spectate", "pack_open", "pack_multi", "in_match"];  // assist_knock 助攻击倒提示（用户 12-02 要的，和击倒分开）
 // 网站上分开显示的画面比例（2026-12-02 用户定的：4:3 分拉伸和带黑边；21:9、32:9 不算主流），别的算"其他"
 // （other；网站上让玩家填游戏的长和宽，存在 meta 里；Evo 传的 21:9 照原样存，网站上算进"其他"）
 export const ASPECTS = ["16:9", "16:10", "4:3-stretch", "4:3-bars"];
 export const LEVELS = [5, 30, 200];  // 少于 5 份急缺、少于 30 还要、少于 200 有一些、再多够多了（照样收）
-const FROM_REASON = { knock: "knock", assist_knock: "knock", kill_change: "kill" };
+const FROM_REASON = { knock: "knock", assist_knock: "assist_knock", kill_change: "kill" };
 
 // 画面比例统一成网站上的写法：ASPECTS 里的、other 照收；只写了 4:3 的（老版本、别的写法）按有没有黑边分拉伸 / 带黑边；
 // 别的 16:9 这样的写法照收（网站上算"其他"）
