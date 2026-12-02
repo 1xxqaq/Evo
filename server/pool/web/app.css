@@ -353,3 +353,8 @@ p, li { text-wrap: pretty; }
 .wrong-hint { font-size: 13px; line-height: 1.6; color: var(--muted); }
 .wrong-row { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
 @media (max-width: 600px) { .wrong-row { grid-template-columns: 1fr; } }
+
+/* 征集清单的示例图（真实截图，名字打了码）：铺满那一块；要看的地方画蓝框（和官网的蓝一样，外面一圈黑边在亮的画面上也看得清） */
+.shot.real { background: var(--black); }
+.shot.real img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.shot .mark { position: absolute; border: 2px solid var(--blue-hi); outline: 1px solid rgba(10, 11, 13, 0.85); }

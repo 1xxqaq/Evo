@@ -34,6 +34,10 @@ const EVENTS = {
 };
 // 游戏语言只放这三种（2026-12-02 用户定的；Evo 也只认这三种）
 const LANGS = [["zh-CN", "简体中文"], ["zh-TW", "繁體中文"], ["en", "English"]];
+// 征集清单的示例图（2026-12-02 用户要的：换成素材库里的真实截图）：img/ex/<事件>.webp，都是开发者自己的截图和录像（16:9 简体），
+// 别的玩家的名字、ID 和开发者自己的游戏名都打了码（做图的脚本见 docs/底座.md"素材池"）。MARKS：示例图上要看的地方，画蓝框
+const HUD_BOX = [79, 2, 16, 9.5];  // 右上角剩余小队、击杀那几格
+const MARKS = { hud_top: [HUD_BOX], kill: [HUD_BOX], knock: [[39, 66.5, 25, 5]], assist_knock: [[40, 67.5, 27, 4.5]] };
 const LANG = Object.fromEntries(LANGS);
 // 画面比例（2026-12-02 用户定的）：4:3 分拉伸和带黑边，其他的让玩家填游戏的长和宽
 const ASPECT_LABEL = { "4:3-stretch": "4:3 拉伸", "4:3-bars": "4:3 带黑边", other: "其他" };
@@ -121,8 +125,17 @@ function store(value) {
   return null;
 }
 function shot(event, extra = "") {
-  const box = el("div", { class: `shot ${extra}`.trim(), "aria-hidden": "true" });
-  for (const [x, y, w, h, soft] of (EVENTS[event] || EVENTS.in_match).boxes) {
+  const box = el("div", { class: `shot ${extra}`.trim() });
+  if (EVENTS[event]) {  // 真实截图 + 要看的地方的蓝框
+    box.classList.add("real");
+    box.append(el("img", { src: `img/ex/${event}.webp`, alt: `示例：${EVENTS[event].label}`, loading: "lazy", decoding: "async", width: "640", height: "360" }));
+    for (const [x, y, w, h] of MARKS[event] || []) {
+      box.append(el("span", { class: "mark", "aria-hidden": "true", style: { left: `${x}%`, top: `${y}%`, width: `${w}%`, height: `${h}%` } }));
+    }
+    return box;
+  }
+  box.setAttribute("aria-hidden", "true");  // 没有示例图（不知道是什么画面）：画一块深色的示意
+  for (const [x, y, w, h, soft] of EVENTS.in_match.boxes) {
     box.append(el("span", { class: `r${soft ? " soft" : ""}`, style: { left: `${x}%`, top: `${y}%`, width: `${w}%`, height: `${h}%` } }));
   }
   return box;
