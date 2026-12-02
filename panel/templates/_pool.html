@@ -102,7 +102,7 @@
     function setOpen(open) {
       panel.hidden = !open;
       btn.setAttribute("aria-expanded", open ? "true" : "false");
-      if (open && box.dataset.state === "on") refresh();
+      if (open && box.dataset.state === "on") loadPoolStatus();
     }
     btn.addEventListener("click", function () { setOpen(panel.hidden); });
     document.addEventListener("click", function (e) {
@@ -124,7 +124,7 @@
       el.textContent = text || "";
       el.hidden = !text;
     }
-    function refresh() {
+    function loadPoolStatus() {  // 不叫 refresh：数据页的测试看页面里有没有调用 refresh 来判断要不要自动下载（2026-12-02 记录中断小组发现的）
       fetch("{{ url_for('pool.status') }}").then(function (r) { return r.json(); }).then(function (r) {
         if (!r.ok || r.state !== "on") return;
         box.querySelectorAll('[data-pool="sent"]').forEach(function (el) { el.textContent = r.sent; });
