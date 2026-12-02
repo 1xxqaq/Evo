@@ -307,8 +307,9 @@ check(!n1.json.campaigns.some((c) => c.title === "停用的"), "停用的不显�
 check(n1.json.coverage.some((r) => r.aspect === "21:9" && r.lang === "en" && r.n === 5), "按比例 × 语言的覆盖表");
 check(n1.headers.get("Cache-Control").includes("max-age"), "清单可以缓存");
 check(n1.json.cube.some((r) => r.aspect === "21:9" && r.lang === "en" && r.event === "lobby" && r.n === 5)
-  && Array.isArray(n1.json.levels) && n1.json.events.includes("knock") && n1.json.aspects.includes("16:10"),
-  "清单带三维的数（比例 × 语言 × 事件）、急缺的分界、事件和比例的列表");
+  && Array.isArray(n1.json.levels) && n1.json.events.includes("knock") && n1.json.aspects.includes("16:10")
+  && !n1.json.aspects.includes("21:9") && !n1.json.aspects.includes("32:9"),
+  "清单带三维的数（比例 × 语言 × 事件）、急缺的分界、事件和比例的列表（21:9、32:9 不在主流里，传上来的照样记）");
 await pool.saveCampaign(env, { id: cid, title: "21:9 英文大厅（改）", aspect: "21:9" });
 cache.clear();
 check((await call("/v1/needs")).json.campaigns.some((c) => c.title === "21:9 英文大厅（改）" && c.have === 5), "改征集条件以后照新的数");

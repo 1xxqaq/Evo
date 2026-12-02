@@ -67,8 +67,9 @@ const MATCH = /^[0-9a-f]{16}$/;
 // 开箱：pack_open 开启组合包那一页；pack_multi 一次开多个组合包、开完的"组合包奖励"页（只开一个时没有这一页，用户说的）
 export const EVENTS = ["summary", "xp", "lobby", "match_start", "hud_top", "knock", "kill", "eliminated", "champion", "spectate",
   "pack_open", "pack_multi", "in_match"];
-// 网站上分开显示的画面比例（2026-12-02 用户定的：4:3 分拉伸和带黑边），别的算"其他"（other；网站上让玩家填游戏的长和宽，存在 meta 里）
-export const ASPECTS = ["16:9", "16:10", "4:3-stretch", "4:3-bars", "21:9", "32:9"];
+// 网站上分开显示的画面比例（2026-12-02 用户定的：4:3 分拉伸和带黑边；21:9、32:9 不算主流），别的算"其他"
+// （other；网站上让玩家填游戏的长和宽，存在 meta 里；Evo 传的 21:9 照原样存，网站上算进"其他"）
+export const ASPECTS = ["16:9", "16:10", "4:3-stretch", "4:3-bars"];
 export const LEVELS = [5, 30, 200];  // 少于 5 份急缺、少于 30 还要、少于 200 有一些、再多够多了（照样收）
 const FROM_REASON = { knock: "knock", assist_knock: "knock", kill_change: "kill" };
 

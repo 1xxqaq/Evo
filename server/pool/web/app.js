@@ -56,7 +56,7 @@ const STORE = "evo-pool-setup";
 const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
 const state = { me: null, before: null, needs: null, cube: new Map(), levels: [5, 30, 200], events: Object.keys(EVENTS),
-  aspects: ["16:9", "16:10", "4:3-stretch", "4:3-bars", "21:9", "32:9"], setup: { lang: "zh-CN", aspect: "16:9", w: "", h: "" }, guessed: null, sheet: null, after: null };
+  aspects: ["16:9", "16:10", "4:3-stretch", "4:3-bars"], setup: { lang: "zh-CN", aspect: "16:9", w: "", h: "" }, guessed: null, sheet: null, after: null };
 
 // ---------- 小工具 ----------
 
@@ -139,10 +139,12 @@ const eventLabel = (e) => (EVENTS[e] ? EVENTS[e].label : e ? e : "都行");
 function guessAspect() {
   const w = Math.max(screen.width, screen.height), h = Math.min(screen.width, screen.height);
   const ratio = w / h;
-  const table = { "16:9": 16 / 9, "16:10": 16 / 10, "4:3-bars": 4 / 3, "21:9": 21 / 9, "32:9": 32 / 9 };  // 4:3 的显示器多半带黑边
+  const table = { "16:9": 16 / 9, "16:10": 16 / 10, "4:3-bars": 4 / 3 };  // 4:3 的显示器多半带黑边
+  const pw = Math.round(w * devicePixelRatio), ph = Math.round(h * devicePixelRatio);
   let best = null;
   for (const [name, v] of Object.entries(table)) if (Math.abs(v - ratio) < 0.04 && state.aspects.includes(name)) best = name;
-  return best ? { aspect: best, size: `${Math.round(w * devicePixelRatio)}×${Math.round(h * devicePixelRatio)}` } : null;
+  // 带鱼屏这些不在主流里的：先猜"其他"，长和宽填屏幕的分辨率
+  return best ? { aspect: best, size: `${pw}×${ph}` } : { aspect: "other", size: `${pw}×${ph}`, w: String(pw), h: String(ph) };
 }
 function guessLang() {
   const l = (navigator.language || "zh-CN").toLowerCase();
@@ -156,8 +158,8 @@ function loadSetup() {
     lang: saved && LANG[saved.lang] ? saved.lang : guessLang(),
     aspect: saved && (state.aspects.includes(saved.aspect) || saved.aspect === "other") ? saved.aspect
       : (state.guessed ? state.guessed.aspect : "16:9"),
-    w: saved && saved.w ? String(saved.w) : "",
-    h: saved && saved.h ? String(saved.h) : "",
+    w: saved && saved.w ? String(saved.w) : (!saved && state.guessed.w) || "",
+    h: saved && saved.h ? String(saved.h) : (!saved && state.guessed.h) || "",
   };
   state.chosen = !!saved;
 }

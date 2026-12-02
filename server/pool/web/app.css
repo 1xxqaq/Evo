@@ -341,5 +341,5 @@ p, li { text-wrap: pretty; }
 .res-msg { font-size: 13px; color: var(--bad); }
 .res-free .res input { flex: 1; min-width: 0; width: auto; }
 .sm thead th { white-space: pre-line; line-height: 1.25; vertical-align: bottom; }
-.smalls { grid-template-columns: repeat(auto-fill, minmax(460px, 1fr)); }
+.smalls { grid-template-columns: repeat(auto-fill, minmax(380px, 1fr)); }
 @media (max-width: 880px) { .smalls { grid-template-columns: 1fr; } }
