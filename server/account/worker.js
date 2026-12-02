@@ -1,4 +1,4 @@
-// Evo 账户服务器（2026-12-01 用户决定做账户系统，见 claude/todo.md"账户系统（Evo 账户）"）：Cloudflare Worker，
+// Evo 账户服务器（2026-12-01 用户决定做账户系统，见 docs/底座.md"Evo 账户和云备份"）：Cloudflare Worker，
 // 地址 https://account.evotracker.cn。和统计服务器（server/stats）分开放：账户认得出是谁，匿名统计不能和它对上。
 //
 // 登录只用邮箱验证码（不用密码，第一次登录就是注册；12-01 用户定的，不做 Steam）。登录以后 Evo 拿到一把登录钥匙
@@ -14,7 +14,8 @@
 // - POST /v1/me {nickname}：改昵称（1–16 个字；现在只有自己看得到，不审核）
 // - POST /v1/email/code {email}：换邮箱第一步，给新邮箱发验证码；POST /v1/email {email, code}：核对以后换成新邮箱
 // - POST /v1/logout：这把钥匙作废（这台电脑退出登录；云端的备份还在）
-// - POST /v1/delete：注销：删掉账户、所有登录钥匙、所有云备份
+// - POST /v1/delete：注销：删掉账户、所有登录钥匙、所有云备份，和素材池里这个账户贡献的素材（先删素材池，见 deleteAccount）。
+//   回 {ok, backups: 删了几份备份, contributions: 素材池删了几份}；素材池没删掉回 503 pool_failed，账户原样不动
 // - PUT  /v1/backup：上传一份数据库备份（请求体是 gzip 压缩的 SQLite 数据库，最多 MAX_BACKUP）。头里写 X-Evo-Device（这台电脑的编号）、
 //   X-Evo-Label（电脑的名字）、X-Evo-Matches（几局）、X-Evo-Last（最后一局结束的时间）、X-Evo-Version、X-Evo-Schema（表结构版本）。
 //   每台电脑每天（UTC）一份，同一天再传就盖掉；每台电脑只留最近 KEEP_DAYS 份（上传了一份坏的，还能退回前几天的）
@@ -403,6 +404,17 @@ async function changeEmail(env, request, me) {
 }
 
 async function deleteAccount(env, me) {
+  // 素材池（server/pool，2026-12-02 用户定的：注销时贡献的素材一起删）经 service binding 调它的 AccountHooks.deleteAccount。
+  // 先删那边：删不掉就整个注销回错、账户原样不动，玩家重试（那边能重复调），不会出现账户没了、素材还在。
+  // 没有 POOL 绑定（测试、本机运行）就跳过；线上 wrangler.toml 里绑着
+  let contributions = 0;
+  if (env.POOL) {
+    try {
+      contributions = Number((await env.POOL.deleteAccount(me.account.id))?.deleted) || 0;
+    } catch {
+      return fail("pool_failed", 503);
+    }
+  }
   const keys = (await listAll(env.SYNC, backupPrefix(me.account.id))).map((o) => o.key);
   for (let i = 0; i < keys.length; i += 1000) await env.SYNC.delete(keys.slice(i, i + 1000));
   await env.DB.batch([
@@ -410,7 +422,7 @@ async function deleteAccount(env, me) {
     env.DB.prepare("DELETE FROM codes WHERE email = ? OR account_id = ?").bind(me.account.email, me.account.id),
     env.DB.prepare("DELETE FROM accounts WHERE id = ?").bind(me.account.id),
   ]);
-  return reply({ ok: true, backups: keys.length });
+  return reply({ ok: true, backups: keys.length, contributions });
 }
 
 export default {

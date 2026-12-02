@@ -33,6 +33,13 @@ bucket_name = "evo-sync"
 name = "EMAIL"
 allowed_sender_addresses = ["noreply@evotracker.cn"]
 
+# 素材池（server/pool，Worker evo-pool）：注销时调它的 AccountHooks.deleteAccount(账户编号)，把这个账户贡献的素材一起删（2026-12-02）。
+# evo-pool 没部署之前部署这里会报找不到 evo-pool：先部署 evo-pool（急着修别的、素材池又还没上线时，先把下面四行注释掉）
+[[services]]
+binding = "POOL"
+service = "evo-pool"
+entrypoint = "AccountHooks"
+
 # 限速（只在 Cloudflare 那边按 IP 短时间计数，不存 IP）：发验证码一分钟 5 次、登录一分钟 20 次、其余接口一分钟 60 次
 [[ratelimits]]
 name = "CODE_LIMITER"

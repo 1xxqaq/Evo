@@ -354,6 +354,38 @@ check(cleanText("一二三四五六七八九十一二三四五六七", 16).lengt
   check(sB === 200 && env.SYNC.objects.size === 1, "别的账户不受影响");
 }
 
+// ---------- 注销时先删素材池（server/pool 的 AccountHooks.deleteAccount，经 service binding） ----------
+{
+  const env = newEnv();
+  const calls = [];
+  let broken = true;
+  env.POOL = {
+    async deleteAccount(id) {
+      calls.push({ id, accountStillThere: env.DB.rows("SELECT id FROM accounts WHERE id = ?", id).length === 1 });
+      if (broken) throw new Error("素材池出错");
+      return { ok: true, deleted: 3 };
+    },
+  };
+  const [, a] = await signIn(env, "pool@qq.com");
+  const headers = { "X-Evo-Device": DEVICE_A, "X-Evo-Matches": "5", "X-Evo-Version": "0.8.0", "X-Evo-Schema": "10" };
+  await call(env, "PUT", "/v1/backup", { token: a.token, body: gzipBytes(500), headers });
+  const left = () => [env.DB.rows("SELECT * FROM accounts WHERE id = ?", a.account.id).length,
+                      env.DB.rows("SELECT * FROM sessions WHERE account_id = ?", a.account.id).length, env.SYNC.objects.size];
+  const [s1, r1] = await call(env, "POST", "/v1/delete", { token: a.token });
+  check(s1 === 503 && r1.error === "pool_failed" && left().join() === "1,1,1",
+        "素材池没删掉：整个注销回 503 pool_failed，账户、钥匙、备份都原样（玩家可以重试）");
+  broken = false;
+  const [s2, r2] = await call(env, "POST", "/v1/delete", { token: a.token });
+  check(s2 === 200 && r2.ok && r2.contributions === 3 && r2.backups === 1 && left().join() === "0,0,0",
+        "重试：素材池删了 3 份，账户、钥匙、备份也删了");
+  check(calls.length === 2 && calls.every((c) => c.id === a.account.id && c.accountStillThere),
+        "先删素材池、再删账户，传过去的是账户编号");
+  const [, b] = await signIn(env, "nopool@qq.com");
+  delete env.POOL;
+  const [s3, r3] = await call(env, "POST", "/v1/delete", { token: b.token });
+  check(s3 === 200 && r3.ok && r3.contributions === 0, "没有素材池绑定（测试、本机）：照常注销");
+}
+
 // ---------- 定时清理 ----------
 {
   const env = newEnv();
