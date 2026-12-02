@@ -21,10 +21,13 @@ CREATE TABLE IF NOT EXISTS items (
   evo_version TEXT NOT NULL DEFAULT '',
   meta TEXT NOT NULL DEFAULT '{}',   -- 传上来的全部信息（JSON）：视频设置、黑边、这一局的答案、网站上玩家写的说明……
   hidden INTEGER NOT NULL DEFAULT 0, -- 1 = 后台藏起来了（垃圾、拉黑的人传的），不算数、不进榜
-  created_at INTEGER NOT NULL        -- 毫秒
+  created_at INTEGER NOT NULL,       -- 传上来的时刻（毫秒，服务器的时钟）
+  captured_at INTEGER,               -- 截图的时刻（毫秒，玩家电脑的时钟；Evo 传的才有，网站上传的是空）。2026-12-02 加的，见 migrations/001
+  match_key TEXT NOT NULL DEFAULT '' -- 属于哪一局：Evo 每局随便起的 16 位十六进制（同一局的截图串得起来；不是本机数据库的编号），不知道是空
 );
 CREATE UNIQUE INDEX IF NOT EXISTS items_account_sha ON items (account_id, sha256);
 CREATE INDEX IF NOT EXISTS items_account ON items (account_id, id);
+CREATE INDEX IF NOT EXISTS items_match ON items (match_key);
 
 -- 每个贡献者一行（第一次传东西时建）：榜单用的数、昵称、上不上榜
 CREATE TABLE IF NOT EXISTS contributors (
@@ -39,9 +42,14 @@ CREATE TABLE IF NOT EXISTS contributors (
   clips INTEGER NOT NULL DEFAULT 0,
   bytes INTEGER NOT NULL DEFAULT 0,
   first_at INTEGER NOT NULL,          -- 第一次传的时间（同样多时先来的排前面）
-  last_at INTEGER NOT NULL
+  last_at INTEGER NOT NULL,
+  -- 其中网站上手动传的（没藏起来的）几份、几张、几段：贡献榜只按这个排（2026-12-02 用户定的：Evo 自动传的不算）。见 migrations/001
+  web_items INTEGER NOT NULL DEFAULT 0,
+  web_images INTEGER NOT NULL DEFAULT 0,
+  web_clips INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS contributors_rank ON contributors (banned, items DESC, first_at);
+CREATE INDEX IF NOT EXISTS contributors_board ON contributors (banned, web_items DESC, first_at);
 
 -- 覆盖表：每种（类型 × 比例 × 语言 × 画面）累计几份（没藏起来的）。征集清单、后台都从这里数，不扫 items
 CREATE TABLE IF NOT EXISTS coverage (

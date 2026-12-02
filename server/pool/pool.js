@@ -4,6 +4,8 @@
 // 用户定的：Evo 自动贡献为主、网站上传为辅，两边进同一个池子（同一个上传接口、同一套信息）；必须登录 Evo 账户才能贡献；
 // 不打码（截图里别的玩家的名字也拿来训练读名字），所以素材只给本人和开发者看，公开的只有张数；不设保留期、不自动清理；
 // 征集清单只显示"已有累计几份"、不设上限；贡献榜按份数排，玩家自己选显示昵称还是匿名（默认匿名），后台能删、能拉黑、能藏昵称；
+// 贡献榜只算网站上手动传的（2026-12-02 用户定的：Evo 自动传的全都不算，不然榜成了比谁玩得多；征集清单、我的份数照样都算）；
+// 每份都能溯源（用户定的）：哪个账户、什么时候传的、从哪传的、Evo 版本，Evo 传的还有截图是什么时候截的、属于哪一局；
 // 注销 Evo 账户时贡献的素材一起删（账户服务器经 service binding 调 worker.js 的 AccountHooks.deleteAccount）。
 //
 // 文件存不公开的 R2 存储桶 evo-pool（绑定 FILES），信息存 D1 数据库 evo-pool（绑定 DB，表见 schema.sql）。
@@ -13,12 +15,14 @@
 //
 // 接口（都回 JSON，出错 {ok: false, error: 代号}）：
 // - GET  /v1/needs：征集清单 {ok, totals, campaigns: [{id, title, note, kind, aspect, lang, screen, have}], coverage: [{aspect, lang, n}]}，缓存 CACHE_SECONDS 秒
-// - GET  /v1/board：贡献榜前 BOARD_SIZE 名 {ok, totals, board: [{rank, name（匿名是 null）, items, images, clips}]}，缓存 CACHE_SECONDS 秒
-// - GET  /v1/me：我的 {ok, account: {nickname, show_name, name_block}, items, images, clips, bytes, rank}
+// - GET  /v1/board：贡献榜前 BOARD_SIZE 名 {ok, totals, board: [{rank, name（匿名是 null）, items, images, clips}]}（份数只算网站上传的），缓存 CACHE_SECONDS 秒
+// - GET  /v1/me：我的 {ok, account: {nickname, show_name, name_block}, items, images, clips, bytes（全部）, web_items, web_images, web_clips（网站上传的）,
+//   rank（按网站上传的排，没在网站上传过是 null）}
 // - POST /v1/me {show_name}：榜上显示昵称还是匿名；昵称就是邮箱 @ 前面那段（QQ 号）、过不了词表时不能显示（422 name_not_allowed）
 // - GET  /v1/items/check?sha256=…：这个文件我传过没有 {ok, exists}（Evo 传大文件前先问，省玩家的上传流量）
 // - POST /v1/items：传一份。请求体就是文件本身；Content-Type 是 TYPES 里的一种，要有 Content-Length 和 X-Content-SHA256（文件的
-//   SHA-256，R2 存的时候核对），X-Pool-Meta 是百分号编码的 JSON（screen、aspect、lang、reason、event、width、height，别的照原样存进 meta）。
+//   SHA-256，R2 存的时候核对），X-Pool-Meta 是百分号编码的 JSON（screen、aspect、lang、reason、event、width、height，
+//   captured_at 截图的时刻（毫秒）、match 这一局的编号（Evo 每局随便起的 16 位十六进制，同一局的串得起来），别的照原样存进 meta）。
 //   同一个账户传同一个文件回 {ok, id, duplicate: true}，不算两次
 // - GET  /v1/my/items?before=编号：我传的，新的在前，一次 PAGE_SIZE 份；GET /v1/my/items/编号/file：下载我传的一份；DELETE /v1/my/items/编号：删掉
 // - POST /v1/web/code {email, turnstile?}、POST /v1/web/login {email, code}、POST /v1/web/logout：网站登录（转给账户服务器）
@@ -55,6 +59,9 @@ const TAG = /^[a-z0-9_]{1,32}$/;
 const ASPECT = /^\d{1,3}:\d{1,3}$/;
 const LANG = /^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})?$/;
 const VERSION = /^[0-9A-Za-z.\-]{1,20}$/;
+const MATCH = /^[0-9a-f]{16}$/;
+const CAPTURED_PAST = 400 * 86400 * 1000;  // 截图的时刻最早一年多以前（开关打开时可以连以前存下的一起传）
+const CAPTURED_AHEAD = 86400 * 1000;       // 最晚比服务器快一天（玩家电脑的时钟不准）
 
 // ---------- 小工具 ----------
 
@@ -215,10 +222,12 @@ const shownName = (r) => (r.show_name && !r.name_hidden && !r.name_block ? r.nic
 
 export async function board(env) {
   const rows = await env.DB.prepare(
-    "SELECT nickname, name_block, show_name, name_hidden, items, images, clips FROM contributors "
-    + "WHERE banned = 0 AND items > 0 ORDER BY items DESC, first_at ASC LIMIT ?",
+    "SELECT nickname, name_block, show_name, name_hidden, web_items, web_images, web_clips FROM contributors "
+    + "WHERE banned = 0 AND web_items > 0 ORDER BY web_items DESC, first_at ASC LIMIT ?",
   ).bind(BOARD_SIZE).all();
-  const list = rows.results.map((r, i) => ({ rank: i + 1, name: shownName(r), items: r.items, images: r.images, clips: r.clips }));
+  const list = rows.results.map((r, i) => ({
+    rank: i + 1, name: shownName(r), items: r.web_items, images: r.web_images, clips: r.web_clips,
+  }));
   return { ok: true, totals: await totals(env), board: list };
 }
 
@@ -226,18 +235,24 @@ export async function board(env) {
 
 async function myView(env, who) {
   const c = await env.DB.prepare("SELECT * FROM contributors WHERE account_id = ?").bind(who.id).first();
-  if (!c) return { ok: true, account: { nickname: who.nickname, show_name: false, name_block: who.name_block }, items: 0, images: 0, clips: 0, bytes: 0, rank: null };
-  let rank = null;
-  if (!c.banned && c.items > 0) {
+  if (!c) {
+    return {
+      ok: true, account: { nickname: who.nickname, show_name: false, name_block: who.name_block },
+      items: 0, images: 0, clips: 0, bytes: 0, web_items: 0, web_images: 0, web_clips: 0, rank: null,
+    };
+  }
+  let rank = null;  // 和贡献榜一样只按网站上传的排
+  if (!c.banned && c.web_items > 0) {
     const r = await env.DB.prepare(
-      "SELECT COUNT(*) AS n FROM contributors WHERE banned = 0 AND items > 0 AND (items > ? OR (items = ? AND first_at < ?))",
-    ).bind(c.items, c.items, c.first_at).first();
+      "SELECT COUNT(*) AS n FROM contributors WHERE banned = 0 AND web_items > 0 AND (web_items > ? OR (web_items = ? AND first_at < ?))",
+    ).bind(c.web_items, c.web_items, c.first_at).first();
     rank = r.n + 1;
   }
   return {
     ok: true,
     account: { nickname: c.nickname, show_name: !!c.show_name, name_block: c.name_block, name_hidden: !!c.name_hidden, banned: !!c.banned },
-    items: c.items, images: c.images, clips: c.clips, bytes: c.bytes, rank,
+    items: c.items, images: c.images, clips: c.clips, bytes: c.bytes,
+    web_items: c.web_items, web_images: c.web_images, web_clips: c.web_clips, rank,
   };
 }
 
@@ -252,7 +267,8 @@ async function setShowName(env, request, who) {
 async function myItems(env, url, who) {
   const before = url.searchParams.get("before");
   const rows = await env.DB.prepare(
-    "SELECT id, kind, source, content_type, bytes, screen, aspect, lang, reason, event, width, height, hidden, created_at "
+    "SELECT id, kind, source, content_type, bytes, screen, aspect, lang, reason, event, width, height, hidden, captured_at, "
+    + "match_key, created_at "
     + "FROM items WHERE account_id = ? AND id < ? ORDER BY id DESC LIMIT ?",
   ).bind(who.id, before && ID.test(before) ? before : "~", PAGE_SIZE).all();
   return reply({ ok: true, items: rows.results.map((r) => ({ ...r, hidden: !!r.hidden })), more: rows.results.length === PAGE_SIZE });
@@ -279,7 +295,7 @@ function magicOk(type, head) {
 }
 
 // X-Pool-Meta → 单独存的几列 + 原样存的 meta（JSON）。格式不对回 null
-export function cleanMeta(header) {
+export function cleanMeta(header, now = Date.now()) {
   let raw = {};
   if (header) {
     let text;
@@ -306,6 +322,9 @@ export function cleanMeta(header) {
     event: tag(raw.event),
     width: size(raw.width),
     height: size(raw.height),
+    captured_at: Number.isInteger(raw.captured_at) && raw.captured_at > now - CAPTURED_PAST && raw.captured_at < now + CAPTURED_AHEAD
+      ? raw.captured_at : null,
+    match: typeof raw.match === "string" && MATCH.test(raw.match) ? raw.match : "",
     meta: JSON.stringify(raw),
   };
 }
@@ -339,7 +358,7 @@ async function upload(env, request, who) {
   if (length > spec.max) return fail("too_large", 413, { max: spec.max });
   const sha = (request.headers.get("X-Content-SHA256") || "").toLowerCase();
   if (!SHA.test(sha)) return fail("bad_sha256");
-  const meta = cleanMeta(request.headers.get("X-Pool-Meta"));
+  const meta = cleanMeta(request.headers.get("X-Pool-Meta"), now);
   if (!meta) return fail("bad_meta");
   const version = request.headers.get("X-Evo-Version") || "";
   if (!request.body) return fail("length_required", 411);
@@ -410,12 +429,14 @@ async function upload(env, request, who) {
     const [ins] = await env.DB.batch([
       env.DB.prepare(
         "INSERT INTO items (id, account_id, kind, source, content_type, bytes, sha256, r2_key, screen, aspect, lang, reason, event, "
-        + "width, height, evo_version, meta, created_at) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? "
+        + "width, height, evo_version, meta, captured_at, match_key, created_at) "
+        + "SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? "
         + "WHERE NOT EXISTS (SELECT 1 FROM gone WHERE account_id = ? AND at > ?)",
       ).bind(id, who.id, spec.kind, who.source, type, length, sha, key, meta.screen, meta.aspect, meta.lang, meta.reason,
-        meta.event, meta.width, meta.height, VERSION.test(version) ? version : "", meta.meta, now, who.id, now - GONE_MS),
+        meta.event, meta.width, meta.height, VERSION.test(version) ? version : "", meta.meta, meta.captured_at, meta.match, now,
+        who.id, now - GONE_MS),
       env.DB.prepare(
-        `UPDATE contributors SET items = items + 1, ${spec.kind === "clip" ? "clips = clips + 1" : "images = images + 1"}, `
+        `UPDATE contributors SET items = items + 1, ${counted(spec.kind, who.source === "web")}, `
         + "bytes = bytes + ?, last_at = ? WHERE account_id = ? AND EXISTS (SELECT 1 FROM items WHERE id = ?)",
       ).bind(length, now, who.id, id),
       env.DB.prepare(
@@ -451,6 +472,12 @@ function coverageDown(env, rows) {
   ).bind(n, ...JSON.parse(key)));
 }
 
+// 上传时给贡献者加一的那几列：全部的份数，网站上传的另外再记一份（贡献榜只看网站上传的）
+function counted(kind, web) {
+  const each = kind === "clip" ? "clips" : "images";
+  return `${each} = ${each} + 1${web ? `, web_items = web_items + 1, web_${each} = web_${each} + 1` : ""}`;
+}
+
 // 按 items 重新数一个贡献者的份数（删、藏、拉黑以后用；上传时是直接加一）
 function recount(env, accountId) {
   return env.DB.prepare(
@@ -458,6 +485,9 @@ function recount(env, accountId) {
     + "items = (SELECT COUNT(*) FROM items WHERE account_id = ?1 AND hidden = 0), "
     + "images = (SELECT COUNT(*) FROM items WHERE account_id = ?1 AND hidden = 0 AND kind = 'image'), "
     + "clips = (SELECT COUNT(*) FROM items WHERE account_id = ?1 AND hidden = 0 AND kind = 'clip'), "
+    + "web_items = (SELECT COUNT(*) FROM items WHERE account_id = ?1 AND hidden = 0 AND source = 'web'), "
+    + "web_images = (SELECT COUNT(*) FROM items WHERE account_id = ?1 AND hidden = 0 AND source = 'web' AND kind = 'image'), "
+    + "web_clips = (SELECT COUNT(*) FROM items WHERE account_id = ?1 AND hidden = 0 AND source = 'web' AND kind = 'clip'), "
     + "bytes = (SELECT COALESCE(SUM(bytes), 0) FROM items WHERE account_id = ?1 AND hidden = 0) WHERE account_id = ?1",
   ).bind(accountId);
 }
@@ -555,12 +585,17 @@ export async function overview(env) {
   return { totals: await totals(env), coverage, campaigns };
 }
 
-export async function listItems(env, { before, account, hidden, limit } = {}) {
+// 后台列素材（新的在前）：可以只看某个账户、某一局（match）、藏没藏。每一行带着谁传的（账户编号、昵称）、什么时候传的、截的
+export async function listItems(env, { before, account, match, hidden, limit } = {}) {
   const where = ["i.id < ?"];
   const args = [typeof before === "string" && ID.test(before) ? before : "~"];
   if (typeof account === "string" && ACCOUNT_ID.test(account)) {
     where.push("i.account_id = ?");
     args.push(account);
+  }
+  if (typeof match === "string" && MATCH.test(match)) {
+    where.push("i.match_key = ?");
+    args.push(match);
   }
   if (hidden === true || hidden === false) {
     where.push("i.hidden = ?");

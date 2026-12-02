@@ -1,6 +1,6 @@
 // 素材池（pool.js）的测试：node server/pool/test.mjs（不用 wrangler、不联网）。
 // 用 Node 自带的 SQLite 当 D1（建表用 schema.sql）、假的 R2、假的限速、假的 Cloudflare 缓存、假的账户服务器：
-// 认人（Evo 的钥匙、网站的 Cookie、钥匙作废）、上传（格式、大小、SHA-256、重复、覆盖表、份数）、征集清单、贡献榜（默认匿名、
+// 认人（Evo 的钥匙、网站的 Cookie、钥匙作废）、上传（格式、大小、SHA-256、重复、覆盖表、份数、截图时刻和局）、征集清单、贡献榜（只算网站上传的、默认匿名、
 // 自己选显示、邮箱前缀和词表不能显示、后台藏昵称、拉黑）、我的（列、下载、删、不能动别人的）、网站登录（钥匙马上作废、
 // Cookie、防跨站伪造、Turnstile）、注销时全删（能重复调、注销那一刻正好在传的不留）、后台（藏、删、征集清单）。
 
@@ -180,12 +180,16 @@ check((await call("/v1/nothing")).status === 404, "没有的路径：404");
 
 // ---------- 上传 ----------
 const img = jpeg(3000, 1);
-const u1 = await put(alice, img, { m: { screen: "summary", aspect: "16:10", lang: "zh-CN", reason: "pending", width: 2560, height: 1600, videoconfig: { w: 2560 } } });
+const shotAt = Date.now() - 3 * 3600 * 1000;
+const u1 = await put(alice, img, { m: { screen: "summary", aspect: "16:10", lang: "zh-CN", reason: "pending", width: 2560, height: 1600,
+  videoconfig: { w: 2560 }, captured_at: shotAt, match: "0123456789abcdef" } });
 check(u1.status === 200 && u1.json.ok && /^[0-9a-z]{17}$/.test(u1.json.id), `传了一张截图 ${u1.json?.id}`);
 const item1 = DB.one("SELECT * FROM items WHERE id = ?", u1.json.id);
 check(item1 && item1.kind === "image" && item1.source === "evo" && item1.screen === "summary" && item1.aspect === "16:10"
   && item1.width === 2560 && item1.evo_version === "0.8.1", "记下了类型、来源、画面、比例、大小、版本");
 check(JSON.parse(item1.meta).videoconfig.w === 2560, "别的信息原样存进 meta");
+check(item1.captured_at === shotAt && item1.match_key === "0123456789abcdef" && item1.created_at > shotAt,
+  "能溯源：记下截图的时刻、哪一局，和传上来的时刻分开");
 const stored = FILES.objects.get(item1.r2_key);
 check(stored && stored.bytes.length === img.length && stored.bytes.every((b, i) => b === img[i]), "R2 里的文件一字不差");
 check(item1.r2_key.startsWith("image/") && item1.r2_key.endsWith(".jpg"), "存的位置按类型、月份");
@@ -218,23 +222,32 @@ check(bigClaim.status >= 400 && bigClaim.json.ok === false, "实际比 Content-L
 check((await put(alice, other, { extra: { "X-Pool-Meta": "%E0%A4%A" } })).json.error === "bad_meta", "X-Pool-Meta 解不开：bad_meta");
 check((await put(alice, other, { extra: { "X-Pool-Meta": meta([1, 2]) } })).json.error === "bad_meta", "X-Pool-Meta 不是对象：bad_meta");
 check(FILES.objects.size === 2 && DB.one("SELECT COUNT(*) AS n FROM items").n === 2, "上面这些都没存");
-const weird = await put(alice, jpeg(1200, 4), { m: { screen: "Summary Page!", aspect: "wide", lang: "中文", width: -5 } });
-check(weird.status === 200 && DB.one("SELECT screen, aspect, lang, width FROM items WHERE id = ?", weird.json.id).screen === "",
-  "格式不对的字段存成空，文件照收");
+const weird = await put(alice, jpeg(1200, 4), { m: { screen: "Summary Page!", aspect: "wide", lang: "中文", width: -5,
+  captured_at: Date.now() + 5 * 86400 * 1000, match: "not-a-match" } });
+const weirdRow = DB.one("SELECT screen, aspect, lang, width, captured_at, match_key FROM items WHERE id = ?", weird.json.id);
+check(weird.status === 200 && weirdRow.screen === "" && weirdRow.captured_at === null && weirdRow.match_key === "",
+  "格式不对的字段存成空（截图时刻在好几天以后、局的编号不对也是），文件照收");
 
 // 限速
 const slow = { ...env, UPLOAD_LIMITER: new FakeLimiter(1) };
 await put(alice, jpeg(1100, 5), { environment: slow });
 check((await put(alice, jpeg(1100, 6), { environment: slow })).status === 429, "一分钟传太多：429");
 
-// ---------- 贡献榜：默认匿名，自己选显示 ----------
+// ---------- 贡献榜：只算网站上传的，默认匿名，自己选显示 ----------
+async function webLogin(email) {  // 网站登录，回 Cookie 和防跨站伪造的头
+  const r = await call("/v1/web/login", { method: "POST", body: JSON.stringify({ email, code: "123456" }) });
+  return { Cookie: r.headers.get("Set-Cookie").split(";")[0], "X-Pool": "1" };
+}
 const bobId = ACCOUNT.add("bob@example.com", "鲍勃");
 const bob = ACCOUNT.token("bob@example.com");
-for (let i = 0; i < 5; i += 1) await put(bob, jpeg(1000 + i, 20 + i), { m: { aspect: "21:9", lang: "en", screen: "lobby" } });
+const bobWeb = await webLogin("bob@example.com");
+for (let i = 0; i < 5; i += 1) await put(null, jpeg(1000 + i, 20 + i), { extra: bobWeb, m: { aspect: "21:9", lang: "en", screen: "lobby" } });
 cache.clear();
 let b = await call("/v1/board");
-check(b.json.board.length === 2 && b.json.board[0].items === 5 && b.json.board[0].name === null && b.json.board[1].name === null,
-  "榜按份数排，默认都是匿名");
+check(b.json.board.length === 1 && b.json.board[0].items === 5 && b.json.board[0].name === null,
+  "榜只算网站上传的：只在 Evo 里自动传的不上榜；默认匿名");
+const aliceMe = (await call("/v1/me", { headers: { Authorization: `Bearer ${alice}` } })).json;
+check(aliceMe.items === 4 && aliceMe.web_items === 0 && aliceMe.rank === null, "Evo 自动传的照样算进我的份数，但没有名次");
 check(!b.text.includes(bobId) && !b.text.includes(aliceId), "榜上没有账户编号");
 check(b.json.totals.items === 9 && b.json.totals.contributors === 2, "总数对");
 const s1 = await call("/v1/me", { method: "POST", headers: { Authorization: `Bearer ${bob}` }, body: JSON.stringify({ show_name: true }) });
@@ -244,7 +257,7 @@ check(b.json.board[0].name === null, "榜缓存着，没马上变");
 cache.clear();
 b = await call("/v1/board");
 check(b.json.board[0].name === "鲍勃", "缓存过了以后显示昵称");
-check(s1.json.rank === 1, "我的名次");
+check(s1.json.rank === 1 && s1.json.web_items === 5, "我的名次（按网站上传的）");
 
 const qqId = ACCOUNT.add("123456789@qq.com", "123456789");
 const qq = ACCOUNT.token("123456789@qq.com");
@@ -285,6 +298,10 @@ check((await call("/v1/needs")).json.campaigns.some((c) => c.title === "21:9 英
 const mine = await call("/v1/my/items", { headers: { Authorization: `Bearer ${alice}` } });
 check(mine.json.items.length === 4 && mine.json.items[0].id > mine.json.items[1].id, "列出我传的，新的在前");
 check(!mine.text.includes("r2_key") && !mine.text.includes(aliceId), "列表里没有存储位置、账户编号");
+check(mine.json.items.find((r) => r.id === u1.json.id)?.captured_at === shotAt, "列表里有截图的时刻");
+const byMatch = await pool.listItems(env, { match: "0123456789abcdef" });
+check(byMatch.length === 1 && byMatch[0].id === u1.json.id && (await pool.listItems(env, { match: "bad" })).length > 1,
+  "后台按局列（局的编号不对就不按局筛）");
 const f = await call(`/v1/my/items/${u1.json.id}/file`, { headers: { Authorization: `Bearer ${alice}` } });
 check(f.status === 200 && f.headers.get("Content-Type") === "image/jpeg" && f.text.length > 0, "下载我传的");
 check((await call(`/v1/my/items/${u1.json.id}/file`, { headers: { Authorization: `Bearer ${bob}` } })).status === 404, "别人传的下载不了");
@@ -298,18 +315,20 @@ check(DB.one("SELECT n FROM coverage WHERE kind='image' AND aspect='16:10' AND l
 const bobItems = DB.db.prepare("SELECT id FROM items WHERE account_id = ? ORDER BY id").all(bobId).map((r) => r.id);
 await pool.setItemHidden(env, bobItems[0], true);
 check(DB.one("SELECT items FROM contributors WHERE account_id = ?", bobId).items === 4
-  && DB.one("SELECT n FROM coverage WHERE aspect='21:9' AND lang='en'").n === 4, "藏一份：不算数");
+  && DB.one("SELECT web_items FROM contributors WHERE account_id = ?", bobId).web_items === 4
+  && DB.one("SELECT n FROM coverage WHERE aspect='21:9' AND lang='en'").n === 4, "藏一份：不算数（榜上的份数也减）");
 await pool.setItemHidden(env, bobItems[0], true);
 check(DB.one("SELECT n FROM coverage WHERE aspect='21:9' AND lang='en'").n === 4, "再藏一次不会多减");
 await pool.setItemHidden(env, bobItems[0], false);
-check(DB.one("SELECT items FROM contributors WHERE account_id = ?", bobId).items === 5, "放出来：又算数");
+check(DB.one("SELECT items, web_items FROM contributors WHERE account_id = ?", bobId).web_items === 5, "放出来：又算数");
 check(await pool.setBanned(env, bobId, true), "拉黑");
 cache.clear();
 const b2 = await call("/v1/board");
-check(b2.json.board.length === 1 && DB.one("SELECT n FROM coverage WHERE aspect='21:9' AND lang='en'").n === 0, "拉黑：下榜，他传的都不算数");
+check(b2.json.board.length === 0 && DB.one("SELECT n FROM coverage WHERE aspect='21:9' AND lang='en'").n === 0, "拉黑：下榜，他传的都不算数");
 check((await put(bob, jpeg(1000, 99))).json.error === "banned", "拉黑了不收他传的");
 const list = await pool.listItems(env, { account: bobId });
-check(list.length === 5 && list.every((r) => r.hidden === 1) && list[0].nickname === "鲍勃", "后台按人列素材");
+check(list.length === 5 && list.every((r) => r.hidden === 1) && list[0].nickname === "鲍勃" && list[0].account_id === bobId
+  && list[0].source === "web" && list[0].created_at > 0, "后台按人列素材，每份带着谁、从哪、什么时候传的");
 const file = await pool.itemFile(env, bobItems[1]);
 check(file && file.contentType === "image/jpeg", "后台能下载");
 await pool.setBanned(env, bobId, false);
@@ -318,6 +337,7 @@ check(await pool.deleteItem(env, bobItems[2]) && !(await pool.deleteItem(env, bo
 
 // ---------- 网站登录 ----------
 const ip = { "CF-Connecting-IP": "198.51.100.7" };
+const logoutsBefore = ACCOUNT.logouts.length;
 const code = await call("/v1/web/code", { method: "POST", headers: ip, body: JSON.stringify({ email: "dave@example.com" }) });
 check(code.status === 200 && ACCOUNT.codes.at(-1) === "dave@example.com" && ACCOUNT.ips.at(-1) === "198.51.100.7", "发验证码转给账户服务器，带着玩家的 IP");
 const wrong = await call("/v1/web/login", { method: "POST", headers: ip, body: JSON.stringify({ email: "dave@example.com", code: "000000" }) });
@@ -328,9 +348,9 @@ check(login.status === 200 && /^pool_s=[A-Za-z0-9]{43};/.test(cookie) && cookie.
   && cookie.includes("SameSite=Lax"), "登录成功：发 HttpOnly 的 Cookie");
 const lastLogin = ACCOUNT.logins.at(-1);
 check(/^[0-9a-f]{32}$/.test(lastLogin.device) && lastLogin.label === "素材池网站", "替玩家登录账户时带了设备编号和名字");
-check(ACCOUNT.logouts.length === 1 && ACCOUNT.tokens.size === Object.keys(Object.fromEntries(ACCOUNT.tokens)).length
+check(ACCOUNT.logouts.length === logoutsBefore + 1 && ACCOUNT.tokens.size === Object.keys(Object.fromEntries(ACCOUNT.tokens)).length
   && ![...ACCOUNT.tokens.values()].includes("dave@example.com"), "拿到的账户钥匙马上作废了");
-check(!login.text.includes(ACCOUNT.logouts[0]), "账户钥匙没回给浏览器");
+check(!login.text.includes(ACCOUNT.logouts.at(-1)), "账户钥匙没回给浏览器");
 const jar = { Cookie: cookie.split(";")[0] };
 const wme = await call("/v1/me", { headers: jar });
 check(wme.status === 200 && wme.json.account.nickname === "dave" && wme.json.account.name_block === "email_prefix",
