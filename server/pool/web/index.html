@@ -7,11 +7,12 @@
 <meta name="description" content="帮 Evo 变得更准：把 Apex 的游戏截图和录像片段传上来，Evo 用它们适配新的分辨率、语言和界面。">
 <meta name="theme-color" content="#0A0B0D">
 <!-- 素材池网站（server/pool/web，2026-12-02 用户定的第 ④ 步）：和官网同一套样子（黑白蓝、扁平、斜切的横杠），数据走同一个域名下的 /v1 接口（pool.js），
-     不整页刷新。改了 app.css、app.js 要把下面两处 ?v= 换成新的（evotracker.cn 的浏览器缓存是 4 小时） -->
+     不整页刷新。征集清单是"先定你的语言和画面比例，再挑缺的事件"（用户选的方案 B），成果展示是每种语言一张小热力图（方案 C）。
+     改了 app.css、app.js 要把下面两处 ?v= 换成新的（evotracker.cn 的浏览器缓存是 4 小时） -->
 <link rel="icon" href="favicon.ico" sizes="any">
 <link rel="icon" href="img/favicon-e-32.png" type="image/png">
-<link rel="stylesheet" href="app.css?v=2">
-<script src="app.js?v=1" defer></script>
+<link rel="stylesheet" href="app.css?v=3">
+<script src="app.js?v=3" defer></script>
 </head>
 <body>
 
@@ -19,7 +20,6 @@
   <symbol id="i-logo" viewBox="256 240 512 544"><path fill="currentColor" d="M256 240L384 240L384 456L664 456L600 568L384 568L384 672L568 672L504 784L256 784Z"/><path class="logo-top" d="M384 240L768 240L704 352L384 352Z"/></symbol>
   <symbol id="i-upload" viewBox="0 0 24 24"><path d="M12 15V4M7.5 8.5 12 4l4.5 4.5M4 15v3.5A1.5 1.5 0 0 0 5.5 20h13a1.5 1.5 0 0 0 1.5-1.5V15"/></symbol>
   <symbol id="i-user" viewBox="0 0 24 24"><circle cx="12" cy="8.5" r="3.5"/><path d="M5 20c.8-3.6 3.6-5.5 7-5.5s6.2 1.9 7 5.5"/></symbol>
-  <symbol id="i-check" viewBox="0 0 24 24"><path d="M5 12.5 10 17l9-10"/></symbol>
   <symbol id="i-close" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></symbol>
   <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4.5 7h15M9.5 7V4.5h5V7M6.5 7l1 12.5h9l1-12.5M10 11v5M14 11v5"/></symbol>
   <symbol id="i-video" viewBox="0 0 24 24"><rect x="3" y="6" width="13" height="12"/><path d="M16 10.5 21 7.5v9l-5-3"/></symbol>
@@ -37,8 +37,8 @@
     <span class="brand-tag">素材池</span>
     <nav class="nav" aria-label="页面导航">
       <a href="#needs">征集清单</a>
+      <a href="#show">成果展示</a>
       <a href="#board">贡献榜</a>
-      <a href="#upload">上传</a>
       <a href="#mine">我的贡献</a>
     </nav>
     <div class="top-actions" id="account">
@@ -58,8 +58,8 @@
         <div><span class="stat-num latin" data-total="contributors">—</span><span class="stat-label">贡献的玩家（位）</span></div>
       </div>
       <div class="actions">
-        <a class="btn btn-primary" href="#upload"><svg class="ico" aria-hidden="true"><use href="#i-upload"/></svg>上传素材</a>
-        <a class="btn btn-ghost" href="#needs">现在缺什么</a>
+        <a class="btn btn-primary" href="#needs">看看你能帮上什么<svg class="ico" aria-hidden="true"><use href="#i-arrow"/></svg></a>
+        <a class="btn btn-ghost" href="#free">自由上传</a>
       </div>
       <p class="hero-note">在 Evo 里也能自动贡献：侧边栏的「帮 Evo 变得更准」，开启以后打完的局自动传上来（不算进贡献榜）。</p>
     </div>
@@ -69,17 +69,67 @@
     <div class="wrap">
       <div class="block-head">
         <h2 id="h-needs"><span class="slash" aria-hidden="true"></span>征集清单</h2>
-        <p class="block-lead">这些画面现在最缺。没有上限，多多益善，清单以外的画面也都欢迎。</p>
+        <p class="block-lead">先选你玩的语言和画面比例，下面就是这种配置现在缺的画面，最缺的排在前面。点一张卡片，直接交这一类。</p>
       </div>
-      <ul class="needs" id="needs-list" aria-busy="true">
-        <li class="need skeleton" aria-hidden="true"></li><li class="need skeleton" aria-hidden="true"></li><li class="need skeleton" aria-hidden="true"></li>
+      <div class="setup" id="setup">
+        <div class="setup-group">
+          <span class="setup-label" id="l-lang">你的游戏语言</span>
+          <div class="pills" role="radiogroup" aria-labelledby="l-lang" id="pick-lang"></div>
+        </div>
+        <div class="setup-group">
+          <span class="setup-label" id="l-aspect">你的画面比例</span>
+          <div class="pills" role="radiogroup" aria-labelledby="l-aspect" id="pick-aspect"></div>
+        </div>
+        <p class="setup-hint" id="setup-hint"></p>
+      </div>
+      <div class="asked" id="asked" hidden></div>
+      <ul class="cards" id="cards" aria-busy="true" aria-live="polite">
+        <li class="card skeleton" aria-hidden="true"></li><li class="card skeleton" aria-hidden="true"></li><li class="card skeleton" aria-hidden="true"></li><li class="card skeleton" aria-hidden="true"></li>
       </ul>
-      <h3 class="sub-head">已经收到的（按画面比例 × 游戏语言）</h3>
-      <div class="table-wrap">
-        <table class="coverage" id="coverage">
-          <thead><tr><th scope="col">画面比例</th><th scope="col">游戏语言</th><th scope="col" class="num">份数</th></tr></thead>
-          <tbody><tr><td colspan="3" class="muted">正在读取…</td></tr></tbody>
-        </table>
+      <div class="legend" id="legend"></div>
+      <p class="below">清单以外的画面也都欢迎：<a href="#free">自由上传</a>　·　别的语言和比例缺什么：<a href="#show">看成果展示</a></p>
+    </div>
+  </section>
+
+  <section class="block k" id="free" aria-labelledby="h-free">
+    <div class="wrap">
+      <div class="block-head">
+        <h2 id="h-free"><span class="slash" aria-hidden="true"></span>自由上传</h2>
+        <p class="block-lead">截图（JPG、PNG、WebP，最大 20 MB）或录像片段（MP4，最大 95 MB），什么画面都行。要先登录 Evo 账户。</p>
+      </div>
+      <div class="gate" data-when="out">
+        <p>登录 Evo 账户以后就能上传，传过的在"我的贡献"里能看、能删。还没有账户？用邮箱登录一次就注册好了。</p>
+        <button type="button" class="btn btn-primary" data-login>登录</button>
+      </div>
+      <form class="uploader" id="free-form" data-when="in" hidden>
+        <label class="drop" data-drop>
+          <input type="file" accept="image/jpeg,image/png,image/webp,video/mp4" multiple>
+          <svg class="ico drop-ico" aria-hidden="true"><use href="#i-upload"/></svg>
+          <span class="drop-title">把文件拖到这里，或者<span class="drop-pick">点这里选择</span></span>
+          <span class="drop-sub">可以一次选好几个</span>
+        </label>
+        <div class="fields">
+          <label class="field"><span>是什么画面</span><select data-f="event"></select></label>
+          <label class="field"><span>游戏语言</span><select data-f="lang"></select></label>
+          <label class="field"><span>画面比例</span><select data-f="aspect"></select></label>
+          <label class="field field-wide"><span>说明（选填）</span>
+            <input type="text" data-f="note" maxlength="200" placeholder="比如：4:3 拉伸、开了去黑边的启动项；这一局 Evo 记错了名次"></label>
+        </div>
+        <p class="fineprint">素材不公开，只有 Evo 的开发者能看到。截图里的游戏名不打码，也会用来训练 Evo 认名字。详见<a href="https://evotracker.cn/privacy.html">隐私政策</a>。</p>
+        <ul class="queue" aria-live="polite"></ul>
+      </form>
+    </div>
+  </section>
+
+  <section class="block w" id="show" aria-labelledby="h-show">
+    <div class="wrap">
+      <div class="block-head">
+        <h2 id="h-show"><span class="slash" aria-hidden="true"></span>成果展示</h2>
+        <p class="block-lead">大家一起攒下的素材：每种语言一张图，每行一种画面、每列一种画面比例，格子里是份数，越多越蓝。点一格就能补这一格。</p>
+      </div>
+      <div class="smalls" id="smalls" aria-busy="true"></div>
+      <div class="legend show-legend">
+        <span class="sh0"><i></i>还没有</span><span class="sh1"><i></i>1–29 份</span><span class="sh2"><i></i>30–199 份</span><span class="sh3"><i></i>200 份以上</span>
       </div>
     </div>
   </section>
@@ -97,63 +147,7 @@
     </div>
   </section>
 
-  <section class="block w" id="upload" aria-labelledby="h-upload">
-    <div class="wrap">
-      <div class="block-head">
-        <h2 id="h-upload"><span class="slash" aria-hidden="true"></span>上传</h2>
-        <p class="block-lead">截图（JPG、PNG、WebP，最大 20 MB）或录像片段（MP4，最大 95 MB）。要先登录 Evo 账户。</p>
-      </div>
-      <div class="gate" data-when="out">
-        <p>登录 Evo 账户以后就能上传，传过的在"我的贡献"里能看、能删。还没有账户？用邮箱登录一次就注册好了。</p>
-        <button type="button" class="btn btn-primary" data-login>登录</button>
-      </div>
-      <form class="uploader" id="uploader" data-when="in" hidden>
-        <label class="drop" id="drop">
-          <input type="file" id="files" accept="image/jpeg,image/png,image/webp,video/mp4" multiple>
-          <svg class="ico drop-ico" aria-hidden="true"><use href="#i-upload"/></svg>
-          <span class="drop-title">把文件拖到这里，或者<span class="drop-pick">点这里选择</span></span>
-          <span class="drop-sub">可以一次选好几个</span>
-        </label>
-        <div class="fields">
-          <label class="field">
-            <span>是什么画面</span>
-            <select id="f-screen">
-              <option value="">不知道 / 好几种</option>
-              <option value="in_match">对局中（击杀、击倒、右上角）</option>
-              <option value="summary">总结页</option>
-              <option value="xp">经验值页</option>
-              <option value="lobby">大厅</option>
-              <option value="match_start">开局画面</option>
-              <option value="eliminated">淘汰画面</option>
-              <option value="champion">冠军横幅</option>
-              <option value="squad_out">返回大厅</option>
-              <option value="other">别的</option>
-            </select>
-          </label>
-          <label class="field">
-            <span>游戏语言</span>
-            <select id="f-lang">
-              <option value="">不知道</option>
-              <option value="zh-CN">简体中文</option>
-              <option value="zh-TW">繁體中文</option>
-              <option value="en">English</option>
-              <option value="ja">日本語</option>
-              <option value="ko">한국어</option>
-              <option value="ru">Русский</option>
-            </select>
-          </label>
-          <label class="field field-wide">
-            <span>说明（选填）</span>
-            <input type="text" id="f-note" maxlength="200" placeholder="比如：4:3 拉伸、开了去黑边的启动项；这一局 Evo 记错了名次">
-          </label>
-        </div>
-        <p class="fineprint">素材不公开，只有 Evo 的开发者能看到。截图里的游戏名不打码，也会用来训练 Evo 认名字。详见<a href="https://evotracker.cn/privacy.html">隐私政策</a>。</p>
-        <ul class="queue" id="queue" aria-live="polite"></ul>
-      </form>
-    </div>
-  </section>
-
-  <section class="block k" id="mine" aria-labelledby="h-mine">
+  <section class="block w" id="mine" aria-labelledby="h-mine">
     <div class="wrap">
       <div class="block-head">
         <h2 id="h-mine"><span class="slash" aria-hidden="true"></span>我的贡献</h2>
@@ -174,7 +168,7 @@
         </div>
         <p class="note-line" id="show-note" role="status" hidden></p>
         <ul class="grid" id="mine-grid"></ul>
-        <p class="empty muted" id="mine-empty" hidden>还没有传过。上面就能传，或者在 Evo 侧边栏开启「帮 Evo 变得更准」。</p>
+        <p class="empty muted" id="mine-empty" hidden>还没有传过。在征集清单里点一张卡片就能传，或者在 Evo 侧边栏开启「帮 Evo 变得更准」。</p>
         <button type="button" class="btn btn-ghost btn-sm more" id="mine-more" hidden>再看 50 份</button>
       </div>
     </div>
@@ -195,6 +189,34 @@
     <p class="copyright">© 2026 AugustHuangMX · AGPL-3.0 许可证 · Evo 与 Electronic Arts、Respawn Entertainment 没有关联。Apex Legends 是 Electronic Arts Inc. 的商标。</p>
   </div>
 </footer>
+
+<!-- 点了征集清单的卡片（或成果展示的一格）：交这一类，语言、比例、事件已经填好 -->
+<dialog class="modal" id="sheet" aria-labelledby="h-sheet">
+  <form method="dialog" class="modal-box sheet-box" id="sheet-form">
+    <div class="modal-head">
+      <h2 id="h-sheet">交这一类</h2>
+      <button type="button" class="icon-btn" data-close aria-label="关闭"><svg class="ico" aria-hidden="true"><use href="#i-close"/></svg></button>
+    </div>
+    <div class="chips" id="sheet-chips"></div>
+    <div class="sheet-body">
+      <div class="sheet-left">
+        <label class="drop drop-sm" data-drop>
+          <input type="file" accept="image/jpeg,image/png,image/webp,video/mp4" multiple>
+          <svg class="ico drop-ico" aria-hidden="true"><use href="#i-upload"/></svg>
+          <span class="drop-title">拖到这里，或者<span class="drop-pick">点这里选择</span></span>
+          <span class="drop-sub">截图或录像片段，可以一次选好几个</span>
+        </label>
+        <label class="field"><span>说明（选填）</span><input type="text" data-f="note" maxlength="200" placeholder="比如：开了去黑边的启动项"></label>
+      </div>
+      <div class="sheet-right">
+        <div class="shot shot-lg" id="sheet-shot" aria-hidden="true"></div>
+        <p class="sheet-what" id="sheet-what"></p>
+        <p class="sheet-have" id="sheet-have"></p>
+      </div>
+    </div>
+    <ul class="queue" aria-live="polite"></ul>
+  </form>
+</dialog>
 
 <dialog class="modal" id="login" aria-labelledby="h-login">
   <form method="dialog" class="modal-box" id="login-form" novalidate>

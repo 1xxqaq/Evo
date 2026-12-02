@@ -206,8 +206,8 @@ def checks():
     cap.close()
     mapping = json.loads((folder / pool_capture.MAP_FILE).read_text(encoding="utf-8"))
     finals = [m for m in metas(folder) if m["reason"] == "hud_final"]
-    out["一局结束：存右上角最后一块（PNG），记下写进数据库的本机编号；只记一次"] = (
-        mapping == {key: 42} and len(finals) == 1 and finals[0]["screen"] == "hud_top" and list(folder.glob("*.png")))
+    out["一局结束：存右上角最后一块（PNG），记下写进数据库的本机编号、认出的语言和比例；只记一次"] = (
+        mapping == {key: {"id": 42, "lang": "zh-CN", "aspect": "16:9"}} and len(finals) == 1 and finals[0]["screen"] == "hud_top" and list(folder.glob("*.png")))
     out["日志里说这一局存了几张"] = any("这一局存了" in line for line in log)
     im.started = datetime(2026, 12, 2, 20, 30)
     play(cap, clock, im, 0.3)

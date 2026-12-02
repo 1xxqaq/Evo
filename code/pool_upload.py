@@ -199,11 +199,12 @@ def match_meta(conn, row, shot):
     screen = "summary" if screenshots.is_summary(shot) else SCREENS.get(folder, "")
     edited = bool(row["edited"])
     lang = game_lang.choice()
+    info = _match_info(row["match_id"])  # 开着开关时记录程序记下的这一局认出的语言、比例
     size = _size_of(shot)
     meta = {
         "screen": screen,
-        "aspect": _aspect_of(shot),
-        "lang": "" if lang == game_lang.AUTO else lang,
+        "aspect": _aspect_of(shot) or info.get("aspect") or "",
+        "lang": info.get("lang") or ("" if lang == game_lang.AUTO else lang),
         "reason": "corrected" if edited else ("pending" if row["needs_review"] or row["review_note"] else "match"),
         "captured_at": int(shot.stat().st_mtime * 1000),
         "match": match_key(row["match_id"]),
@@ -218,14 +219,29 @@ MAP_FILE = "matches.json"  # 同 pool_capture.MAP_FILE：记录程序记下的"�
 WAIT_FOR_MATCH = timedelta(days=1)  # 队列里的图等这么久还对不上是哪一局（没写进数据库，比如靶场）：不带答案照传
 
 
+def _mapping():
+    """记录程序记下的 {这一局的随机编号: {"id": 本机编号, "lang": 游戏语言, "aspect": 画面比例}}（12-02 第一版只记了本机编号）。"""
+    try:
+        data = json.loads((QUEUE_DIR / MAP_FILE).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(data, dict):
+        return {}
+    return {k: v if isinstance(v, dict) else {"id": v} for k, v in data.items()}
+
+
+def _match_info(match_id):
+    """记录程序对这一局（本机编号）记下的游戏语言、画面比例；没记过是 {}。"""
+    for info in _mapping().values():
+        if info.get("id") == match_id:
+            return info
+    return {}
+
+
 def queue_meta(conn, meta, path, now=None):
     """队列里一张图传的时候带的信息：对得上是哪一局时，换成和证据截图一样的局编号（同一局串得起来），带上这一局的答案。
     还对不上、又没等够 WAIT_FOR_MATCH 时返回 None（先不传）。"""
-    try:
-        mapping = json.loads((QUEUE_DIR / MAP_FILE).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        mapping = {}
-    match_id = mapping.get(meta.get("match")) if isinstance(mapping, dict) else None
+    match_id = (_mapping().get(meta.get("match")) or {}).get("id")
     row = conn.execute("SELECT * FROM matches WHERE match_id = ?", (match_id,)).fetchone() if match_id else None
     if row is None:
         age = (now or datetime.now()) - datetime.fromtimestamp(path.stat().st_mtime)

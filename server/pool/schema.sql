@@ -15,7 +15,7 @@ CREATE TABLE IF NOT EXISTS items (
   aspect TEXT NOT NULL DEFAULT '',   -- 游戏画面比例（16:9、16:10、4:3、5:4、21:9……），不知道是空
   lang TEXT NOT NULL DEFAULT '',     -- 游戏语言（zh-CN、zh-TW、en……），不知道是空
   reason TEXT NOT NULL DEFAULT '',   -- Evo 为什么挑它（unknown_screen、mismatch、pending、corrected、new_aspect、event……）
-  event TEXT NOT NULL DEFAULT '',    -- 片段里是什么事件（knock、kill、downed……），截图是空
+  event TEXT NOT NULL DEFAULT '',    -- 算哪种事件（pool.js 的 EVENTS：summary、knock、kill、in_match……；网站上选的，或按画面和原因算的，见 eventOf），不知道是空
   width INTEGER,                     -- 截图（片段是画面）的宽、高
   height INTEGER,
   evo_version TEXT NOT NULL DEFAULT '',
@@ -51,14 +51,15 @@ CREATE TABLE IF NOT EXISTS contributors (
 CREATE INDEX IF NOT EXISTS contributors_rank ON contributors (banned, items DESC, first_at);
 CREATE INDEX IF NOT EXISTS contributors_board ON contributors (banned, web_items DESC, first_at);
 
--- 覆盖表：每种（类型 × 比例 × 语言 × 画面）累计几份（没藏起来的）。征集清单、后台都从这里数，不扫 items
+-- 覆盖表：每种（类型 × 比例 × 语言 × 事件）累计几份（没藏起来的）。征集清单、成果展示、后台都从这里数，不扫 items
+-- （2026-12-02 以前第四维是画面 screen，见 migrations/002）
 CREATE TABLE IF NOT EXISTS coverage (
   kind TEXT NOT NULL,
   aspect TEXT NOT NULL,
   lang TEXT NOT NULL,
-  screen TEXT NOT NULL,
+  event TEXT NOT NULL,
   n INTEGER NOT NULL DEFAULT 0,
-  PRIMARY KEY (kind, aspect, lang, screen)
+  PRIMARY KEY (kind, aspect, lang, event)
 );
 
 -- 征集清单：后台写的"现在缺什么"，每条按条件从覆盖表数"已有累计几份"（空 = 不限）。不设上限，收够了也照收
@@ -69,7 +70,7 @@ CREATE TABLE IF NOT EXISTS campaigns (
   kind TEXT NOT NULL DEFAULT '',
   aspect TEXT NOT NULL DEFAULT '',
   lang TEXT NOT NULL DEFAULT '',
-  screen TEXT NOT NULL DEFAULT '',
+  event TEXT NOT NULL DEFAULT '',
   active INTEGER NOT NULL DEFAULT 1,
   sort INTEGER NOT NULL DEFAULT 0,
   created_at INTEGER NOT NULL

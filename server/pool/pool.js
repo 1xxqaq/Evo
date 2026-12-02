@@ -14,14 +14,17 @@
 // 注销账户，不能进浏览器；2026-12-02 和"账号系统长线规划"窗口商量的）。不存邮箱、不存 IP、不写日志（wrangler.toml 关了 observability）。
 //
 // 接口（都回 JSON，出错 {ok: false, error: 代号}）：
-// - GET  /v1/needs：征集清单 {ok, totals, campaigns: [{id, title, note, kind, aspect, lang, screen, have}], coverage: [{aspect, lang, n}]}，缓存 CACHE_SECONDS 秒
+// - GET  /v1/needs：征集清单 {ok, totals, levels, events, aspects, campaigns: [{id, title, note, kind, aspect, lang, event, have}],
+//   coverage: [{aspect, lang, n}], cube: [{aspect, lang, event, n}]}，缓存 CACHE_SECONDS 秒。网站按"语言 × 画面比例 × 事件"三维显示
+//   （2026-12-02 用户定的：征集清单先选你的语言和比例、再挑缺的事件；成果展示是每种语言一张小热力图），levels 是"急缺 / 还要 / 有一些 / 够多了"的分界
 // - GET  /v1/board：贡献榜前 BOARD_SIZE 名 {ok, totals, board: [{rank, name（匿名是 null）, items, images, clips}]}（份数只算网站上传的），缓存 CACHE_SECONDS 秒
 // - GET  /v1/me：我的 {ok, account: {nickname, show_name, name_block}, items, images, clips, bytes（全部）, web_items, web_images, web_clips（网站上传的）,
 //   rank（按网站上传的排，没在网站上传过是 null）}
 // - POST /v1/me {show_name}：榜上显示昵称还是匿名；昵称就是邮箱 @ 前面那段（QQ 号）、过不了词表时不能显示（422 name_not_allowed）
 // - GET  /v1/items/check?sha256=…：这个文件我传过没有 {ok, exists}（Evo 传大文件前先问，省玩家的上传流量）
 // - POST /v1/items：传一份。请求体就是文件本身；Content-Type 是 TYPES 里的一种，要有 Content-Length 和 X-Content-SHA256（文件的
-//   SHA-256，R2 存的时候核对），X-Pool-Meta 是百分号编码的 JSON（screen、aspect、lang、reason、event、width、height，
+//   SHA-256，R2 存的时候核对），X-Pool-Meta 是百分号编码的 JSON（screen、aspect、lang、reason、event（EVENTS 里的一种；不给就按 screen、reason
+//   算，见 eventOf）、width、height，
 //   captured_at 截图的时刻（毫秒）、match 这一局的编号（Evo 每局随便起的 16 位十六进制，同一局的串得起来），别的照原样存进 meta）。
 //   同一个账户传同一个文件回 {ok, id, duplicate: true}，不算两次
 // - GET  /v1/my/items?before=编号：我传的，新的在前，一次 PAGE_SIZE 份；GET /v1/my/items/编号/file：下载我传的一份；DELETE /v1/my/items/编号：删掉
@@ -60,6 +63,18 @@ const ASPECT = /^\d{1,3}:\d{1,3}$/;
 const LANG = /^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})?$/;
 const VERSION = /^[0-9A-Za-z.\-]{1,20}$/;
 const MATCH = /^[0-9a-f]{16}$/;
+// 征集清单的"事件"一维（2026-12-02 用户定的 10 种，加上对局中任意画面）：网站上选，Evo 传的按画面和挑它的原因算（eventOf）
+export const EVENTS = ["summary", "xp", "lobby", "match_start", "hud_top", "knock", "kill", "eliminated", "champion", "spectate", "in_match"];
+export const ASPECTS = ["16:9", "16:10", "4:3", "21:9", "32:9"];  // 网站上分开显示的画面比例，别的算"其他"
+export const LEVELS = [5, 30, 200];  // 少于 5 份急缺、少于 30 还要、少于 200 有一些、再多够多了（照样收）
+const FROM_REASON = { knock: "knock", assist_knock: "knock", kill_change: "kill" };
+
+// 一份素材算哪种事件：给了 EVENTS 里的就用它；Evo 对局中存的按挑它的原因（击倒、击杀数变了），别的按画面
+export function eventOf(screen, reason, event) {
+  if (EVENTS.includes(event)) return event;
+  if (screen === "in_match") return FROM_REASON[reason] || "in_match";
+  return EVENTS.includes(screen) ? screen : "";
+}
 const CAPTURED_PAST = 400 * 86400 * 1000;  // 截图的时刻最早一年多以前（开关打开时可以连以前存下的一起传）
 const CAPTURED_AHEAD = 86400 * 1000;       // 最晚比服务器快一天（玩家电脑的时钟不准）
 
@@ -208,14 +223,20 @@ async function totals(env) {
 
 export async function needs(env) {
   const campaigns = await env.DB.prepare(
-    "SELECT c.id, c.title, c.note, c.kind, c.aspect, c.lang, c.screen, COALESCE((SELECT SUM(v.n) FROM coverage v WHERE "
+    "SELECT c.id, c.title, c.note, c.kind, c.aspect, c.lang, c.event, COALESCE((SELECT SUM(v.n) FROM coverage v WHERE "
     + "(c.kind = '' OR v.kind = c.kind) AND (c.aspect = '' OR v.aspect = c.aspect) AND (c.lang = '' OR v.lang = c.lang) "
-    + "AND (c.screen = '' OR v.screen = c.screen)), 0) AS have FROM campaigns c WHERE c.active = 1 ORDER BY c.sort, c.id",
+    + "AND (c.event = '' OR v.event = c.event)), 0) AS have FROM campaigns c WHERE c.active = 1 ORDER BY c.sort, c.id",
   ).all();
   const coverage = await env.DB.prepare(
     "SELECT aspect, lang, SUM(n) AS n FROM coverage GROUP BY aspect, lang HAVING SUM(n) > 0 ORDER BY n DESC",
   ).all();
-  return { ok: true, totals: await totals(env), campaigns: campaigns.results, coverage: coverage.results };
+  const cube = await env.DB.prepare(
+    "SELECT aspect, lang, event, SUM(n) AS n FROM coverage GROUP BY aspect, lang, event HAVING SUM(n) > 0",
+  ).all();
+  return {
+    ok: true, totals: await totals(env), levels: LEVELS, events: EVENTS, aspects: ASPECTS,
+    campaigns: campaigns.results, coverage: coverage.results, cube: cube.results,
+  };
 }
 
 const shownName = (r) => (r.show_name && !r.name_hidden && !r.name_block ? r.nickname : null);
@@ -319,7 +340,7 @@ export function cleanMeta(header, now = Date.now()) {
     aspect: typeof raw.aspect === "string" && ASPECT.test(raw.aspect) ? raw.aspect : "",
     lang: typeof raw.lang === "string" && LANG.test(raw.lang) ? raw.lang : "",
     reason: tag(raw.reason),
-    event: tag(raw.event),
+    event: eventOf(tag(raw.screen), tag(raw.reason), tag(raw.event)),
     width: size(raw.width),
     height: size(raw.height),
     captured_at: Number.isInteger(raw.captured_at) && raw.captured_at > now - CAPTURED_PAST && raw.captured_at < now + CAPTURED_AHEAD
@@ -424,7 +445,7 @@ async function upload(env, request, who) {
   }
 
   // 记下来。注销那一刻正好在传的不记（gone），同一个文件同时传了两次的只记一次（唯一索引）
-  const k = [spec.kind, meta.aspect, meta.lang, meta.screen];
+  const k = [spec.kind, meta.aspect, meta.lang, meta.event];
   try {
     const [ins] = await env.DB.batch([
       env.DB.prepare(
@@ -440,8 +461,8 @@ async function upload(env, request, who) {
         + "bytes = bytes + ?, last_at = ? WHERE account_id = ? AND EXISTS (SELECT 1 FROM items WHERE id = ?)",
       ).bind(length, now, who.id, id),
       env.DB.prepare(
-        "INSERT INTO coverage (kind, aspect, lang, screen, n) SELECT ?, ?, ?, ?, 1 WHERE EXISTS (SELECT 1 FROM items WHERE id = ?) "
-        + "ON CONFLICT (kind, aspect, lang, screen) DO UPDATE SET n = n + 1",
+        "INSERT INTO coverage (kind, aspect, lang, event, n) SELECT ?, ?, ?, ?, 1 WHERE EXISTS (SELECT 1 FROM items WHERE id = ?) "
+        + "ON CONFLICT (kind, aspect, lang, event) DO UPDATE SET n = n + 1",
       ).bind(...k, id),
     ]);
     if (!ins.meta.changes) {
@@ -464,11 +485,11 @@ function coverageDown(env, rows) {
   const groups = new Map();
   for (const r of rows) {
     if (r.hidden) continue;
-    const key = JSON.stringify([r.kind, r.aspect, r.lang, r.screen]);
+    const key = JSON.stringify([r.kind, r.aspect, r.lang, r.event]);
     groups.set(key, (groups.get(key) ?? 0) + 1);
   }
   return [...groups].map(([key, n]) => env.DB.prepare(
-    "UPDATE coverage SET n = MAX(n - ?, 0) WHERE kind = ? AND aspect = ? AND lang = ? AND screen = ?",
+    "UPDATE coverage SET n = MAX(n - ?, 0) WHERE kind = ? AND aspect = ? AND lang = ? AND event = ?",
   ).bind(n, ...JSON.parse(key)));
 }
 
@@ -509,12 +530,12 @@ export async function setItemHidden(env, id, hidden) {
   if (typeof id !== "string" || !ID.test(id)) return false;
   const item = await env.DB.prepare("SELECT * FROM items WHERE id = ?").bind(id).first();
   if (!item || !!item.hidden === !!hidden) return !!item;
-  const k = [item.kind, item.aspect, item.lang, item.screen];
+  const k = [item.kind, item.aspect, item.lang, item.event];
   await env.DB.batch([
     env.DB.prepare("UPDATE items SET hidden = ? WHERE id = ?").bind(hidden ? 1 : 0, id),
     hidden ? coverageDown(env, [item])[0] : env.DB.prepare(
-      "INSERT INTO coverage (kind, aspect, lang, screen, n) VALUES (?, ?, ?, ?, 1) "
-      + "ON CONFLICT (kind, aspect, lang, screen) DO UPDATE SET n = n + 1",
+      "INSERT INTO coverage (kind, aspect, lang, event, n) VALUES (?, ?, ?, ?, 1) "
+      + "ON CONFLICT (kind, aspect, lang, event) DO UPDATE SET n = n + 1",
     ).bind(...k),
     recount(env, item.account_id),
   ]);
@@ -530,7 +551,7 @@ export async function setBanned(env, accountId, banned) {
     await env.DB.prepare("UPDATE contributors SET banned = 0 WHERE account_id = ?").bind(accountId).run();
     return true;
   }
-  const rows = (await env.DB.prepare("SELECT kind, aspect, lang, screen, hidden FROM items WHERE account_id = ? AND hidden = 0")
+  const rows = (await env.DB.prepare("SELECT kind, aspect, lang, event, hidden FROM items WHERE account_id = ? AND hidden = 0")
     .bind(accountId).all()).results;
   await env.DB.batch([
     env.DB.prepare("UPDATE items SET hidden = 1 WHERE account_id = ? AND hidden = 0").bind(accountId),
@@ -559,7 +580,7 @@ export async function deleteAccount(env, accountId) {
   ]);
   let deleted = 0;
   for (;;) {
-    const rows = (await env.DB.prepare("SELECT id, r2_key, kind, aspect, lang, screen, hidden FROM items WHERE account_id = ? LIMIT 500")
+    const rows = (await env.DB.prepare("SELECT id, r2_key, kind, aspect, lang, event, hidden FROM items WHERE account_id = ? LIMIT 500")
       .bind(accountId).all()).results;
     if (!rows.length) break;
     await env.FILES.delete(rows.map((r) => r.r2_key));
@@ -580,7 +601,7 @@ export async function deleteAccount(env, accountId) {
 // ---------- 后台（worker.js 的 Admin，只能经 service binding 调）----------
 
 export async function overview(env) {
-  const coverage = (await env.DB.prepare("SELECT kind, aspect, lang, screen, n FROM coverage WHERE n > 0 ORDER BY n DESC").all()).results;
+  const coverage = (await env.DB.prepare("SELECT kind, aspect, lang, event, n FROM coverage WHERE n > 0 ORDER BY n DESC").all()).results;
   const campaigns = (await env.DB.prepare("SELECT * FROM campaigns ORDER BY sort, id").all()).results;
   return { totals: await totals(env), coverage, campaigns };
 }
@@ -624,17 +645,17 @@ export async function saveCampaign(env, c) {
   const kind = c.kind === "image" || c.kind === "clip" ? c.kind : "";
   const aspect = typeof c.aspect === "string" && ASPECT.test(c.aspect) ? c.aspect : "";
   const lang = typeof c.lang === "string" && LANG.test(c.lang) ? c.lang : "";
-  const screen = typeof c.screen === "string" && TAG.test(c.screen) ? c.screen : "";
+  const event = EVENTS.includes(c.event) ? c.event : "";
   const active = c.active === false ? 0 : 1;
   const sort = Number.isInteger(c.sort) ? c.sort : 0;
   if (Number.isInteger(c.id)) {
-    await env.DB.prepare("UPDATE campaigns SET title = ?, note = ?, kind = ?, aspect = ?, lang = ?, screen = ?, active = ?, sort = ? WHERE id = ?")
-      .bind(title, note, kind, aspect, lang, screen, active, sort, c.id).run();
+    await env.DB.prepare("UPDATE campaigns SET title = ?, note = ?, kind = ?, aspect = ?, lang = ?, event = ?, active = ?, sort = ? WHERE id = ?")
+      .bind(title, note, kind, aspect, lang, event, active, sort, c.id).run();
     return c.id;
   }
   const r = await env.DB.prepare(
-    "INSERT INTO campaigns (title, note, kind, aspect, lang, screen, active, sort, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-  ).bind(title, note, kind, aspect, lang, screen, active, sort, Date.now()).run();
+    "INSERT INTO campaigns (title, note, kind, aspect, lang, event, active, sort, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+  ).bind(title, note, kind, aspect, lang, event, active, sort, Date.now()).run();
   return r.meta.last_row_id;
 }
 

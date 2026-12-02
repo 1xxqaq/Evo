@@ -193,7 +193,7 @@ check(item1.captured_at === shotAt && item1.match_key === "0123456789abcdef" && 
 const stored = FILES.objects.get(item1.r2_key);
 check(stored && stored.bytes.length === img.length && stored.bytes.every((b, i) => b === img[i]), "R2 里的文件一字不差");
 check(item1.r2_key.startsWith("image/") && item1.r2_key.endsWith(".jpg"), "存的位置按类型、月份");
-check(DB.one("SELECT n FROM coverage WHERE kind='image' AND aspect='16:10' AND lang='zh-CN' AND screen='summary'")?.n === 1, "覆盖表加一");
+check(DB.one("SELECT n FROM coverage WHERE kind='image' AND aspect='16:10' AND lang='zh-CN' AND event='summary'")?.n === 1, "覆盖表加一（按事件：总结页）");
 check(DB.one("SELECT items, images, clips, bytes FROM contributors WHERE account_id = ?", aliceId).items === 1, "份数加一");
 
 const u2 = await put(alice, img, { m: { screen: "summary" } });
@@ -227,6 +227,17 @@ const weird = await put(alice, jpeg(1200, 4), { m: { screen: "Summary Page!", as
 const weirdRow = DB.one("SELECT screen, aspect, lang, width, captured_at, match_key FROM items WHERE id = ?", weird.json.id);
 check(weird.status === 200 && weirdRow.screen === "" && weirdRow.captured_at === null && weirdRow.match_key === "",
   "格式不对的字段存成空（截图时刻在好几天以后、局的编号不对也是），文件照收");
+
+// 事件：给了 EVENTS 里的就用它；Evo 对局中存的按原因（击倒、击杀数变了）；别的按画面；都不是是空
+check(pool.eventOf("in_match", "knock") === "knock" && pool.eventOf("in_match", "assist_knock") === "knock"
+  && pool.eventOf("in_match", "kill_change") === "kill" && pool.eventOf("in_match", "random") === "in_match"
+  && pool.eventOf("summary", "match") === "summary" && pool.eventOf("other", "web", "spectate") === "spectate"
+  && pool.eventOf("other", "web", "nonsense") === "" && pool.eventOf("", "", "") === "", "事件的算法");
+const knockShot = await put(alice, jpeg(1300, 31), { m: { screen: "in_match", reason: "assist_knock", aspect: "4:3", lang: "en" } });
+check(DB.one("SELECT event FROM items WHERE id = ?", knockShot.json.id).event === "knock"
+  && DB.one("SELECT n FROM coverage WHERE aspect='4:3' AND lang='en' AND event='knock'")?.n === 1, "Evo 对局中存的助攻击倒：记成击倒，覆盖表按事件加一");
+check(await pool.deleteItem(env, knockShot.json.id) && DB.one("SELECT n FROM coverage WHERE aspect='4:3' AND lang='en' AND event='knock'").n === 0,
+  "删掉它：覆盖表按事件减回去（后面的份数不受影响）");
 
 // 限速
 const slow = { ...env, UPLOAD_LIMITER: new FakeLimiter(1) };
@@ -279,7 +290,7 @@ check((await call("/v1/board")).json.board[0].name === null, "藏了昵称：照
 await pool.setNameHidden(env, bobId, false);
 
 // ---------- 征集清单 ----------
-const cid = await pool.saveCampaign(env, { title: "21:9 英文大厅", kind: "image", aspect: "21:9", lang: "en", screen: "lobby", note: "带鱼屏" });
+const cid = await pool.saveCampaign(env, { title: "21:9 英文大厅", kind: "image", aspect: "21:9", lang: "en", event: "lobby", note: "带鱼屏" });
 await pool.saveCampaign(env, { title: "所有片段", kind: "clip" });
 await pool.saveCampaign(env, { title: "停用的", active: false });
 check(cid > 0 && (await pool.saveCampaign(env, { title: "" })) === null, "后台加征集，没标题的不收");
@@ -290,6 +301,9 @@ check(c21?.have === 5 && n1.json.campaigns.find((c) => c.title === "所有片段
 check(!n1.json.campaigns.some((c) => c.title === "停用的"), "停用的不显示");
 check(n1.json.coverage.some((r) => r.aspect === "21:9" && r.lang === "en" && r.n === 5), "按比例 × 语言的覆盖表");
 check(n1.headers.get("Cache-Control").includes("max-age"), "清单可以缓存");
+check(n1.json.cube.some((r) => r.aspect === "21:9" && r.lang === "en" && r.event === "lobby" && r.n === 5)
+  && Array.isArray(n1.json.levels) && n1.json.events.includes("knock") && n1.json.aspects.includes("16:10"),
+  "清单带三维的数（比例 × 语言 × 事件）、急缺的分界、事件和比例的列表");
 await pool.saveCampaign(env, { id: cid, title: "21:9 英文大厅（改）", aspect: "21:9" });
 cache.clear();
 check((await call("/v1/needs")).json.campaigns.some((c) => c.title === "21:9 英文大厅（改）" && c.have === 5), "改征集条件以后照新的数");
@@ -308,7 +322,7 @@ check((await call(`/v1/my/items/${u1.json.id}/file`, { headers: { Authorization:
 check((await call(`/v1/my/items/${u1.json.id}`, { method: "DELETE", headers: { Authorization: `Bearer ${bob}` } })).status === 404, "别人传的删不了");
 const del = await call(`/v1/my/items/${u1.json.id}`, { method: "DELETE", headers: { Authorization: `Bearer ${alice}` } });
 check(del.status === 200 && !FILES.objects.has(item1.r2_key) && !DB.one("SELECT 1 AS x FROM items WHERE id = ?", u1.json.id), "删掉自己的：文件和记录都没了");
-check(DB.one("SELECT n FROM coverage WHERE kind='image' AND aspect='16:10' AND lang='zh-CN' AND screen='summary'").n === 0
+check(DB.one("SELECT n FROM coverage WHERE kind='image' AND aspect='16:10' AND lang='zh-CN' AND event='summary'").n === 0
   && DB.one("SELECT items FROM contributors WHERE account_id = ?", aliceId).items === 3, "覆盖表、份数跟着减");
 
 // ---------- 后台：藏、拉黑 ----------

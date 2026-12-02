@@ -7,8 +7,9 @@
 - **右上角击杀数、助攻数那两格变了**（只比外观、不读字，做法和录像的 match_recording._watch_kp 一样）：存那一刻的整屏
   （击杀、击倒的提示都在画面上。英文、繁体还认不出"击倒"两个字，靠它攒）
 - **认出画面中间的"击倒"**（hud.knock，只比外观）：存那一刻的整屏，注明击倒 / 助攻击倒
-- **一局彻底结束时**：存右上角最后一块（小图），这一局写进数据库的本机编号记进 pool_queue/matches.json，
-  托盘传的时候按它带上这一局的答案（读出来的、玩家改过的）
+- **一局彻底结束时**：存右上角最后一块（小图），这一局写进数据库的本机编号、认出的游戏语言和画面比例记进 pool_queue/matches.json，
+  托盘传的时候按它带上这一局的答案（读出来的、玩家改过的）；这一局的总结页截图也按它填上语言、比例（设置里是"自动识别"的玩家，
+  托盘自己不知道这一局是什么语言）
 - 一局最多存 MAX_PER_MATCH 张；队列里攒了 MAX_QUEUE 张还没传（一直没关游戏、连不上）就先不存
 - 整屏存成 JPG（质量 85；PNG 慢十倍、大五倍），在后台线程里压缩、写盘，主循环只多复制一下画面（只用主循环已经截到的那一张，
   不为存图多截）。后台最多排 QUEUE_SIZE 张，满了（击杀扎堆、电脑慢）这一张就不存，不在内存里攒整屏（一张 2560×1440 就是 11 MB）。
@@ -66,6 +67,7 @@ class PoolCapture:
         self.jobs = queue.Queue(QUEUE_SIZE)
         self.worker = None
         self.saved = 0  # 这次记录一共交给后台几张（日志用）
+        self.aspect = ""  # 这一局最后存的那张的画面比例（记进 matches.json）
         self.dropped = 0  # 后台排满了没存的
         self.times = {"encode": [], "write": []}  # 每张压缩、写盘花的毫秒
 
@@ -108,7 +110,7 @@ class PoolCapture:
             self._queue(self.top, {"screen": "hud_top", "reason": "hud_final"}, ".png", datetime.now(), self.clock())
         new = self.conn.execute("SELECT MAX(match_id) FROM matches").fetchone()[0]
         if new is not None and (self.max_id is None or new > self.max_id):
-            self._write_map(self.key, new)
+            self._write_map(self.key, {"id": new, "lang": self.lang() or "", "aspect": self.aspect})
         if self.count:
             self.log(f"           素材池：这一局存了 {self.count} 张，关了游戏以后传")
 
@@ -176,6 +178,8 @@ class PoolCapture:
         meta = {**meta, "match": self.key, "captured_at": int(now.timestamp() * 1000), "at": round(tick - self.t0, 1),
                 "aspect": game_aspect.name(aspect or w / h), "lang": self.lang() or "", "width": w, "height": h,
                 "bars": layout.bars()}
+        if meta["screen"] != "hud_top":  # 右上角那一小块的宽高不是游戏画面的比例
+            self.aspect = meta["aspect"]
         name = f"{now:%Y%m%d_%H%M%S}_{now.microsecond // 1000:03d}_{secrets.token_hex(3)}"  # 按文件名排就是按时间排
         if self.worker is None:
             self.worker = threading.Thread(target=self._work, name="素材池存图", daemon=True)
@@ -215,13 +219,14 @@ class PoolCapture:
             except OSError as e:
                 self.log(f"           素材池：存不了对局中的截图（{e}）")
 
-    def _write_map(self, key, match_id):
+    def _write_map(self, key, match):
+        """match：{"id": 写进数据库的本机编号, "lang": 认出的游戏语言, "aspect": 画面比例}。"""
         path = self.dir / MAP_FILE
         try:
             data = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             data = {}
-        data[key] = match_id
+        data[key] = match
         try:
             self.dir.mkdir(parents=True, exist_ok=True)
             tmp = path.with_suffix(".tmp")

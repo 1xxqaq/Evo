@@ -253,6 +253,18 @@ def rule_checks():
     pool_upload.run_once(game_running=never, gap=0)
     out["队列里的：等了一天还对不上（比如靶场），不带答案照传"] = not stray.exists() and "answers" not in uploads()[-1][0]
 
+    # 设置里是"自动识别"语言时，总结页截图的语言按记录程序记下的这一局认出的语言填
+    conn = storage.connect()
+    auto = storage.insert_match(conn, {"ended_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+                                       "evidence_path": str(shot("20261202_220000", "01_220500.jpg", "navy", aspect="16:10"))})
+    conn.commit()
+    conn.close()
+    (pool_upload.QUEUE_DIR / pool_upload.MAP_FILE).write_text(json.dumps({"1" * 16: old, "3" * 16: {"id": auto, "lang": "en", "aspect": "16:10"}}),
+                                                               encoding="utf-8")
+    pool_upload.run_once(game_running=never, gap=0)
+    latest = uploads()[-1][0]
+    out["自动识别语言时：总结页按记录程序记下的这一局的语言填"] = latest["match"] == pool_upload.match_key(auto) and latest["lang"] == "en"
+
     # 换一个 Evo 账户登录：传过的按账户分开
     out["换了账户：传过的按账户分开记"] = pool_upload.sent("b" * 32)["matches"] == {} and pool_upload.sent_count() > 0
 
