@@ -714,6 +714,7 @@
 
 {% block scripts %}
 {{ import_script() }}
+<script src="{{ url_for('static', filename='finance_water.js') }}"></script>
 <script>
   // 左边的分类：点了先把侧边栏收起（等收好，内容区宽度定了），再平滑滚到那一栏，焦点放到那一栏的标题上（读屏、键盘接着往下走）；
   // 地址栏换成 #那一栏（刷新还在这里，不多一条"后退"记录）。滚动时高亮正在看的那一栏：标题滚过窗口上面 1/3 的最后一栏；
@@ -1056,6 +1057,7 @@
             if (old) old.replaceWith(document.importNode(el, true));
           });
           card.hidden = !!document.querySelector("#finance-card[data-finance-missing]");
+          if (window.evoFinanceWater) evoFinanceWater(document.querySelector("#finance-card .finance-water"));  // 水池（finance_water.js）
           if (force) {  // 点了"读取""重试"：焦点放到换上来的卡片里，读屏软件也知道换好了
             var next = document.querySelector("#finance-card [data-finance-open], #finance-card [data-finance-load]");
             if (next) next.focus();

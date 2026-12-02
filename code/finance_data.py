@@ -94,6 +94,13 @@ def money(amount_cents):
     return f"¥{amount_cents // 100:,}.{amount_cents % 100:02d}"
 
 
+def level(data):
+    """卡片里"水池"的水位（2026-12-02 用户选的：水位表示结余）：结余占收入的比例，0–1，保留 4 位小数。
+    没有收入、支出比收入多：0（池子是空的）。"""
+    income, balance = data["income"], data["income"] - data["expense"]
+    return round(balance / income, 4) if income > 0 and balance > 0 else 0
+
+
 # ---------- 下载和存放 ----------
 
 def cached():
@@ -175,6 +182,10 @@ def view(result):
     out = {"state": "missing" if result["missing"] else "ready" if data else "off" if result["off"] else "error",
            "off": result["off"], "error": result["error"], "ok": result["ok"]}
     if data:
+        income, balance = data["income"], data["income"] - data["expense"]
+        out.update(level=level(data),
+                   balance=("" if balance >= 0 else "−") + money(abs(balance)),
+                   share=round(balance * 100 / income) if income > 0 and balance >= 0 else None)
         out.update(income=money(data["income"]), expense=money(data["expense"]), updated=data["updated"],
                    fetched=time.strftime("%m-%d %H:%M", time.localtime(result["fetched"])),
                    items=[{**i, "kind_text": KINDS[i["kind"]], "amount": money(i["cents"])} for i in data["items"]])

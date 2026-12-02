@@ -60,7 +60,7 @@ SECTIONS = [
     ("页面", "Evo 账户和云备份", ["code/panel_account.py", "code/account.py", "code/cloud_backup.py"]),
     ("页面", "模板（panel/templates/）", ["panel/templates/*.html", "panel/templates/share/*.svg"]),
     ("页面", "图片、字体", [
-        ("panel/static/", "样式表 style.css、字体，图标（legends/ 传奇头像由 tools/legend_icons.py 生成、ranks/ 段位、"
+        ("panel/static/", "样式表 style.css、字体、finance_water.js（设置页收支公示卡片里的水池），图标（legends/ 传奇头像由 tools/legend_icons.py 生成、ranks/ 段位、"
                           "brands/ 关注我、partner/ 派圈助手、support/ 收款码），vendor/ 别人写的脚本（mpegts.js，看直播页的播放器，许可证在旁边）"),
         ("panel/prototype/", "最早的界面设计稿（只作参考，程序不用）")]),
     ("底座", None, [

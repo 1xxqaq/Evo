@@ -121,6 +121,9 @@ def checks():
     out["格式不对的行去掉（负数、三位小数、不认识的类型、没名称、金额不是数字）"] = len(shown["items"]) == 4
     out["合计按分加：0.1 + 0.2 收入是 ¥0.30，支出 ¥1,272.50"] = (
         finance_data.money(shown["income"]) == "¥0.30" and finance_data.money(shown["expense"]) == "¥1,272.50")
+    out["水位 = 结余占收入的比例：收入 1000、支出 250 是 0.75；支出比收入多、没有收入都是 0（空池子）"] = (
+        finance_data.level({"income": 100000, "expense": 25000}) == 0.75
+        and finance_data.level({"income": 100, "expense": 200}) == 0 and finance_data.level({"income": 0, "expense": 0}) == 0)
     out["整个格式不对（版本号、items 不是列表）返回 None"] = (
         finance_data.clean({"v": 2, "items": []}) is None and finance_data.clean({"v": 1, "items": {}}) is None)
 
@@ -142,6 +145,9 @@ def checks():
         re.search(r'finance-label">收入</span>\s*<span class="num finance-amount finance-in">\+¥0\.30<', loaded) is not None
         and re.search(r'finance-label">支出</span>\s*<span class="num finance-amount finance-out">−¥1,272\.50<', loaded) is not None
         and "截至" in text(loaded) and "2026-12-02" in loaded and 'aria-haspopup="dialog"' in loaded)
+    out["水池：卡片里有画布（读屏软件跳过），水位写在 data-level；读屏念结余（支出比收入多时这样说）"] = (
+        re.search(r'<canvas class="finance-water" data-level="0" aria-hidden="true">', loaded) is not None
+        and '<span class="sr-only">结余 −¥1,272.20，支出比收入多。</span>' in loaded)
     rows = table_rows(loaded)
     out["明细四列（类型、名称、金额、备注），按文件里的顺序，收入 +、支出 −"] = (
         re.findall(r'<th scope="col"[^>]*>([^<]+)</th>', loaded) == ["类型", "名称", "金额", "备注"]
@@ -167,6 +173,11 @@ def checks():
     fresh = card()
     out["开着、超过 10 分钟：重新下载，换上新的；没有\"关着\"的说明"] = (
         len(Handler.requests) == 1 and "+¥0.10" in fresh and "自动检查新版本关着" not in fresh)
+    Handler.body = json.dumps({"v": 1, "updated": "2026-12-02", "items": [
+        {"kind": "in", "name": "分成", "amount": 1000}, {"kind": "out", "name": "域名", "amount": 250}]}).encode("utf-8")
+    half = card("?load=1")
+    out["有结余时：水位 0.75，读屏念\"结余 ¥750.00，占收入的 75%\""] = (
+        'data-level="0.75"' in half and "结余 ¥750.00，占收入的 75%。" in half)
 
     # ---- 没读到 ----
     saved = json.loads(finance_data.CACHE_PATH.read_text(encoding="utf-8"))
@@ -175,7 +186,7 @@ def checks():
     Handler.status = 500
     failed = card()
     out["服务器出错、有存着的：显示存着的，说明这次没读到（原因、几点读到的），给\"重试\""] = (
-        "+¥0.10" in failed and "这次没读到（服务器回了 HTTP 500）" in failed and "重试" in failed)
+        "+¥1,000.00" in failed and "这次没读到（服务器回了 HTTP 500）" in failed and "重试" in failed)
     Handler.status, Handler.body = 200, b"not json"
     out["格式不对：说\"文件的格式不对\""] = "文件的格式不对" in card("?load=1")
     finance_data.forget()
@@ -202,6 +213,13 @@ def checks():
     out["样式：收入用 --good、支出用 --bad"] = (
         re.search(r"\.finance-in \{ color: var\(--good\); \}", css) is not None
         and re.search(r"\.finance-out \{ color: var\(--bad\); \}", css) is not None)
+    script = client.get("/static/finance_water.js")
+    water = script.get_data(as_text=True)
+    script.close()
+    out["水池的脚本：设置页引入了、能取到；水面平静了就停（不一直画）、关了动画效果不动；深浅两套主题都有水的颜色"] = (
+        "finance_water.js" in page and script.status_code == 200 and "evoFinanceWater" in water
+        and "prefers-reduced-motion" in water and "STILL" in water
+        and len(re.findall(r"--water-rgb: [\d, ]+; --water-top: [\d.]+; --water-bottom: [\d.]+; --water-line: [\d.]+;", css)) == 2)
     return out
 
 

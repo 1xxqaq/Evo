@@ -43,6 +43,8 @@
   --p1-bg: #FF5A5A; --p1-fg: #2A0A0A;
   --p2-bg: #B07CFF; --p2-fg: #1E0B3A;
   --p3-bg: #4C9AFF; --p3-fg: #06172F;
+  /* 收支公示卡片里的水池（finance_water.js）：水的颜色和浓淡。字压在水上：最浓处灰字 4.9 : 1、绿字 9 : 1 以上 */
+  --water-rgb: 76, 154, 255; --water-top: 0.14; --water-bottom: 0.26; --water-line: 0.75;
   --p4-bg: #E6E9EE; --p4-fg: #0D0F13;
   --seg-other: #E6E9EE;
   --titlebar-bg: #08090C;
@@ -88,6 +90,8 @@
   --p1-bg: #D93636; --p1-fg: #FFFFFF;
   --p2-bg: #7A3FD1; --p2-fg: #FFFFFF;
   --p3-bg: #2266CC; --p3-fg: #FFFFFF;
+  /* 浅色主题的水要很淡：最浓处（0.11）灰字还有 4.5 : 1、绿色金额（大字）4.3 : 1 */
+  --water-rgb: 34, 102, 204; --water-top: 0.06; --water-bottom: 0.11; --water-line: 0.5;
   --p4-bg: #E7E7E2; --p4-fg: #17191E;
   --seg-other: #A3A8B0;
   --titlebar-bg: #EAEAE5;
@@ -883,10 +887,13 @@ table.stats-table { width: 100%; border-collapse: collapse; }
 .finance-card { padding: 20px 24px; }
 .finance-card h3 { margin: 0 0 10px; font-size: 14px; }
 .finance-slot { display: flex; flex-direction: column; gap: 10px; }
-.finance-open { display: flex; flex-direction: column; gap: 6px; width: 100%; margin: 0; padding: 12px 14px; text-align: left;
+.finance-open { position: relative; overflow: hidden; isolation: isolate; display: flex; flex-direction: column; gap: 6px; width: 100%; margin: 0; padding: 12px 14px; text-align: left;
   font: inherit; color: inherit; background: var(--inset); border: 1px solid var(--border); border-radius: 6px; cursor: pointer;
   transition: border-color 150ms ease, background-color 150ms ease; }
 .finance-open:hover { border-color: var(--muted); }
+/* 水池画在字的后面（canvas 不接鼠标，鼠标照样点得到按钮）；按钮里的字都浮在水上面 */
+.finance-water { position: absolute; inset: 0; width: 100%; height: 100%; z-index: 0; pointer-events: none; }
+.finance-open > span { position: relative; z-index: 1; }
 .finance-open:focus-visible { outline: 2px solid var(--p3-bg); outline-offset: 2px; }
 .finance-row { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
 .finance-label { color: var(--muted); font-size: 13px; }
