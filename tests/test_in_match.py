@@ -672,6 +672,150 @@ def quit_squad_checks():
     return out
 
 
+def misread_rank_checks():
+    """经验值页读错段数、在大厅里打开上一局的经验值页（2026-12-02 用户同意，反馈版 #37 日志 SYWKJG）。
+    数字照 SYWKJG 那一晚编的：白银 IV 从 3000 起、III 从 3500 起，"▶ 白银 Ⅱ"读成"ⅡI"，白银 III 的局全记成了白银 IV。"""
+    from post_match import SOURCE_RANK_CHECK
+    from ranks import score
+    t = datetime(2026, 12, 1, 19, 0)
+
+    def at(minutes):
+        return t + timedelta(minutes=minutes)
+
+    def lobby(conn, minutes, tier, division, progress, log=None):
+        reading = {"read_at": f"{at(minutes):%Y-%m-%d %H:%M:%S}", "player_name": "Me", "rank_tier": tier,
+                   "rank_division": division, "rank_progress": progress, "score": score(tier, division, progress)}
+        storage.save_lobby(conn, reading)
+        if log is not None:
+            calibration.calibrate(conn, reading, log.append)
+
+    def xp(rp, placement, division, progress, kills=0, assists=0, misread=False):
+        """经验值页的读数。division：Evo 由"下一段位"推出来的当前段；misread：下一段位的"Ⅱ"读成了"ⅡI"（推成了 IV）。"""
+        shown = "ⅡI" if misread else {"IV": "Ⅲ", "III": "Ⅱ", "II": "I", None: ""}[division]
+        return {"rp_delta": rp, "rp_shown": rp, "placement": placement, "kills": kills, "assists": assists,
+                "rank_tier": "白银" if division else None, "rank_division": division, "rank_progress": progress,
+                "raw": {"next_rank": f"43 RP ▶ 白银{shown}", "progress": f"{progress}RP"}}
+
+    def play(pm, minutes, placement, reading, problems=(), kda=(0, 0, 0)):
+        """打一局：总结页存下（记录程序里 SummaryWatcher 做的），再读到经验值页，下一局开局时收尾。"""
+        mid = storage.insert_match(pm.conn, {"ended_at": f"{at(minutes):%Y-%m-%d %H:%M:%S}", "mode": "ranked",
+                                             "player_name": "Me", "placement": placement, "kills": kda[0],
+                                             "assists": kda[1], "knockdowns": kda[2]})
+        pm.on_summary_saved(mid, {"placement": placement, "kda": kda}, at(minutes))
+        if reading is not None:
+            pm.on_xp(reading, list(problems), "xp.png", at(minutes) + timedelta(seconds=5))
+        pm.finish()
+        return mid
+
+    def rank(conn, mid):
+        return pick(storage.get_match(conn, mid), "rank_division", "rank_progress")
+
+    out = {}
+    # A. 一晚上：先回过大厅（白银 IV 280），之后白银 III 的局经验值页都读成 IV
+    conn, logs = storage.connect(":memory:"), []
+    pm = PostMatch(conn, log=logs.append)
+    pm.player_name = "Me"
+    lobby(conn, 0, "白银", "IV", 280)  # 3280
+    ids = [play(pm, 10, 4, xp(45, 4, "IV", 325)), play(pm, 25, 7, xp(28, 7, "IV", 353)),
+           play(pm, 40, 8, xp(35, 8, "IV", 388)), play(pm, 55, 5, xp(73, 5, "IV", 461))]
+    m5 = play(pm, 70, 6, xp(83, 6, "IV", 44, misread=True))  # 3544 = 白银 III 44，读成了 IV 44
+    m6 = play(pm, 85, 4, xp(131, 4, "IV", 175, misread=True))  # 3675
+    m7 = play(pm, 95, 17, xp(None, 17, None, None), problems=["RP：明细没读全（可能动画还没播完）"])  # 实际 -20
+    m8 = play(pm, 115, 1, xp(250, 1, "IV", 405, misread=True))  # 3905，中间缺一局 RP：记录程序推不了，等回大厅
+    live = [rank(conn, m) for m in (*ids, m5, m6, m8)]
+    lobby(conn, 117, "白银", "III", 405, logs)  # 大厅读到的是对的
+    m9 = play(pm, 130, 18, xp(-11, 18, "IV", 394, misread=True))  # 3894：前一个参照点是大厅
+    m10 = play(pm, 150, 1, xp(287, 1, "II", 181))  # 4181 = 白银 II 181：读对了的，核对过
+    fixed_live = [l for l in logs if "段数读错了" in l and "经验值页的段位读成了" in l]
+    out[f"A. 记录程序：段数读错的（白银 IV 44 → III 44），按前一个参照点（大厅、核对过的上一局）加这局 RP 改过来，"
+        f"日志写出下一段位读成了什么（{fixed_live[0].strip() if fixed_live else '没改'}）"] = (
+        live[:6] == [("IV", 325), ("IV", 353), ("IV", 388), ("IV", 461), ("III", 44), ("III", 175)]
+        and rank(conn, m9) == ("III", 394) and rank(conn, m10) == ("II", 181) and len(fixed_live) == 3
+        and "下一段位读成'43 RP ▶ 白银ⅡI'" in fixed_live[0])
+    out[f"A. 中间缺一局 RP 的那一局记录程序不改（{live[6]}）；回大厅时按前后推：照读到的缺的那局要 -520，"
+        f"差一段是 -20，改成 III 405，缺的那局补上 RP -20、段位 III 155（{rank(conn, m8)}、"
+        f"{pick(storage.get_match(conn, m7), 'rp_delta', 'rank_division', 'rank_progress')}）"] = (
+        live[6] == ("IV", 405) and rank(conn, m8) == ("III", 405)
+        and pick(storage.get_match(conn, m7), "rp_delta", "rank_division", "rank_progress") == (-20, "III", 155))
+    checked = {r[0] for r in conn.execute("SELECT match_id FROM readings WHERE source = ?", (SOURCE_RANK_CHECK,))}
+    out[f"A. 核对过的局都记了\"段位核对\"（{sorted(checked)}）"] = checked == {*ids, m5, m6, m8, m9, m10}
+    again = calibration.fix_misread_ranks(conn)
+    out[f"A. 再核对一遍什么都不改（{again}）"] = again == []
+
+    # B. 上一局没核对过（这次记录还没回过大厅）：读对了的下一局不能照它改错
+    conn, logs = storage.connect(":memory:"), []
+    pm = PostMatch(conn, log=logs.append)
+    pm.player_name = "Me"
+    a = play(pm, 10, 9, xp(20, 9, "IV", 461, misread=True))  # 实际白银 III 461（3961），读成了 IV 461，没有参照点
+    b = play(pm, 30, 8, xp(83, 8, "II", 44))  # 4044 = 白银 II 44，读对了
+    out[f"B. 上一局没核对过：不拿它当参照点，读对了的照读到的记（{rank(conn, a)}、{rank(conn, b)}）"] = (
+        rank(conn, a) == ("IV", 461) and rank(conn, b) == ("II", 44) and not any("段数读错了" in l for l in logs))
+
+    # C. 这次记录先打了两局才回大厅：回大厅时往前推，两局都改
+    conn, logs = storage.connect(":memory:"), []
+    pm = PostMatch(conn, log=logs.append)
+    pm.player_name = "Me"
+    c1 = play(pm, 10, 9, xp(10, 9, "IV", 100, misread=True))  # 3600 读成 IV 100
+    c2 = play(pm, 30, 8, xp(50, 8, "IV", 150, misread=True))  # 3650 读成 IV 150
+    lobby(conn, 32, "白银", "III", 150, logs)
+    lines = [l.strip() for l in logs if "段数读错了" in l]
+    out[f"C. 回大厅时往前推（大厅 → 一路减各局 RP），读错的两局都改成 III（{rank(conn, c1)}、{rank(conn, c2)}；{lines}）"] = (
+        rank(conn, c1) == ("III", 100) and rank(conn, c2) == ("III", 150) and len(lines) == 2)
+
+    # D. 中间缺一局 RP、照读到的和差一段都说得通：分不清，不改
+    conn, logs = storage.connect(":memory:"), []
+    pm = PostMatch(conn, log=logs.append)
+    pm.player_name = "Me"
+    lobby(conn, 0, "白银", "III", 100)  # 3600
+    play(pm, 10, 12, xp(None, 12, None, None), problems=["RP：明细没读全（可能动画还没播完）"])
+    d2 = play(pm, 30, 8, xp(50, 8, "III", 490))  # 读到 III 490（3990）：缺的那局 +340；换成 IV 490 是 -160，也说得通
+    found = calibration.fix_misread_ranks(conn)
+    out[f"D. 缺一局 RP、两种都说得通：分不清，不改（{rank(conn, d2)}，{found}）"] = rank(conn, d2) == ("III", 490) and not found
+
+    # E. 关了游戏再开，在大厅里打开上一局的经验值页（反馈版 #37：同一局记成了两条）
+    conn, logs = storage.connect(":memory:"), []
+    pm = PostMatch(conn, log=logs.append)
+    pm.player_name = "Me"
+    lobby(conn, 0, "白银", "II", 202)  # 4202
+    last = play(pm, 20, 3, None, kda=(3, 8, 5))  # 没进经验值页就回了大厅：没有 RP
+    reopen = xp(231, 3, "II", 433, kills=3, assists=8)
+
+    def new_process(reading):
+        p = PostMatch(conn, log=logs.append)  # 新的记录程序：不记得上一次用过的经验值页，玩家名也还没认出
+        p.on_xp(reading, [], "xp.png", at(25))
+        p.finish(returned_to_lobby=True)
+        return p
+
+    new_process(reopen)
+    count = conn.execute("SELECT COUNT(*) FROM matches").fetchone()[0]
+    row = pick(storage.get_match(conn, last), "rp_delta", "rp_source", "rank_division", "rank_progress")
+    attach = [l for l in logs if "在大厅里打开了上一局" in l]
+    out[f"E. 重开游戏后在大厅里打开上一局的经验值页：补进那一局（RP、段位），不另记（{count} 局，{row}；"
+        f"{attach[0].strip() if attach else '没补'}）"] = count == 1 and row == (231, "经验值页", "II", 433)
+    new_process(reopen)
+    count = conn.execute("SELECT COUNT(*) FROM matches").fetchone()[0]
+    out[f"E. 再开一次：认出是上一局的，不重复记（{count} 局）"] = (
+        count == 1 and any(f"回到了上一局（编号 {last}）的经验值页" in l for l in logs))
+
+    conn, logs = storage.connect(":memory:"), []
+    pm = PostMatch(conn, log=logs.append)
+    pm.player_name = "Me"
+    edited = play(pm, 20, 3, None, kda=(3, 8, 5))
+    storage.update_match(conn, edited, {"rp_delta": 230, "edited": "rp_delta"})  # 玩家在战绩页手动补的
+    new_process(reopen)
+    out[f"E. 玩家手动补过 RP：补进那一局，但 RP 不动（{pick(storage.get_match(conn, edited), 'rp_delta')}）"] = (
+        conn.execute("SELECT COUNT(*) FROM matches").fetchone()[0] == 1
+        and pick(storage.get_match(conn, edited), "rp_delta") == (230,))
+
+    conn, logs = storage.connect(":memory:"), []
+    pm = PostMatch(conn, log=logs.append)
+    pm.player_name = "Me"
+    play(pm, 20, 5, None, kda=(1, 0, 1))
+    new_process(reopen)  # 名次对不上（第 5 和第 3）：不是那一局，照旧单独记一局
+    out["E. 名次对不上：不是那一局，照旧单独记一局"] = conn.execute("SELECT COUNT(*) FROM matches").fetchone()[0] == 2
+    return out
+
+
 def lobby_misread_checks():
     """大厅读错的段位（2026-10-22 用户本机连着两张把钻石 I 412 读成了大师 412，截图删了）：
     A. 段位那一栏有两行段位不一样时用徽章下面的罗马数字分（lobby.pick_tier）；B. 前后一样、夹在中间不一样的删掉
@@ -891,6 +1035,7 @@ def main():
         **rank_fill_checks(),
         **rp_fix_checks(),
         **quit_squad_checks(),
+        **misread_rank_checks(),
         **lobby_misread_checks(),
         f"那一局结束一周后才回大厅（中间换了赛季）：不补（{r['fill_rank_late']}）": r["fill_rank_late"] == (None, None),
         f"对局中比总结页少（最后一秒没截到）：用总结页的，不标；老板分、RP 用对局中的（{r['hud_less']}）":

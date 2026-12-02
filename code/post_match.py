@@ -27,7 +27,13 @@
 - 以开局画面为界：两次开局画面之间的淘汰画面、总结页、经验值页、对局中的数据算同一局。回到大厅也算这一局结束
 - 只有经验值页、没有总结页的局（第 2 名有时没有总结页；或者很快跳过了），在这一局结束时单独记一局
 - 在大厅里重新打开上一局的经验值页（0.4.1 起）：这一轮还没有别的数据、读到的每一项都和上一次用过的经验值页一样，
-  就是上一局的，不再记（2026-10-27 玩家反馈：每打开一次就多记一局）。重启 Evo 以后不记得上一次的，管不到
+  就是上一局的，不再记（2026-10-27 玩家反馈：每打开一次就多记一局）。关了游戏再开（新的记录程序不记得上一次的）、
+  这一轮也没看到开局画面时，对数据库里最近的一局（2026-12-02 反馈版 #37，见 _xp_of_last_match）：它有一样的经验值页读数就不再记；
+  它没有经验值页（没进经验值页就回了大厅）、名次一样、计分击杀和助攻不比它多，就把 RP、段位补进它，不另记一局
+- 经验值页读到的段位要核对（2026-12-02 用户同意，见 _rank_fields、rank_anchor）："▶ 白银 Ⅱ"会读成"ⅡI"，当前段位
+  往回推成白银 IV。和前一个可信的总分（大厅读数，或段位核对过的上一局）加这局 RP 对得上的记一行"段位核对"；
+  同一个段位、差一段、段内进度一样的是段数读错了，改过来；对不上又不是这样的照读到的记，日志写出"下一段位"读成了什么。
+  回大厅时大厅校准再核对一遍（calibration.fix_misread_ranks）
 - 总结页、经验值页都没有，但有对局中的数据（结算画面一出来就跳过、提前回大厅）：也单独记一局。没看到开局画面、
   也没看到结算画面（比如靶场）的对局中数据不记
 - 只看到淘汰画面的局：单独记一局，只有名次（加上模式、地图、传奇）
@@ -49,11 +55,18 @@ from datetime import datetime, timedelta
 
 import modes
 import ranks
+import seasons
 import storage
 from paths import data_relative
 
 SOURCE_SUMMARY, SOURCE_XP, SOURCE_ELIM = "总结页", "经验值页", "淘汰画面"  # 读数来源（readings 表的 source）
 SOURCE_CHAMPION, SOURCE_HUD, SOURCE_LOBBY = "冠军横幅", "对局中", "大厅校准"
+# 段位核对过（2026-12-02，见 rank_anchor、calibration.fix_misread_ranks）：这一局的段位和前一个可信的总分加各局 RP 对得上，
+# 或者段数读错、已经改过来了；记的是这一局最后的段。核对过的局可以当下一局的参照点
+SOURCE_RANK_CHECK = "段位核对"
+RANK_CHECK_GAP = timedelta(hours=2)  # 参照点离这一局超过这么久不用（中间可能有没记下的局）
+XP_REOPEN_WINDOW = timedelta(hours=6)  # 大厅里打开的经验值页，只对这么久以内的上一局（见 PostMatch._xp_of_last_match）
+STAMP = "%Y-%m-%d %H:%M:%S"
 PLACEMENT_SOURCES = (SOURCE_SUMMARY, SOURCE_XP, SOURCE_CHAMPION, SOURCE_ELIM)  # 互相核对；对不上时先用排在前面的
 XP_FIELDS = ("rp_delta", "placement", "kills", "assists", "rank_tier", "rank_division", "rank_progress")
 HUD_FIELDS = ("kills", "assists", "participation", "damage")  # 对局中右上角读到就记（成盒以后读不到，用成盒前的）
@@ -143,6 +156,40 @@ def rank_text(reading):
 
 def signed(n):
     return "-" if n is None else f"{n:+d}"
+
+
+# ---------- 核对经验值页读到的段位（2026-12-02 用户同意） ----------
+
+def checked_ranks(conn):
+    """段位核对过的局的编号（readings 里有"段位核对"一行）。"""
+    return {r[0] for r in conn.execute("SELECT DISTINCT match_id FROM readings WHERE source = ?", (SOURCE_RANK_CHECK,))}
+
+
+def rank_anchor(conn, ended_at, match_id=None, player_name=None):
+    """这一局之前最近的可信总分：(总分, 时间)，没有返回 None。可信的是大厅读数，和段位核对过的局；
+    最近的那个"可能是排位"的局段位没核对过（没有段位、读到的对不上）就不算，中间隔着它的大厅读数也不用。
+    离这一局超过 RANK_CHECK_GAP、换了赛季的不用。ended_at：这一局结束的时间（数据库里的写法）；match_id：这一局
+    （还没存进数据库时为 None）；player_name：只看这个玩家名的（还不知道的局都算）。"""
+    def mine(name):
+        return player_name is None or name is None or storage.same_name(name, player_name)
+
+    lobby = next((r for r in reversed(storage.lobby_readings(conn))
+                  if r["score"] is not None and r["read_at"] < ended_at and mine(r["player_name"])), None)
+    rows = conn.execute("SELECT * FROM matches WHERE ended_at < ? OR (ended_at = ? AND match_id < ?) "
+                        "ORDER BY ended_at DESC, match_id DESC LIMIT 30",
+                        (ended_at, ended_at, -1 if match_id is None else match_id)).fetchall()
+    prev = next((m for m in rows if m["mode"] in (None, modes.RANKED) and mine(m["player_name"])), None)
+    if lobby is not None and (prev is None or lobby["read_at"] >= prev["ended_at"]):
+        point = (lobby["score"], lobby["read_at"])
+    elif prev is not None and prev["match_id"] in checked_ranks(conn) \
+            and ranks.score(*(prev[k] for k in RANK_FIELDS)) is not None:
+        point = (ranks.score(*(prev[k] for k in RANK_FIELDS)), prev["ended_at"])
+    else:
+        return None
+    gap = datetime.strptime(ended_at, STAMP) - datetime.strptime(point[1], STAMP)
+    if gap > RANK_CHECK_GAP or seasons.of(point[1]) != seasons.of(ended_at):
+        return None
+    return point
 
 
 # ---------- 每一项最后用哪个来源（settle） ----------
@@ -623,7 +670,8 @@ class PostMatch:
         if match_id is None:
             if self.xp is not None and not self.xp_done:
                 reading, problems, path, when = self.xp
-                match_id = self._insert_xp_only(reading, not problems, problems, path, when, with_others=True)
+                if not (self._xp_alone() and self._xp_of_last_match(reading, problems, when)):
+                    match_id = self._insert_xp_only(reading, not problems, problems, path, when, with_others=True)
             elif self._hud_counts():
                 match_id = self._insert_hud_only()
             elif self.elim is not None or self.champion is not None:
@@ -713,6 +761,106 @@ class PostMatch:
         self.log(f"           编号 {prev['match_id']} 是这一局掉线（游戏关了）以前的半局：{prev['ended_at'][11:]} 游戏关了时还活着，"
                  f"重连回来队友还是 {'、'.join(before)}。合进编号 {match_id}（武器时长并进来），删掉编号 {prev['match_id']}")
 
+    def _xp_alone(self):
+        """这一轮只有经验值页：没有总结页、对局中、淘汰画面、冠军横幅，也没看到开局画面、没认出传奇（self.info 是空的：
+        回到大厅、新开记录程序时是空的；看到过开局画面的是新的一局，见 tests/test_traditional.py）。"""
+        return not self.info and all(x is None for x in (self.match_id, self.hud, self.hud_end, self.elim,
+                                                         self.champion))
+
+    def _last_match(self, when):
+        """数据库里最近的一局（同一个账号，还不知道玩家名时不分账号），结束得比 when 早 XP_REOPEN_WINDOW 以上的不算。"""
+        stamp = f"{when:{STAMP}}"
+        for m in self.conn.execute("SELECT * FROM matches WHERE ended_at <= ? ORDER BY ended_at DESC, match_id DESC "
+                                   "LIMIT 10", (stamp,)):
+            if self.player_name is None or m["player_name"] is None or storage.same_name(m["player_name"],
+                                                                                          self.player_name):
+                return m if when - datetime.strptime(m["ended_at"], STAMP) <= XP_REOPEN_WINDOW else None
+        return None
+
+    def _xp_of_last_match(self, reading, problems, when):
+        """这一轮只有经验值页，多半是在大厅里打开了上一局的（2026-12-02 反馈版 #37：关了游戏再开，新的记录程序不记得上一次
+        用过的经验值页，同一局记成了两条）。对上数据库里最近的一局（排位或模式没读出）：
+        - 它已经有经验值页的读数，RP、名次、计分击杀和助攻（读到的）都一样 → 是重新打开的，不再记
+        - 它没有经验值页，这张读全了、名次一样、计分击杀和助攻不比它多 → 补进它（RP、段位），不另记一局
+        返回 True = 处理了；False = 照旧单独记一局。"""
+        last = self._last_match(when)
+        if last is None or last["mode"] not in (None, modes.RANKED):
+            return False
+        old = {r["field"]: r["value"] for r in storage.readings_of(self.conn, last["match_id"]) if r["source"] == SOURCE_XP}
+        if old:
+            read = {k: reading[k] for k in ("rp_delta", "placement", "kills", "assists") if reading[k] is not None}
+            if reading["rp_delta"] is None or not all(old.get(k) == v for k, v in read.items()):
+                return False
+            self.last_xp = reading
+            self.log(f"[{when:%H:%M:%S}] 回到了上一局（编号 {last['match_id']}）的经验值页（在大厅里打开的），不重复记")
+            return True
+        if problems or reading["placement"] is None or last["placement"] != reading["placement"]:
+            return False
+        if any(reading[k] is not None and last[k] is not None and reading[k] > last[k] for k in ("kills", "assists")):
+            return False
+        self._attach_xp(last, reading, when)
+        return True
+
+    def _attach_xp(self, last, reading, when):
+        """把在大厅里打开的上一局经验值页补进那一局（见 _xp_of_last_match）。玩家在战绩页改过的项不动。"""
+        match_id = last["match_id"]
+        storage.save_readings(self.conn, match_id, SOURCE_XP, {k: reading[k] for k in XP_FIELDS}, f"{when:{STAMP}}")
+        self.last_xp = reading
+        note = None
+        if last["rank_tier"] is None:
+            fields, note, checked = self._rank_fields(reading, match_id, when)
+            storage.update_match(self.conn, match_id, fields)
+            if checked:
+                self._mark_checked(match_id, fields, when)
+        edited = {f for f in (last["edited"] or "").split(",") if f}
+        rank = f"、段位 {rank_text(reading)}" if last["rank_tier"] is None else ""
+        self.log(f"[{when:%H:%M:%S}] 在大厅里打开了上一局（编号 {match_id}，第 {last['placement']} 名）的经验值页："
+                 f"补上 RP {signed(reading['rp_delta'])}{rank}，不另记一局")
+        if note:
+            self.log(note)
+        if not edited:
+            self._settle(match_id)
+        elif "rp_delta" in edited:
+            if last["rp_delta"] != reading["rp_delta"]:
+                self.log(f"           RP 玩家在战绩页改成了 {signed(last['rp_delta'])}，不动（编号 {match_id}）")
+        else:  # 玩家改过别的项：只改 RP（settle 会把玩家改的数换回读到的）
+            storage.update_match(self.conn, match_id, {"rp_delta": reading["rp_delta"], "rp_source": SOURCE_XP})
+
+    def _rank_fields(self, reading, match_id, when):
+        """要写进这一局的段位（G1，2026-12-02 用户同意）：经验值页读到的；和前一个可信的总分（rank_anchor）加这局 RP
+        对得上的，记一行"段位核对"；段数读错的（同一个段位、差一段、段内进度一样，ranks.misread_division）改过来，也记；
+        对不上又不是读错段数的，照读到的记，不记"段位核对"。改了、对不上的都在日志里写出"下一段位"那一行读成了什么（G0）。
+        返回 (段位那三项, 要写的日志或 None, 核对过了没有)；核对过的由调用的地方写进这一局以后记（_mark_checked）。"""
+        fields = {k: reading.get(k) for k in RANK_FIELDS}
+        got = ranks.score(*fields.values())
+        rp = reading.get("rp_delta")
+        row = storage.get_match(self.conn, match_id) if match_id is not None else None
+        if got is None or rp is None or row is None or not row["ended_at"] or not ranks.has_divisions(fields["rank_tier"]):
+            return fields, None, False  # 大师、猎杀者不分段（分数写法也没核实），不核对
+        anchor = rank_anchor(self.conn, row["ended_at"], match_id, row["player_name"] or self.player_name)
+        if anchor is None:
+            return fields, None, False
+        expected = anchor[0] + rp
+        raw = (reading.get("raw") or {}).get("next_rank")
+        seen = f"（下一段位读成'{raw}'）" if raw else ""
+        shown = f"{ranks.rank_name(fields['rank_tier'], fields['rank_division'])} {fields['rank_progress']}"
+        fixed = None if expected == got else ranks.misread_division(*fields.values(), expected)
+        note = None
+        if expected != got and fixed is None:
+            return fields, (f"           经验值页的段位 {shown}{seen}和前一个参照点的总分 {anchor[0]} 加这局 RP {rp:+d}"
+                            f"（{expected}）对不上，照读到的记（编号 {match_id}）"), False
+        if fixed:
+            fields["rank_division"] = fixed
+            note = (f"           经验值页的段位读成了 {shown}{seen}，按前一个参照点的总分 {anchor[0]} 加这局 RP {rp:+d} 是 "
+                    f"{ranks.rank_name(fields['rank_tier'], fixed)} {fields['rank_progress']}：段数读错了（同一个段位、差一段、"
+                    f"段内进度一样），改过来（编号 {match_id}）")
+        return fields, note, True
+
+    def _mark_checked(self, match_id, fields, when):
+        """记一行"段位核对"：这一局的段位核对过了（下一局可以拿它当参照点，见 rank_anchor）。"""
+        storage.save_readings(self.conn, match_id, SOURCE_RANK_CHECK, {"rank_division": fields["rank_division"]},
+                              f"{when:{STAMP}}")
+
     def _wait_for_name(self, match_id):
         """刚存下一局：还不知道玩家名的话，记下编号，认出名字后补上。"""
         self.saved.append(match_id)
@@ -741,11 +889,12 @@ class PostMatch:
         edited = set((row["edited"] or "").split(",")) if row else set()
         if row is None or edited.intersection(RANK_FIELDS) or any(row[k] != previous.get(k) for k in RANK_FIELDS):
             return
-        values = {k: reading[k] for k in RANK_FIELDS}
+        values = {k: reading[k] for k in RANK_FIELDS}  # 读到的（readings 表、self.xp 照这个记）
+        fields, note, checked = self._rank_fields(reading, self.xp_match_id, when)  # 写进这一局的：段数读错的改过来（G1）
         cur = self.conn.execute("UPDATE matches SET rank_tier=?, rank_division=?, rank_progress=? "
                                 "WHERE match_id=? AND rank_tier IS ? AND rank_division IS ? AND rank_progress IS ? "
                                 "AND COALESCE(edited, '')=?",
-                                [*(values[k] for k in RANK_FIELDS), self.xp_match_id,
+                                [*(fields[k] for k in RANK_FIELDS), self.xp_match_id,
                                  *(previous.get(k) for k in RANK_FIELDS), row["edited"] or ""])
         if not cur.rowcount:
             self.conn.rollback()
@@ -753,6 +902,8 @@ class PostMatch:
         try:
             # save_readings 一次提交段位和来源读数，异常时一起回滚。
             storage.save_readings(self.conn, self.xp_match_id, SOURCE_XP, values, f"{when:%Y-%m-%d %H:%M:%S}")
+            if checked:
+                self._mark_checked(self.xp_match_id, fields, when)
         except Exception:
             self.conn.rollback()
             raise
@@ -760,16 +911,19 @@ class PostMatch:
         self.xp = (merged, notes, path, old_when)
         self.last_xp = merged
         self.log(f"           经验值页：补上段位 {rank_text(merged)}（编号 {self.xp_match_id}）")
+        if note:
+            self.log(note)
 
     def _apply(self, reading):
         """把核对通过的经验值页补进这一局：段位、段内进度；RP、名次交给 settle 按优先级定。"""
-        storage.update_match(self.conn, self.match_id, {
-            "rank_tier": reading["rank_tier"],
-            "rank_division": reading["rank_division"],
-            "rank_progress": reading["rank_progress"],
-        })
+        fields, note, checked = self._rank_fields(reading, self.match_id, self.xp[3])  # 段数读错的改过来（G1）
+        storage.update_match(self.conn, self.match_id, fields)
+        if checked:
+            self._mark_checked(self.match_id, fields, self.xp[3])
         self.log(f"           经验值页：RP {signed(reading['rp_delta'])}，第 {reading['placement']} 名，"
                  f"段位 {rank_text(reading)} → 已补进编号 {self.match_id}")
+        if note:
+            self.log(note)
         self._save_xp(self.match_id)
         self._settle(self.match_id)
 
@@ -911,6 +1065,13 @@ class PostMatch:
         self.last_xp = reading
         storage.save_readings(self.conn, match_id, SOURCE_XP, {k: reading[k] for k in XP_FIELDS},
                               f"{when:%Y-%m-%d %H:%M:%S}")
+        note = None
+        if verified:  # 段数读错的改过来（G1）
+            fields, note, checked = self._rank_fields(reading, match_id, when)
+            if any(fields[k] != reading[k] for k in RANK_FIELDS):
+                storage.update_match(self.conn, match_id, fields)
+            if checked:
+                self._mark_checked(match_id, fields, when)
         if with_others:
             self._save_others(match_id)
         self._settle(match_id)
@@ -919,6 +1080,8 @@ class PostMatch:
         row = storage.get_match(self.conn, match_id)
         self.log(f"[{when:%H:%M:%S}] 记下一局（编号 {match_id}，只有经验值页）：第 {row['placement'] or '-'} 名，"
                  f"RP {signed(row['rp_delta'])}，段位 {rank_text(reading) if verified else '-'}")
+        if note:
+            self.log(note)
         for n in notes:
             self.log(f"           ⚠ {n}")
         return match_id
