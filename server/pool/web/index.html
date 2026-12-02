@@ -12,7 +12,7 @@
 <link rel="icon" href="favicon.ico" sizes="any">
 <link rel="icon" href="img/favicon-e-32.png" type="image/png">
 <link rel="stylesheet" href="app.css?v=8">
-<script src="app.js?v=15" defer></script>
+<script src="app.js?v=16" defer></script>
 </head>
 <body>
 
@@ -238,7 +238,7 @@
       <h2 id="h-login">登录 Evo 账户</h2>
       <button type="button" class="icon-btn" data-close aria-label="关闭"><svg class="ico" aria-hidden="true"><use href="#i-close"/></svg></button>
     </div>
-    <p class="modal-lead">和 Evo 里是同一个账户。第一次登录就是注册，不用密码。</p>
+    <p class="modal-lead">请使用和 Evo 里相同邮箱登录。Evo 会自动注册没有登录过的邮箱账号。</p>
     <label class="field">
       <span>邮箱</span>
       <input type="email" id="l-email" autocomplete="email" inputmode="email" required>
@@ -251,7 +251,7 @@
     </div>
     <p class="form-msg" id="login-msg" role="status"></p>
     <div class="modal-actions">
-      <button type="button" class="btn btn-ghost btn-sm" id="l-send">发验证码</button>
+      <button type="button" class="btn btn-ghost btn-sm" id="l-send">发送验证码</button>
       <button type="submit" class="btn btn-primary btn-sm" id="l-go" hidden>登录</button>
     </div>
   </form>

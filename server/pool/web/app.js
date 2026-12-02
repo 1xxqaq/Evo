@@ -49,7 +49,7 @@ const ASPECT_HINT = {
 const aspectName = (a) => ASPECT_LABEL[a] || a || "其他";
 const ERRORS = {
   bad_email: "邮箱格式不对", too_often: "太频繁了，过一会儿再试", send_failed: "验证码没发出去，过一会儿再试",
-  busy: "今天发的验证码太多了，晚点再试", no_code: "先点\"发验证码\"", expired: "验证码过期了，重新发一个", bad_code: "验证码不对",
+  busy: "今天发的验证码太多了，晚点再试", no_code: "先点\"发送验证码\"", expired: "验证码过期了，重新发一个", bad_code: "验证码不对",
   too_many_tries: "输错太多次，这个验证码作废了，重新发一个", turnstile: "人机验证没过，刷新页面再试", account_unavailable: "账户服务器暂时连不上，过一会儿再试",
   signed_out: "登录已失效，请重新登录", banned: "这个账户不能再上传", too_many: "传得太快了，歇一分钟再传", bad_type: "这种文件不收",
   too_large: "文件太大", bad_file: "文件内容和格式对不上", bad_sha256: "文件传的时候坏了，再传一次", bad_meta: "说明写得太长了",
