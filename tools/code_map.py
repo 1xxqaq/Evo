@@ -90,7 +90,8 @@ SECTIONS = [
                             "wrangler.toml 部署配置"),
         ("server/pool/", "素材池的服务器 pool.evotracker.cn（Cloudflare Worker + D1 + 不公开的 R2，2026-12-02 部署）：玩家贡献的截图、"
                          "录像片段，pool.js 上传、征集清单、贡献榜、我的、网站登录（转给账户服务器）、注销时全删、后台用的函数，"
-                         "worker.js 外壳和只能经 service binding 调的 AccountHooks、Admin，schema.sql 建表，test.mjs 测试（node server/pool/test.mjs），"
+                         "worker.js 外壳和只能经 service binding 调的 AccountHooks、Admin，schema.sql 建表（migrations/ 给已有的库加列），"
+                         "test.mjs 测试（node server/pool/test.mjs），web/ 素材池网站（index.html、app.css、app.js，和官网同一套样子），"
                          "wrangler.toml 部署配置")]),
     ("录像", None, ["code/recorder.py", "code/match_recording.py", "code/highlights.py",
                   "code/obs_control.py", "code/obs_engine.py", "code/panel_recordings.py"]),

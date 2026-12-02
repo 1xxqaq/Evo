@@ -15,6 +15,12 @@ routes = [
   { pattern = "pool.evotracker.cn", custom_domain = true },
 ]
 
+# 素材池网站（第 ④ 步，2026-12-02）：web/ 里的网页文件由 Cloudflare 直接发（缓存在边缘，不经过下面的代码）；
+# /v1/ 开头的是接口，先交给 worker.js。网站和接口同一个域名，网站登录的 Cookie 才用得上（pool.js 不回 CORS 头）
+[assets]
+directory = "./web"
+run_worker_first = ["/v1/*"]
+
 [[d1_databases]]
 binding = "DB"
 database_name = "evo-pool"
