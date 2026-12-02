@@ -225,10 +225,11 @@ async function cached(request, make) {
   return res;
 }
 
+// 总数：份数算全部（Evo 自动传的也算）；贡献的玩家只数在网站上主动传过的（2026-12-02 用户定的，和贡献榜一样不算 Evo 自动传的）
 async function totals(env) {
   const row = await env.DB.prepare(
-    "SELECT COUNT(*) AS contributors, COALESCE(SUM(items), 0) AS items, COALESCE(SUM(images), 0) AS images, "
-    + "COALESCE(SUM(clips), 0) AS clips FROM contributors WHERE banned = 0 AND items > 0",
+    "SELECT COALESCE(SUM(CASE WHEN web_items > 0 THEN 1 ELSE 0 END), 0) AS contributors, COALESCE(SUM(items), 0) AS items, "
+    + "COALESCE(SUM(images), 0) AS images, COALESCE(SUM(clips), 0) AS clips FROM contributors WHERE banned = 0 AND items > 0",
   ).first();
   return { contributors: row.contributors, items: row.items, images: row.images, clips: row.clips };
 }

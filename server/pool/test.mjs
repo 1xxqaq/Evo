@@ -265,7 +265,7 @@ check(b.json.board.length === 1 && b.json.board[0].items === 5 && b.json.board[0
 const aliceMe = (await call("/v1/me", { headers: { Authorization: `Bearer ${alice}` } })).json;
 check(aliceMe.items === 4 && aliceMe.web_items === 0 && aliceMe.rank === null, "Evo 自动传的照样算进我的份数，但没有名次");
 check(!b.text.includes(bobId) && !b.text.includes(aliceId), "榜上没有账户编号");
-check(b.json.totals.items === 9 && b.json.totals.contributors === 2, "总数对");
+check(b.json.totals.items === 9 && b.json.totals.contributors === 1, "总数对：份数算全部，贡献的玩家只数网站上主动传过的（只在 Evo 里自动传的不算）");
 const s1 = await call("/v1/me", { method: "POST", headers: { Authorization: `Bearer ${bob}` }, body: JSON.stringify({ show_name: true }) });
 check(s1.status === 200 && s1.json.account.show_name === true, "自己打开显示昵称");
 b = await call("/v1/board");
