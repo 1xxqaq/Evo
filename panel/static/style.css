@@ -2501,7 +2501,8 @@ button.watch-mate:focus-visible { outline: 2px solid var(--p3-bg); outline-offse
 .acct-backup-line .num { color: var(--text); }
 .acct-status { margin-top: 2px; }
 /* 从云端恢复：一行一份备份（哪台电脑、什么时候、几局），点一行选它 */
-.restore-ways { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 6px; line-height: 1.7; }
+/* 弹窗里的一项一行（恢复的两种做法、注销会删掉的东西） */
+.restore-ways, .dialog-list { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 6px; line-height: 1.7; }
 .restore-list { display: flex; flex-direction: column; gap: 8px; max-height: min(46vh, 360px); overflow-y: auto; margin: 0; padding: 2px; list-style: none; }
 .restore-item { display: flex; align-items: center; gap: 12px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 6px; cursor: pointer; }
 .restore-item:hover { border-color: var(--muted); }
