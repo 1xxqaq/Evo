@@ -266,7 +266,7 @@ function openSheet(target) {
   $("#sheet-what").textContent = target.note || (EVENTS[event] ? `要的是：${EVENTS[event].what}。截图、录像片段都行。` : "什么画面都行。");
   $("#sheet-have").textContent = event ? `这一格现在有 ${fmt(have(lang, aspect, event))} 份。` : "";
   $("#sheet .queue").replaceChildren();
-  $('#sheet [data-f="note"]').value = "";
+  $$('#sheet input[type="text"]').forEach((input) => { input.value = ""; });
   $("#sheet").showModal();
 }
 
@@ -455,6 +455,8 @@ async function run() {
       Object.assign(meta, { game_width: gw, game_height: gh });
     }
     if (target.note) meta.note = target.note;
+    if (target.evo_answer) meta.evo_answer = target.evo_answer;  // Evo 当时给的答案（没识别到是"无"）
+    if (target.correct_answer) meta.correct_answer = target.correct_answer;  // 玩家认为正确的答案
     if (width) {
       Object.assign(meta, { width, height, image_aspect: aspectOf(width, height) });
       if (!meta.aspect) meta.aspect = meta.image_aspect;
@@ -621,7 +623,10 @@ function wire() {
   $("#viewer").addEventListener("click", (e) => { if (e.target.id === "viewer") e.target.close(); });
   $("#l-send").addEventListener("click", sendCode);
   $("#login-form").addEventListener("submit", login);
-  wireUploader($("#sheet-form"), () => ({ ...state.sheet, note: $('#sheet [data-f="note"]').value.trim() || (state.sheet && state.sheet.title) || "" }));
+  wireUploader($("#sheet-form"), () => ({
+    ...state.sheet, note: $('#sheet [data-f="note"]').value.trim() || (state.sheet && state.sheet.title) || "",
+    evo_answer: $('#sheet [data-f="evo_answer"]').value.trim(), correct_answer: $('#sheet [data-f="correct_answer"]').value.trim(),
+  }));
   const free = $("#free-form");
   wireUploader(free, () => {
     const aspect = $('[data-f="aspect"]', free).value;

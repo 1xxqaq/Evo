@@ -346,3 +346,10 @@ p, li { text-wrap: pretty; }
 
 /* 自由上传那一句（用户 12-02 写的）：比别的说明显眼 */
 .lead-strong { color: var(--fg); font-size: 17px; font-weight: 700; }
+
+/* 交这一类：Evo 认错了吗（用户 12-02 要的）：它当时的答案、你认为正确的答案 */
+.wrong { display: flex; flex-direction: column; gap: 10px; margin: 0; padding: 14px 14px 16px; border: 2px solid var(--line); min-width: 0; }
+.wrong legend { padding: 0 6px; font-size: 14px; font-weight: 700; }
+.wrong-hint { font-size: 13px; line-height: 1.6; color: var(--muted); }
+.wrong-row { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+@media (max-width: 600px) { .wrong-row { grid-template-columns: 1fr; } }

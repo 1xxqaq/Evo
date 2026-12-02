@@ -11,8 +11,8 @@
      改了 app.css、app.js 要把下面两处 ?v= 换成新的（evotracker.cn 的浏览器缓存是 4 小时） -->
 <link rel="icon" href="favicon.ico" sizes="any">
 <link rel="icon" href="img/favicon-e-32.png" type="image/png">
-<link rel="stylesheet" href="app.css?v=6">
-<script src="app.js?v=12" defer></script>
+<link rel="stylesheet" href="app.css?v=7">
+<script src="app.js?v=13" defer></script>
 </head>
 <body>
 
@@ -212,6 +212,14 @@
           <span class="drop-title">拖到这里，或者<span class="drop-pick">点这里选择</span></span>
           <span class="drop-sub">截图或录像片段，可以一次选好几个</span>
         </label>
+        <fieldset class="wrong">
+          <legend>Evo 认错了吗？（选填）</legend>
+          <p class="wrong-hint">如果 Evo 当时识别这个界面出现错误（例如：识别出错 / 没有识别），请填写它当时提供的错误答案（如果它没有识别到就写"无"）和你认为正确的答案是什么</p>
+          <div class="wrong-row">
+            <label class="field"><span>Evo 当时的答案</span><input type="text" data-f="evo_answer" maxlength="200" placeholder="比如：名次 2；没识别到就写&quot;无&quot;"></label>
+            <label class="field"><span>你认为正确的答案</span><input type="text" data-f="correct_answer" maxlength="200" placeholder="比如：名次 12"></label>
+          </div>
+        </fieldset>
         <label class="field"><span>说明（选填）</span><input type="text" data-f="note" maxlength="200" placeholder="比如：开了去黑边的启动项"></label>
       </div>
       <div class="sheet-right">
