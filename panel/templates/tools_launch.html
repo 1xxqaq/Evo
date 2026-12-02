@@ -1,0 +1,227 @@
+{% extends "base.html" %}
+{% from "_peek.html" import back_link %}
+{% block title %}启动项 · 工具 · Evo{% endblock %}
+
+{# 工具页的「启动项」（panel_tools.launch，2026-12-02 用户定的："像买菜一样，想要什么点什么，最后装在一个框里"）。
+   左边按类别列出启动项（launch_options.GROUPS），点一下装进右边的框、再点一下拿出来；"选一个"的那几项（窗口模式、配音……）互相替换。
+   要填数字的（锁帧、分辨率……）选上以后下面出现输入框，数字不对时不装进框、写明原因。
+   右边的框：拼好的一整行（按页面上的顺序）、"自己加"、复制、贴到哪儿。只生成文字，不替玩家改 Steam / EA App。
+   选了什么记在这台电脑上（localStorage 的 evo-launch），下次打开还在；读不到就从空的开始 #}
+
+{% macro item(o, set_id=None) %}
+<div class="lo-item" data-id="{{ o.id }}" data-args="{{ o.args }}"{% if set_id %} data-set="{{ set_id }}"{% endif %}>
+  <button type="button" class="lo-pick" aria-pressed="false" aria-labelledby="lo-l-{{ o.id }}" aria-describedby="lo-n-{{ o.id }}">
+    <span class="lo-tick" aria-hidden="true"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5 10 17.5 19 7"></path></svg></span>
+    <span class="lo-label" id="lo-l-{{ o.id }}">{{ o.label }}</span>
+    <code class="lo-args" data-args-view>{{ o.preview }}</code>
+    <span class="lo-note" id="lo-n-{{ o.id }}">{{ o.note }}</span>
+  </button>
+  {% if o.fields %}
+  <div class="lo-fields" hidden>
+    {% for f in o.fields %}
+    <label class="lo-field">
+      <span class="label">{{ f.label }}</span>
+      <span class="lo-num">
+        <input type="text" inputmode="numeric" autocomplete="off" spellcheck="false" class="num" data-key="{{ f.key }}"
+               value="{{ f.default }}" data-min="{{ f.min }}" data-max="{{ f.max }}" aria-describedby="lo-e-{{ o.id }}">
+        {% if f.unit %}<span class="muted">{{ f.unit }}</span>{% endif %}
+      </span>
+    </label>
+    {% endfor %}
+    <p class="lo-err" id="lo-e-{{ o.id }}"></p>
+  </div>
+  {% endif %}
+</div>
+{% endmacro %}
+
+{% block content %}
+<div>{{ back_link(url_for('tools.page'), '工具') }}</div>
+<section class="card tools-head">
+  <h1 class="tools-h1">启动项</h1>
+  <p class="muted">想要哪项就点哪项，右边的框里会拼好一整行；复制以后粘贴到 Steam 或 EA App 的启动选项里，下次开游戏生效。再点一下就从框里拿出来。</p>
+</section>
+
+<div class="lo-layout">
+  <div class="lo-main">
+    {% for g in groups %}
+    <section class="card lo-group" aria-labelledby="lo-g-{{ g.id }}">
+      <h2 class="lo-group-title" id="lo-g-{{ g.id }}">{{ g.title }}</h2>
+      {% for s in g.sets %}
+      <div class="lo-set" role="group" aria-labelledby="lo-s-{{ s.id }}">
+        <h3 class="lo-set-title" id="lo-s-{{ s.id }}">{{ s.title }}<span class="lo-set-tag">选一个</span></h3>
+        {% if s.note %}<p class="lo-set-note">{{ s.note }}</p>{% endif %}
+        <div class="lo-grid">{% for o in s.options %}{{ item(o, s.id) }}{% endfor %}</div>
+      </div>
+      {% endfor %}
+      {% if g['items'] %}
+      <div class="lo-grid">{% for o in g['items'] %}{{ item(o) }}{% endfor %}</div>
+      {% endif %}
+    </section>
+    {% endfor %}
+  </div>
+
+  <aside class="card lo-basket" aria-labelledby="lo-basket-title">
+    <div class="lo-basket-head">
+      <h2 class="lo-basket-title" id="lo-basket-title">已选 <span class="num" id="lo-count">0</span> 项</h2>
+      <button type="button" class="btn lo-clear" id="lo-clear" disabled>清空</button>
+    </div>
+    <div class="lo-cmd" id="lo-cmd" data-empty="true" aria-label="拼好的启动项">还是空的：点左边的启动项，会一项一项装进这里</div>
+    <p class="lo-warn" id="lo-warn" role="status"></p>
+    <label class="lo-extra">
+      <span class="label">自己加（选填）</span>
+      <input type="text" id="lo-extra" autocomplete="off" spellcheck="false" placeholder="别处看到的启动项，原样接在最后">
+    </label>
+    <div class="lo-copy-row">
+      <button type="button" class="btn btn-primary lo-copy" id="lo-copy" disabled>
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="8" y="8" width="12" height="12" rx="2"></rect><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"></path></svg>
+        <span id="lo-copy-text">复制</span>
+      </button>
+      <span class="lo-copied" id="lo-copied" role="status"></span>
+    </div>
+    <div class="lo-where">
+      <h3 class="lo-where-title">贴到哪儿</h3>
+      <ol class="lo-where-list">
+        {% for name, path in where %}
+        <li><span class="lo-where-name">{{ name }}</span><span class="lo-where-path">{{ path }}</span></li>
+        {% endfor %}
+      </ol>
+      <p class="lo-where-note muted">原来已经写了启动项的，可以整行换掉，也可以把新的接在后面。</p>
+    </div>
+  </aside>
+</div>
+
+<p class="lo-credit">启动项清单参考了 <a class="source-link" href="{{ credit.url }}" target="_blank" rel="noopener noreferrer">{{ credit.name }} ↗</a> 整理的版本，感谢</p>
+{% endblock %}
+
+{% block scripts %}
+<script>
+  // 启动项：点一下装进框、再点拿出来；同一组"选一个"的互相替换；要填数字的选上以后才出现输入框。
+  // 框里的一整行按页面上的顺序拼，最后接"自己加"。选了什么记在 localStorage 的 evo-launch（读写不了就只在这次打开里有效）
+  (function () {
+    var KEY = "evo-launch";
+    var items = Array.prototype.slice.call(document.querySelectorAll(".lo-item"));
+    var cmd = document.getElementById("lo-cmd"), count = document.getElementById("lo-count");
+    var warn = document.getElementById("lo-warn"), extra = document.getElementById("lo-extra");
+    var copyBtn = document.getElementById("lo-copy"), copyText = document.getElementById("lo-copy-text");
+    var copied = document.getElementById("lo-copied"), clearBtn = document.getElementById("lo-clear");
+    var EMPTY = cmd.textContent;
+
+    function load() {
+      try { return JSON.parse(localStorage.getItem(KEY) || "{}") || {}; } catch (e) { return {}; }
+    }
+    function save() {
+      var state = { on: [], vals: {}, extra: extra.value };
+      items.forEach(function (it) {
+        if (isOn(it)) state.on.push(it.dataset.id);
+        inputs(it).forEach(function (inp) { state.vals[it.dataset.id + "." + inp.dataset.key] = inp.value; });
+      });
+      try { localStorage.setItem(KEY, JSON.stringify(state)); } catch (e) { /* 存不了：只在这次打开里有效 */ }
+    }
+    function inputs(it) { return Array.prototype.slice.call(it.querySelectorAll("input[data-key]")); }
+    function isOn(it) { return it.querySelector(".lo-pick").getAttribute("aria-pressed") === "true"; }
+    function setOn(it, on) {
+      it.querySelector(".lo-pick").setAttribute("aria-pressed", on ? "true" : "false");
+      it.classList.toggle("on", on);
+      var box = it.querySelector(".lo-fields");
+      if (box) box.hidden = !on;
+    }
+
+    // 要填数字的那一项：数字都对时返回拼好的参数，不对时返回 null，并在输入框下面写原因
+    function argsOf(it) {
+      var text = it.dataset.args, bad = "";
+      inputs(it).forEach(function (inp) {
+        var v = inp.value.trim(), lo = Number(inp.dataset.min), hi = Number(inp.dataset.max);
+        var ok = /^\d+$/.test(v) && Number(v) >= lo && Number(v) <= hi;
+        inp.setAttribute("aria-invalid", ok ? "false" : "true");
+        if (!ok && !bad) bad = "填 " + lo + "–" + hi + " 之间的整数";
+        text = text.split("{" + inp.dataset.key + "}").join(ok ? String(Number(v)) : "X");
+      });
+      var view = it.querySelector("[data-args-view]");
+      if (view) view.textContent = text;
+      var err = it.querySelector(".lo-err");
+      if (err) err.textContent = bad;
+      return bad ? null : text;
+    }
+
+    function render() {
+      var parts = [], n = 0, broken = [];
+      items.forEach(function (it) {
+        var text = argsOf(it);
+        if (!isOn(it)) return;
+        n += 1;
+        if (text === null) broken.push(it.querySelector(".lo-label").textContent);
+        else parts.push(text);
+      });
+      var more = extra.value.trim().replace(/\s+/g, " ");
+      if (more) parts.push(more);
+      var line = parts.join(" ");
+      cmd.textContent = line || EMPTY;
+      cmd.dataset.empty = line ? "false" : "true";
+      count.textContent = n;
+      warn.textContent = broken.length ? "「" + broken.join("」「") + "」的数字不对，先没放进框里" : "";
+      copyBtn.disabled = !line;
+      clearBtn.disabled = !n && !more;
+      copied.textContent = "";
+      copyText.textContent = "复制";
+      return line;
+    }
+
+    items.forEach(function (it) {
+      it.querySelector(".lo-pick").addEventListener("click", function () {
+        var on = !isOn(it);
+        if (on && it.dataset.set) {  // 同一组"选一个"：换掉原来选的那个
+          items.forEach(function (other) {
+            if (other !== it && other.dataset.set === it.dataset.set) setOn(other, false);
+          });
+        }
+        setOn(it, on);
+        if (on) { var first = it.querySelector("input[data-key]"); if (first && first.getAttribute("aria-invalid") === "true") first.focus(); }
+        render(); save();
+      });
+      inputs(it).forEach(function (inp) {
+        inp.addEventListener("input", function () { render(); save(); });
+      });
+    });
+    extra.addEventListener("input", function () { render(); save(); });
+
+    clearBtn.addEventListener("click", function () {
+      items.forEach(function (it) { setOn(it, false); });
+      extra.value = "";
+      render(); save();
+    });
+
+    copyBtn.addEventListener("click", function () {
+      var line = render();
+      if (!line) return;
+      function done(text) { copied.textContent = text; copyText.textContent = "已复制"; }
+      (navigator.clipboard ? navigator.clipboard.writeText(line) : Promise.reject()).then(function () {
+        done("去 Steam 或 EA App 里粘贴就行");
+      }, function () {  // 剪贴板接口用不了：选中那一行用老办法复制；还不行就让玩家自己按 Ctrl+C
+        var range = document.createRange();
+        range.selectNodeContents(cmd);
+        var sel = window.getSelection();
+        sel.removeAllRanges();
+        sel.addRange(range);
+        var ok = false;
+        try { ok = document.execCommand("copy"); } catch (e) { ok = false; }
+        if (ok) done("去 Steam 或 EA App 里粘贴就行");
+        else copied.textContent = "已选中，按 Ctrl+C 复制";
+      });
+    });
+
+    // 上次选的：先填数字，再选上（同一组"选一个"的只认第一个）
+    var state = load(), sets = {};
+    items.forEach(function (it) {
+      inputs(it).forEach(function (inp) {
+        var v = state.vals && state.vals[it.dataset.id + "." + inp.dataset.key];
+        if (typeof v === "string") inp.value = v;
+      });
+      var want = Array.isArray(state.on) && state.on.indexOf(it.dataset.id) >= 0;
+      if (want && it.dataset.set) { if (sets[it.dataset.set]) want = false; else sets[it.dataset.set] = true; }
+      setOn(it, want);
+    });
+    if (typeof state.extra === "string") extra.value = state.extra;
+    render();
+  })();
+</script>
+{% endblock %}

@@ -1,0 +1,114 @@
+"""「工具」页（panel_tools.py、tools.html，2026-12-02 用户定的：一个长期的百宝箱）和第一个工具「启动项」
+（launch_options.py、tools_launch.html）。
+
+- 侧边栏在"电竞"下面多一项"工具"；工具页一页卡片，「启动项」那张点了进 /tools/launch-options
+- 启动项页上侧边栏的"工具"照样是选中的（读屏念"当前一组"），左上角"← 工具"
+- 清单本身：每项的 id 不重复（存在玩家电脑上）、参数里的 {数字} 都有对应的输入框、默认值在范围里、
+  "选一个"的组至少两项；核实过已经没用或说法不对的（DX12 那条、-resX、-freq……）不在里面（用户定的：不放）
+- 页面上：每一项的参数、要填数字的默认值；右边的框、复制、贴到哪儿（Steam、EA App）；最下面感谢 shengerq，
+  点名字用浏览器打开他的 GitHub
+- 不读游戏的任何文件，不改 Steam / EA App（launch_options.py、panel_tools.py 里没有读写文件、打开程序的代码）
+- 匿名统计的页面时长里有这两页
+
+运行：python tests/test_panel_tools.py
+"""
+
+import re
+from pathlib import Path
+
+from fake_game import report  # 要在项目代码之前导入（设置临时数据文件夹）
+
+import launch_options
+import panel_app
+import panel_tools
+import storage
+import telemetry
+
+ROOT = Path(__file__).resolve().parent.parent
+GONE = ("-eac_launcher_settings", "-resX", "-resY", "-freq", "-forcenovsync", "-high", "+r_drawparticles",
+        "+cl_ragdoll_collide", "+miles_channels", "-noforcem", "-dev", "+cl_fovScale")  # 核实下来没用、有风险或说不清的
+
+
+def text(html):
+    return re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", html))
+
+
+def checks():
+    out = {}
+    client = panel_app.app.test_client()
+
+    nav = [label for _, label in panel_app.NAV]
+    out["侧边栏：\"工具\"在\"电竞\"下面"] = nav.index("工具") == nav.index("电竞") + 1
+
+    tools = client.get("/tools")
+    html = tools.get_data(as_text=True)
+    side = re.search(r'<a href="/tools"[^>]*>', html)
+    out["工具页能打开，侧边栏的\"工具\"是当前页"] = tools.status_code == 200 and bool(side) and 'aria-current="page"' in side.group(0)
+    out["工具页：「启动项」卡片链到 /tools/launch-options"] = 'href="/tools/launch-options"' in html and "启动项" in text(html)
+
+    page = client.get("/tools/launch-options")
+    html = page.get_data(as_text=True)
+    words = text(html)
+    side = re.search(r'<a href="/tools"[^>]*>', html)
+    out["启动项页能打开，侧边栏的\"工具\"选中（当前一组）"] = (
+        page.status_code == 200 and bool(side) and "active" in side.group(0) and 'aria-current="true"' in side.group(0))
+    out["启动项页：左上角\"← 工具\"回到工具页"] = re.search(r'class="back-link" href="/tools">.*?工具</a>', html, re.S) is not None
+
+    ids = [item["id"] for _, _, item in launch_options.entries()]
+    out["清单：每项的 id 不重复"] = len(ids) == len(set(ids)) and len(ids) >= 10
+    fields_ok = True
+    for _, _, item in launch_options.entries():
+        keys = [f["key"] for f in item.get("fields", ())]
+        if sorted(launch_options.FIELD.findall(item["args"])) != sorted(keys):
+            fields_ok = False
+        for f in item.get("fields", ()):
+            if not (f["min"] <= f["default"] <= f["max"]):
+                fields_ok = False
+    out["清单：参数里的 {数字} 都有输入框，默认值在范围里"] = fields_ok
+    sets = [s for g in launch_options.GROUPS for s in g["sets"]]
+    out["清单：\"选一个\"的组至少两项"] = all(len(s["options"]) >= 2 for s in sets) and len(sets) >= 3
+    every = " ".join(item["args"] for _, _, item in launch_options.entries())
+    out["清单：核实下来没用、有风险的不在里面（DX12 那条、-resX、-freq……）"] = not any(bad in every for bad in GONE)
+    out["清单：分辨率用 -w / -h，中文配音是 mandarin（游戏文件夹里有 general_mandarin.mstr）"] = (
+        "-w {w} -h {h}" in every and "+miles_language mandarin" in every)
+
+    out["页面：每一项都在、写着参数（要填数字的先填默认值）"] = all(
+        f'data-id="{item["id"]}"' in html and item["preview"] in html for _, _, item in launch_options.entries())
+    fps = next(item for _, _, item in launch_options.entries() if item["id"] == "fps_cap")
+    out["页面：锁帧默认 144，输入框限 30–1000"] = (fps["preview"] == "+fps_max 144"
+                                            and re.search(r'value="144" data-min="30" data-max="1000"', html) is not None)
+    out["页面：\"选一个\"的组标出来了，同组的几项带同一个 data-set"] = (
+        "选一个" in words and html.count('data-set="window"') == 3 and html.count('data-set="voice"') == 3)
+    out["页面：右边的框（已选几项、清空、复制、自己加）"] = all(
+        f'id="{name}"' in html for name in ("lo-count", "lo-clear", "lo-cmd", "lo-copy", "lo-extra"))
+    out["页面：贴到哪儿写了 Steam 和 EA App"] = "贴到哪儿" in words and "启动选项" in words and "高级启动选项" in words
+    credit = re.search(r'<p class="lo-credit">.*?</p>', html, re.S)
+    out["页面最下面：感谢 shengerq，点名字用浏览器打开他的 GitHub"] = bool(credit) and (
+        'href="https://github.com/shengerq" target="_blank" rel="noopener noreferrer"' in credit.group(0)
+        and "感谢" in credit.group(0))
+    out["页面：选了什么记在 localStorage 的 evo-launch，读写都包了 try"] = (
+        'var KEY = "evo-launch"' in html and html.count("try {") >= 2)
+
+    code = (Path(launch_options.__file__).read_text(encoding="utf-8")
+            + Path(panel_tools.__file__).read_text(encoding="utf-8"))
+    out["只生成文字：不读写文件、不打开程序（只看不动）"] = not re.search(
+        r"\bopen\(|read_text|write_text|subprocess|os\.startfile|Path\(|winreg", code)
+
+    out["匿名统计：工具页和启动项页算页面时长"] = (
+        telemetry.PAGES.get("tools.page") == "tools" and telemetry.PAGES.get("tools.launch") == "launch_options")
+    css = (ROOT / "panel" / "static" / "style.css").read_text(encoding="utf-8")
+    out["样式：要填数字的输入框没选上时藏起来（.lo-fields[hidden] 不被 display: flex 盖掉）"] = re.search(
+        r"\.lo-fields\[hidden\]\s*\{\s*display:\s*none", css) is not None
+    return out
+
+
+def main():
+    print("工具页和启动项（侧边栏、卡片、清单、页面、感谢、只生成文字、页面时长）")
+    db = storage.DB_PATH.parent / "tools-test.db"
+    storage.connect(db).close()
+    panel_app.app.config["DB"] = str(db)
+    return report(checks())
+
+
+if __name__ == "__main__":
+    raise SystemExit(0 if main() else 1)

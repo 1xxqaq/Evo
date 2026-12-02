@@ -2616,3 +2616,91 @@ button.watch-mate:focus-visible { outline: 2px solid var(--p3-bg); outline-offse
   color: var(--text); font-size: 13px; line-height: 1.7; }
 .pool-small { margin: 0; color: var(--muted); font-size: 12px; line-height: 1.7; }
 .pool-small a { white-space: nowrap; }
+
+/* ---------- 工具页（panel_tools.py、tools.html，2026-12-02 用户定的：一个长期的百宝箱，一页卡片，点了进那个工具）---------- */
+.tools-head { display: flex; flex-direction: column; gap: 6px; padding: 20px 24px; }
+.tools-h1 { margin: 0; font-size: 18px; font-weight: 600; }
+.tools-head p { margin: 0; line-height: 1.7; }
+.tool-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 16px; margin: 0; padding: 0; list-style: none; }
+.tool-card { display: flex; align-items: center; gap: 16px; min-height: 88px; padding: 18px 20px; color: var(--text);
+  transition: border-color 0.15s, background-color 0.15s; }
+.tool-card:hover { border-color: var(--muted); }
+.tool-card:focus-visible { outline: 2px solid var(--p3-bg); outline-offset: 2px; }
+.tool-icon { flex: none; display: grid; place-items: center; width: 44px; height: 44px; border-radius: 10px;
+  background: color-mix(in srgb, var(--accent) 12%, var(--card)); color: var(--accent); }
+.tool-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.tool-name { font-size: 16px; font-weight: 600; }
+.tool-blurb { color: var(--muted); font-size: 13px; line-height: 1.6; }
+.tool-go { flex: none; color: var(--muted); transition: transform 0.2s, color 0.2s; }
+.tool-card:hover .tool-go { color: var(--text); transform: translateX(3px); }
+
+/* 启动项（tools_launch.html）：左边按类别点选，右边一个"框"（拼好的一整行、复制、贴到哪儿），框跟着页面停在上面 */
+.lo-layout { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 20px; align-items: start; }
+.lo-main { display: flex; flex-direction: column; gap: 20px; min-width: 0; }
+.lo-group { display: flex; flex-direction: column; gap: 16px; padding: 20px 24px; }
+.lo-group-title { margin: 0; font-size: 16px; font-weight: 600; }
+.lo-set { display: flex; flex-direction: column; gap: 10px; }
+.lo-set-title { display: flex; align-items: center; gap: 8px; margin: 0; color: var(--muted); font-size: 13px; font-weight: 500; }
+.lo-set-note { margin: -4px 0 0; color: var(--muted); font-size: 12px; line-height: 1.6; }
+.lo-set-tag { padding: 0 8px; border: 1px solid var(--border); border-radius: 999px; font-size: 11px; line-height: 18px; font-weight: 400; }
+.lo-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 10px; }
+/* 一项：整块都能点（按钮），选上了红框、淡红底、左上角打勾（不只靠颜色）；要填数字的选上以后下面出现输入框 */
+.lo-item { display: flex; flex-direction: column; border: 1px solid var(--border); border-radius: 6px; background: var(--inset);
+  transition: border-color 0.15s, background-color 0.15s; }
+.lo-item:hover { border-color: var(--muted); }
+.lo-item.on { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 7%, var(--card)); }
+.lo-pick { font: inherit; display: grid; grid-template-columns: auto minmax(0, 1fr); grid-template-areas: "tick label" "args args" "note note";
+  align-items: center; gap: 6px 10px; width: 100%; min-height: 44px; padding: 12px 14px; border: 0; border-radius: 6px;
+  background: transparent; color: var(--text); text-align: left; cursor: pointer; }
+.lo-pick:focus-visible { outline: 2px solid var(--p3-bg); outline-offset: 2px; }
+.lo-tick { grid-area: tick; display: grid; place-items: center; width: 18px; height: 18px; border: 1.5px solid var(--dashed); border-radius: 4px;
+  color: transparent; transition: background-color 0.15s, border-color 0.15s, color 0.15s; }
+.lo-item.on .lo-tick { border-color: var(--accent); background: var(--accent); color: #FFFFFF; }
+.lo-label { grid-area: label; font-weight: 500; }
+.lo-args { grid-area: args; justify-self: start; max-width: 100%; font-size: 12px; background: var(--card); word-break: break-all; }
+.lo-note { grid-area: note; color: var(--muted); font-size: 12px; line-height: 1.6; }
+.lo-fields { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px 12px; padding: 0 14px 12px; }
+.lo-fields[hidden] { display: none; }
+.lo-field { display: flex; flex-direction: column; gap: 4px; }
+.lo-num { display: inline-flex; align-items: center; gap: 6px; }
+.lo-num input { width: 88px; min-height: 36px; padding: 6px 10px; }
+.lo-num input[aria-invalid="true"] { border-color: var(--bad); }
+.lo-num input:focus-visible, .lo-extra input:focus-visible { outline: 2px solid var(--p3-bg); outline-offset: 1px; }
+.lo-err { flex-basis: 100%; margin: 0; color: var(--bad); font-size: 12px; }
+.lo-err:empty { display: none; }
+/* 右边的框 */
+.lo-basket { position: sticky; top: 24px; display: flex; flex-direction: column; gap: 14px; max-height: calc(100vh - 82px); overflow-y: auto;
+  padding: 20px; border-top: 3px solid var(--accent); }
+.lo-basket-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.lo-basket-title { margin: 0; font-size: 16px; font-weight: 600; }
+.lo-basket-title .num { color: var(--accent); }
+.lo-clear { min-height: 32px; padding: 4px 12px; font-size: 13px; }
+.lo-clear:disabled, .lo-copy:disabled { opacity: 0.5; cursor: default; }
+.lo-clear:disabled:hover { border-color: var(--input-border); }
+.lo-cmd { min-height: 96px; padding: 12px 14px; border: 1px solid var(--border); border-radius: 6px; background: var(--inset);
+  font: 13px/1.7 Consolas, monospace; white-space: pre-wrap; word-break: break-all; user-select: text; }
+.lo-cmd[data-empty="true"] { border-style: dashed; border-color: var(--dashed); color: var(--muted); font: 13px/1.7 "Microsoft YaHei UI", "Microsoft YaHei", sans-serif; user-select: none; }
+.lo-warn { margin: 0; color: var(--warn-text); font-size: 12px; line-height: 1.6; }
+.lo-warn:empty { display: none; }
+.lo-extra { display: flex; flex-direction: column; gap: 6px; }
+.lo-extra input { width: 100%; font-family: Consolas, monospace; font-size: 13px; }
+.lo-copy-row { display: flex; flex-direction: column; gap: 6px; }
+.lo-copy { justify-content: center; width: 100%; min-height: 44px; }
+.lo-copied { color: var(--good); font-size: 12px; text-align: center; }
+.lo-copied:empty { display: none; }
+.lo-where { display: flex; flex-direction: column; gap: 8px; padding-top: 14px; border-top: 1px solid var(--row-border); }
+.lo-where-title { margin: 0; font-size: 13px; font-weight: 600; }
+.lo-where-list { display: flex; flex-direction: column; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.lo-where-list li { display: flex; flex-direction: column; gap: 2px; }
+.lo-where-name { font-size: 13px; font-weight: 500; }
+.lo-where-path { color: var(--muted); font-size: 12px; line-height: 1.6; }
+.lo-where-note { margin: 0; font-size: 12px; line-height: 1.6; }
+.lo-credit { margin: 0; color: var(--thanks); font-size: 12px; text-align: center; }
+/* 窗口最窄（960）、侧边栏展开时内容区只有 660 多：框窄一点，左边留得下一列 */
+@container page (max-width: 759px) { .lo-layout { grid-template-columns: minmax(0, 1fr) 280px; } }
+/* 很窄（只在普通浏览器里会这么窄，Evo 窗口最窄时内容区还有 660 多）：框放到下面，不停在上面 */
+@container page (max-width: 639px) {
+  .lo-layout { grid-template-columns: minmax(0, 1fr); }
+  .lo-basket { position: static; max-height: none; }
+}
+@media (prefers-reduced-motion: reduce) { .tool-card, .tool-go, .lo-item, .lo-tick { transition: none; } .tool-card:hover .tool-go { transform: none; } }
