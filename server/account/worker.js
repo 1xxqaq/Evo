@@ -14,8 +14,9 @@
 // - POST /v1/me {nickname}：改昵称（1–16 个字；现在只有自己看得到，不审核）
 // - POST /v1/email/code {email}：换邮箱第一步，给新邮箱发验证码；POST /v1/email {email, code}：核对以后换成新邮箱
 // - POST /v1/logout：这把钥匙作废（这台电脑退出登录；云端的备份还在）
-// - POST /v1/delete：注销：删掉账户、所有登录钥匙、所有云备份，和素材池里这个账户贡献的素材（先删素材池，见 deleteAccount）。
-//   回 {ok, backups: 删了几份备份, contributions: 素材池删了几份}；素材池没删掉回 503 pool_failed，账户原样不动
+// - POST /v1/delete：注销：删掉账户、所有登录钥匙、所有云备份，和别的服务里这个账户的东西（素材池贡献的素材、分享的启动项方案和赞踩；
+//   先删那些，见 deleteAccount）。回 {ok, backups: 删了几份备份, contributions: 素材池删了几份, presets: 删了几份方案}；
+//   那些没删掉回 503 cleanup_failed（12-03 以前叫 pool_failed），账户原样不动
 // - PUT  /v1/backup：上传一份数据库备份（请求体是 gzip 压缩的 SQLite 数据库，最多 MAX_BACKUP）。头里写 X-Evo-Device（这台电脑的编号）、
 //   X-Evo-Label（电脑的名字）、X-Evo-Matches（几局）、X-Evo-Last（最后一局结束的时间）、X-Evo-Version、X-Evo-Schema（表结构版本）。
 //   每台电脑每天（UTC）一份，同一天再传就盖掉；每台电脑只留最近 KEEP_DAYS 份（上传了一份坏的，还能退回前几天的）
@@ -495,16 +496,24 @@ async function changeEmail(env, request, me) {
   return reply({ ok: true, account: accountView({ ...me.account, email }) });
 }
 
+// 注销时要一起删的别的服务（经 service binding 调它们的 AccountHooks.deleteAccount(账户编号)，都能重复调、一份都没有也回成功、失败抛异常）：
+// 素材池 POOL（server/pool，2026-12-02 用户定的：贡献的素材一起删）、方案分享 COMMUNITY（server/community，12-03：分享的启动项方案和赞踩一起删）。
+// 绑定写在 wrangler.toml 的 [[services]]；没有绑定（测试、本机运行、那个服务还没部署）就跳过
+const ACCOUNT_HOOKS = [
+  { binding: "POOL", count: (r) => ({ contributions: Number(r?.deleted) || 0 }) },
+  { binding: "COMMUNITY", count: (r) => ({ presets: Number(r?.presets) || 0 }) },
+];
+
 async function deleteAccount(env, me) {
-  // 素材池（server/pool，2026-12-02 用户定的：注销时贡献的素材一起删）经 service binding 调它的 AccountHooks.deleteAccount。
-  // 先删那边：删不掉就整个注销回错、账户原样不动，玩家重试（那边能重复调），不会出现账户没了、素材还在。
-  // 没有 POOL 绑定（测试、本机运行）就跳过；线上 wrangler.toml 里绑着
-  let contributions = 0;
-  if (env.POOL) {
+  // 先删别的服务里的：哪一个删不掉就整个注销回错、账户原样不动，玩家重试（前面已经删掉的再删一次也没事），
+  // 不会出现账户没了、素材和方案还挂在网上
+  const counts = { contributions: 0, presets: 0 };
+  for (const hook of ACCOUNT_HOOKS) {
+    if (!env[hook.binding]) continue;
     try {
-      contributions = Number((await env.POOL.deleteAccount(me.account.id))?.deleted) || 0;
+      Object.assign(counts, hook.count(await env[hook.binding].deleteAccount(me.account.id)));
     } catch {
-      return fail("pool_failed", 503);
+      return fail("cleanup_failed", 503);
     }
   }
   const keys = (await listAll(env.SYNC, backupPrefix(me.account.id))).map((o) => o.key);
@@ -514,7 +523,7 @@ async function deleteAccount(env, me) {
     env.DB.prepare("DELETE FROM codes WHERE email = ? OR account_id = ?").bind(me.account.email, me.account.id),
     env.DB.prepare("DELETE FROM accounts WHERE id = ?").bind(me.account.id),
   ]);
-  return reply({ ok: true, backups: keys.length, contributions });
+  return reply({ ok: true, backups: keys.length, ...counts });
 }
 
 export default {

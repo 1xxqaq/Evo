@@ -50,6 +50,14 @@ binding = "POOL"
 service = "evo-pool"
 entrypoint = "AccountHooks"
 
+# 方案分享（server/community，Worker evo-community）：注销时调它的 AccountHooks.deleteAccount，分享的启动项方案和赞踩一起删（2026-12-03）。
+# 先注释着：evo-community 还没部署，绑上以后 account 就部署不了（腾讯云发信那次部署还要先上）。
+# evo-community 部署好以后马上去掉下面四行的注释、再部署 account（先问用户），不然方案分享上线以后注销的人的方案删不掉
+# [[services]]
+# binding = "COMMUNITY"
+# service = "evo-community"
+# entrypoint = "AccountHooks"
+
 # 限速（只在 Cloudflare 那边按 IP 短时间计数，不存 IP）：发验证码一分钟 5 次、登录一分钟 20 次、其余接口一分钟 60 次
 [[ratelimits]]
 name = "CODE_LIMITER"

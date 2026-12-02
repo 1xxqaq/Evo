@@ -456,8 +456,8 @@ check(cleanText("一二三四五六七八九十一二三四五六七", 16).lengt
   const left = () => [env.DB.rows("SELECT * FROM accounts WHERE id = ?", a.account.id).length,
                       env.DB.rows("SELECT * FROM sessions WHERE account_id = ?", a.account.id).length, env.SYNC.objects.size];
   const [s1, r1] = await call(env, "POST", "/v1/delete", { token: a.token });
-  check(s1 === 503 && r1.error === "pool_failed" && left().join() === "1,1,1",
-        "素材池没删掉：整个注销回 503 pool_failed，账户、钥匙、备份都原样（玩家可以重试）");
+  check(s1 === 503 && r1.error === "cleanup_failed" && left().join() === "1,1,1",
+        "素材池没删掉：整个注销回 503 cleanup_failed，账户、钥匙、备份都原样（玩家可以重试）");
   broken = false;
   const [s2, r2] = await call(env, "POST", "/v1/delete", { token: a.token });
   check(s2 === 200 && r2.ok && r2.contributions === 3 && r2.backups === 1 && left().join() === "0,0,0",
@@ -468,6 +468,33 @@ check(cleanText("一二三四五六七八九十一二三四五六七", 16).lengt
   delete env.POOL;
   const [s3, r3] = await call(env, "POST", "/v1/delete", { token: b.token });
   check(s3 === 200 && r3.ok && r3.contributions === 0, "没有素材池绑定（测试、本机）：照常注销");
+}
+
+// ---------- 注销时也删方案分享（server/community 的 AccountHooks.deleteAccount） ----------
+{
+  const env = newEnv();
+  const order = [];
+  let broken = true;
+  env.POOL = { async deleteAccount(id) { order.push(`pool:${id}`); return { ok: true, deleted: 2 }; } };
+  env.COMMUNITY = {
+    async deleteAccount(id) {
+      order.push(`community:${id}`);
+      if (broken) throw new Error("方案分享出错");
+      return { ok: true, presets: 4, votes: 9 };
+    },
+  };
+  const [, a] = await signIn(env, "share@qq.com");
+  const exists = () => env.DB.rows("SELECT id FROM accounts WHERE id = ?", a.account.id).length;
+  const [s1, r1] = await call(env, "POST", "/v1/delete", { token: a.token });
+  check(s1 === 503 && r1.error === "cleanup_failed" && exists() === 1,
+        "方案分享没删掉：整个注销回 503 cleanup_failed，账户原样（素材池那边已经删了也没事，重试再删一次）");
+  broken = false;
+  const [s2, r2] = await call(env, "POST", "/v1/delete", { token: a.token });
+  check(s2 === 200 && r2.ok && r2.contributions === 2 && r2.presets === 4 && exists() === 0,
+        "重试：素材池删了 2 份、方案删了 4 份，账户也删了");
+  const id = a.account.id;
+  check(order.join() === [`pool:${id}`, `community:${id}`, `pool:${id}`, `community:${id}`].join(),
+        "两边都调了，传的都是账户编号");
 }
 
 // ---------- 定时清理 ----------
