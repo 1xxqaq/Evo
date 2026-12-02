@@ -233,7 +233,8 @@ check(pool.eventOf("in_match", "knock") === "knock" && pool.eventOf("in_match", 
   && pool.eventOf("in_match", "kill_change") === "kill" && pool.eventOf("in_match", "random") === "in_match"
   && pool.eventOf("summary", "match") === "summary" && pool.eventOf("other", "web", "spectate") === "spectate"
   && pool.eventOf("other", "web", "nonsense") === "" && pool.eventOf("", "", "") === ""
-  && pool.eventOf("", "web", "pack_open") === "pack_open" && pool.eventOf("", "web", "pack_multi") === "pack_multi", "事件的算法（含开箱的三种画面）");
+  && pool.eventOf("", "web", "pack_open") === "pack_open" && pool.eventOf("", "web", "pack_multi") === "pack_multi"
+  && pool.eventOf("", "web", "pack_rewards") === "", "事件的算法（含开箱的两种画面）");
 check(pool.aspectOf("4:3", null) === "4:3-stretch" && pool.aspectOf("4:3", [0, 0.1, 0, 0.1]) === "4:3-bars"
   && pool.aspectOf("4:3-bars") === "4:3-bars" && pool.aspectOf("other") === "other" && pool.aspectOf("5:4") === "5:4"
   && pool.aspectOf("wide") === "" && pool.aspectOf(5) === "", "画面比例的写法：4:3 按黑边分拉伸、带黑边，其他照收");
