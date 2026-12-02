@@ -310,7 +310,7 @@ export async function deleteAccount(env, accountId) {
 
 // ---------- 后台（server/team 直接用这个文件，env.DB 换成后台绑的 evo-community）----------
 
-// 各分页几份：pending 名字等审核、buried 踩太多自动藏的、hidden 后台藏的、all 全部；banned 拉黑了几个人
+// 各分页几份：pending 名字等审核、buried 踩太多自动藏的、hidden 后台藏的、all 全部；banned 拉黑了几个人、banned_presets 他们分享的几份
 export async function adminCounts(env) {
   const row = await env.DB.prepare(
     "SELECT COUNT(*) AS all_, "
@@ -319,7 +319,9 @@ export async function adminCounts(env) {
     + `COALESCE(SUM(CASE WHEN hidden = 0 AND shown = 0 AND down - up >= ${HIDE_MARGIN} THEN 1 ELSE 0 END), 0) AS buried FROM presets`,
   ).first();
   const banned = await env.DB.prepare("SELECT COUNT(*) AS n FROM authors WHERE banned = 1").first();
-  return { all: row.all_, pending: row.pending, hidden: row.hidden, buried: row.buried, banned: banned.n };
+  const bannedPresets = await env.DB.prepare(
+    "SELECT COUNT(*) AS n FROM presets p JOIN authors a ON a.account_id = p.account_id WHERE a.banned = 1").first();
+  return { all: row.all_, pending: row.pending, hidden: row.hidden, buried: row.buried, banned: banned.n, banned_presets: bannedPresets.n };
 }
 
 export async function adminList(env, view = "pending") {
