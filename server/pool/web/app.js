@@ -217,11 +217,7 @@ function renderCards() {
     el("div", { class: "meter", "aria-hidden": "true" }, el("span", { style: `width:${Math.min(100, (n / state.levels[2]) * 100)}%` })),
     el("span", { class: "ecard-foot" }, el("span", {}, "已有 ", el("b", { text: fmt(n) }), " 份"), el("span", { class: "ecard-go" }, "交这一类", icon("arrow")))));
   }));
-  $("#legend").replaceChildren(...LEVEL_TEXT.map((t, i) => {
-    const lo = i ? state.levels[i - 1] : 0, hi = state.levels[i];
-    return el("span", { class: `lv${i}` }, el("i"), `${t}（${hi ? `${lo}–${hi - 1}` : `${lo}+`} 份）`);
-  }));
-}
+}  // 卡片下面原来有一行"急缺（0–4 份）……"的图例，用户 12-02 说不要
 
 // ---------- 成果展示 ----------
 
