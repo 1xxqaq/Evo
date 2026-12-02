@@ -52,7 +52,7 @@ Evo：一个轻量、开源的 Apex Legends 战绩记录器，面向 PC 玩家�
 
 ## 项目原则（不可违背）
 
-1. **只看不动**：只做被动截屏（Windows Graphics Capture 只抓游戏窗口，或 DXGI 桌面复制，如 dxcam；2026-11-30 起识别默认只抓窗口，见 `code/wgc_capture.py`）。绝不注入游戏、不读写游戏内存、不 hook 渲染、不在游戏画面上绘制浮层、不模拟任何键盘鼠标输入、不注册全局键盘钩子。Apex PC 版用 EA Javelin 反作弊，比之前的 EAC 更敏感。唯一的例外（2026-10-20 用户决定）：读 Apex 自己的视频设置文件 `videoconfig.txt` 里的分辨率和是不是全屏，判断游戏画面是 16:9、16:10 还是 4:3（`game_aspect.py`；只读不改，设置页可以改成手动选）。录像也只用 Windows 的被动接口（桌面复制或 Windows Graphics Capture 抓画面；声音用 Windows 的录音接口：按进程只录 Apex、录电脑上所有的声音或录麦克风，2026-11-21 加的），不碰游戏进程（2026-11-20 用户决定，见 docs/录像.md）。录制策略选"OBS"时由玩家自己的 OBS 录：Evo 只通过 OBS 自带的控制接口（本机）让它开始、停止，帮玩家打开 OBS，OBS 怎么抓画面（包括会注入游戏的"游戏捕获"）是玩家自己在 OBS 里设的，Evo 不替他设置（2026-11-29 用户决定）。录制策略"Evo"改用 Evo 带的精简版 OBS 录（2026-11-30 起试验，见 docs/录像.md"内置 OBS"）：Evo 替它设置时只用窗口采集（Windows Graphics Capture）和显示器采集（桌面复制），不用"游戏捕获"；内置 OBS 不联网、不监听网络
+1. **只看不动**：只做被动截屏（DXGI 桌面复制，如 dxcam，或 Windows Graphics Capture 只抓游戏窗口；识别默认截整个主显示器，设置页可以改成只抓窗口，2026-12-02 用户定的，见 `code/wgc_capture.py`）。绝不注入游戏、不读写游戏内存、不 hook 渲染、不在游戏画面上绘制浮层、不模拟任何键盘鼠标输入、不注册全局键盘钩子。Apex PC 版用 EA Javelin 反作弊，比之前的 EAC 更敏感。唯一的例外（2026-10-20 用户决定）：读 Apex 自己的视频设置文件 `videoconfig.txt` 里的分辨率和是不是全屏，判断游戏画面是 16:9、16:10 还是 4:3（`game_aspect.py`；只读不改，设置页可以改成手动选）。录像也只用 Windows 的被动接口（桌面复制或 Windows Graphics Capture 抓画面；声音用 Windows 的录音接口：按进程只录 Apex、录电脑上所有的声音或录麦克风，2026-11-21 加的），不碰游戏进程（2026-11-20 用户决定，见 docs/录像.md）。录制策略选"OBS"时由玩家自己的 OBS 录：Evo 只通过 OBS 自带的控制接口（本机）让它开始、停止，帮玩家打开 OBS，OBS 怎么抓画面（包括会注入游戏的"游戏捕获"）是玩家自己在 OBS 里设的，Evo 不替他设置（2026-11-29 用户决定）。录制策略"Evo"改用 Evo 带的精简版 OBS 录（2026-11-30 起试验，见 docs/录像.md"内置 OBS"）：Evo 替它设置时只用窗口采集（Windows Graphics Capture）和显示器采集（桌面复制），不用"游戏捕获"；内置 OBS 不联网、不监听网络
 2. **轻量**：
    - 目标是后台运行内存 < 100 MB，识别时峰值 < 300 MB，空闲时 CPU 接近 0%（现在暂时做不到，但是每一次改进都朝这个目标努力）
    - 不影响游戏帧数
@@ -69,7 +69,7 @@ Evo：一个轻量、开源的 Apex Legends 战绩记录器，面向 PC 玩家�
 
 - Python 3.13（Windows）：新版 numpy 要求 3.12+，onnxruntime 暂不支持 3.15。依赖都装在项目的虚拟环境 `E:\Evo\.venv` 里，系统自带的 `python` 只有 pip：下面写的 `python` 都指 `E:\Evo\.venv\Scripts\python.exe`（AI 助手运行命令时写完整路径）。报 `No module named 'cv2'` 一般是用错了 Python，不是包丢了
 - 文件布局：程序代码在 `code/`（互相 import 时直接写模块名，如 `import storage`）；只在开发时用的脚本（打包、安装、发布、伪数据、探测工具、`evo.spec`）在 `tools/`（先 `import code_path` 才能 import 程序代码）；测试在 `tests/`；根目录只放文档和文件夹；素材放 `assets/`。运行命令都带上文件夹，如 `python code/evo_app.py`、`python tools/build.py`
-- 截屏：Windows 11 上只抓 Apex 的窗口（Windows Graphics Capture，comtypes 直接调，不加包，`code/wgc_capture.py`；2026-11-30 用户定的），Windows 10 和用不了时截整个主显示器 `dxcam`（备选 `mss`）；图像 `opencv-python-headless` + `numpy`（不要装 `opencv-python`，会冲突）；引擎 RapidOCR + onnxruntime（模型内置、单线程）；存储 SQLite；面板 Flask + 纯 HTML/CSS；窗口 `pywebview` + WebView2；托盘 `pystray`；打包 PyInstaller（一个文件夹）。细节见 docs/底座.md
+- 截屏：默认截整个主显示器 `dxcam`（备选 `mss`）；设置页"截屏方式"可以改成只抓 Apex 的窗口（Windows Graphics Capture，comtypes 直接调，不加包，`code/wgc_capture.py`；2026-11-30 起是默认，2026-12-02 用户改成可选：一些全屏、高刷新率的电脑上它让游戏卡）；图像 `opencv-python-headless` + `numpy`（不要装 `opencv-python`，会冲突）；引擎 RapidOCR + onnxruntime（模型内置、单线程）；存储 SQLite；面板 Flask + 纯 HTML/CSS；窗口 `pywebview` + WebView2；托盘 `pystray`；打包 PyInstaller（一个文件夹）。细节见 docs/底座.md
 - 小程序：微信原生写法（JavaScript + WXML / WXSS）+ 微信云开发（云函数用 Node.js），用微信开发者工具调试。细节见 docs/小程序.md
 - 打游戏用安装好的 Evo：程序在 `E:\Evo Tracker`，数据在 `E:\Evo Tracker Data`。用源码运行 `python code/evo_app.py` 时战绩也记进这个数据文件夹，所以源码版和安装版不能同时开；Evo 开着时不能重新安装
 - 下载和一键更新（2026-10-24 用户决定）：**一键更新只下载变了的文件**（增量更新：和玩家现在的版本比，只下变了的那些，0.3.7 → 0.3.8 是 11 MB，完整包是 112 MB），以后每次发布都这样；补丁包只做上一个版本的一个（2026-10-29 用户决定：多做几个上传太久），落后两个版本以上、第一次安装的下完整压缩包。**国内玩家多，默认走腾讯云 COS（上海）**（2026-10-28 用户决定）：官网下载区「国内下载」（COS）和「海外下载」（dl.evotracker.cn）两个一样大的按钮并排，首屏的下载按钮是国内下载；一键更新（0.4.3 起）先走 COS，太慢或出错再换 dl.evotracker.cn，检查更新也先读 COS 上的 latest.json。gh-proxy 用户决定暂时不用。**2026-10-31 起 COS 被封，2026-11-04 起国内下载改用 Mirror酱**（付费：玩家自己买 CDK，开发者有分成；设置页让玩家自己选国际 / 国内渠道，一键更新只走选的那个，见 docs/底座.md"一键更新"）。细节见 docs/底座.md，剩下没做的见 todo.md
@@ -77,7 +77,7 @@ Evo：一个轻量、开源的 Apex Legends 战绩记录器，面向 PC 玩家�
 ## 模型（怎么识别、记录）
 
 1. 托盘程序每 5 秒看一次进程列表，有 Apex（`r5apex.exe` / `r5apex_dx12.exe`）就启动记录子进程（`live_collect.collect()`）
-2. 每次只截一张（Windows 11 上只抓 Apex 的窗口，否则整个主显示器），先判断是哪个画面（`screens.py`，先比外观、像了才用引擎读关键字）：总结页、经验值页、开局画面、大厅、淘汰画面、冠军横幅、返回大厅按钮。都不是时，看左下角认不认得出自己的传奇（`in_match.py`）
+2. 每次只截一张（默认整个主显示器，设置页选了只抓窗口时只抓 Apex 的窗口），先判断是哪个画面（`screens.py`，先比外观、像了才用引擎读关键字）：总结页、经验值页、开局画面、大厅、淘汰画面、冠军横幅、返回大厅按钮。都不是时，看左下角认不认得出自己的传奇（`in_match.py`）
 3. 对局中（每 0.3 秒一张）只比外观：认自己和队友的传奇、倒地、成盒观战、右下角手上的武器（`weapons.py`）；右上角那一小块存在内存里，一局结束以后才读
 4. 结算画面上读名次、击杀、伤害、RP 等（停在总结页、还没存下时只读总结页）；对局中最后的右上角等回到大厅或下一局开局时才读；回到大厅读段位和分数
 5. 各来源的读数都记进 `readings` 表，按优先级合并（`post_match.settle`），对不上标待确认；每次回大厅用总分校准各局 RP（`calibration.py`）

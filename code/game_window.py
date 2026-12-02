@@ -1,5 +1,5 @@
-"""Apex 的窗口开在哪块显示器上、有没有铺满。截整个主显示器时（capture.py；2026-11-30 起 Windows 11 上默认只抓 Apex 的
-窗口，见 wgc_capture.py，那时副屏、窗口模式都认得出），按整个屏幕找游戏界面：游戏开在副屏、
+"""Apex 的窗口开在哪块显示器上、有没有铺满；设置页"截屏方式"存在哪、怎么读。截整个主显示器时（capture.py；默认就是，
+设置页可以改成只抓 Apex 的窗口，见 wgc_capture.py，那时副屏、窗口模式都认得出），按整个屏幕找游戏界面：游戏开在副屏、
 开成窗口模式（没铺满主显示器）时什么画面都认不出、记不到战绩，日志里也看不出原因（2026-11-29 一位玩家打了一局排位
 没记录、没提示音，查日志时分不清）。所以：
 - 总览页顶部醒目地提示（panel_app 的 GET /game/screen，页面看得见时每 10 秒问一次；2026-11-29 用户定的）
@@ -30,6 +30,19 @@ SM_CMONITORS = 80
 DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2 = -4
 FILL_SLACK = 2  # 游戏画面和主显示器每条边差几个像素以内都算铺满
 WINDOWED_CHECKS = 3  # 连续这么多次（托盘程序每 5 秒一次，约 15 秒）都没铺满才写日志：游戏刚启动时窗口大小可能还在变
+# 设置页"截屏方式"（2026-12-02 用户定的，记录程序怎么用见 wgc_capture.GameCamera）。放在这里而不是 wgc_capture.py：
+# 设置页（面板进程）要读写它，wgc_capture 一 import 就带上 OpenCV、dxcam，面板用不着
+CAPTURE_KEY = "capture_method"
+CAPTURE_SCREEN, CAPTURE_WINDOW = "screen", "window"  # 截整个屏幕（默认，dxcam，再不行 mss）、只抓 Apex 的窗口
+CAPTURE_CHOICES = (CAPTURE_SCREEN, CAPTURE_WINDOW)
+
+
+def capture_choice():
+    """设置页选的截屏方式：CAPTURE_SCREEN（默认）或 CAPTURE_WINDOW；没选过、读不到、不认识的都当截整个屏幕。"""
+    import app_settings  # 用到才 import（它要数据文件夹的位置）
+
+    value = app_settings.get(CAPTURE_KEY, CAPTURE_SCREEN)
+    return value if value in CAPTURE_CHOICES else CAPTURE_SCREEN
 
 
 class MONITORINFOEXW(ctypes.Structure):

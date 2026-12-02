@@ -52,6 +52,7 @@ import panel_seasons
 import predator_line
 import radar
 import ranks
+import recorder  # game_window 本来就带上了它（找窗口），不多占内存
 import screenshots
 import seasons
 import send_logs
@@ -1725,6 +1726,7 @@ def settings():
         "settings.html",
         resolution=f"{size[0]} × {size[1]}" if size else None,
         aspect=aspect_view(),
+        capture=capture_view(),
         language=language_view(),
         move=move_view(),
         autostart={**autostart.status(), "blocked": autostart.unavailable(),
@@ -1769,6 +1771,18 @@ def aspect_view():
         why = f"{why}，{game_aspect.GUESS_HINT}（对局中左下角的传奇、大厅等画面）"
     return {"choice": game_aspect.choice(), "auto": game_aspect.AUTO, "options": list(game_aspect.CHOICES),
             "detected": game_aspect.name(found) if found else None, "why": why}
+
+
+CAPTURE_NAMES = {game_window.CAPTURE_SCREEN: "截整个屏幕", game_window.CAPTURE_WINDOW: "只抓 Apex 的窗口"}
+
+
+def capture_view():
+    """设置页"截屏方式"（2026-12-02 用户定的，见 wgc_capture.GameCamera）：选了哪种；Windows 10 上只抓窗口有关不掉的黄框，
+    不能选（recorder.window_capture_has_border，和录像一样），记录程序那时照样截整个屏幕，页面上也显示截整个屏幕。"""
+    window_ok = not recorder.window_capture_has_border()
+    choice = game_window.capture_choice() if window_ok else game_window.CAPTURE_SCREEN
+    return {"choice": choice, "screen": game_window.CAPTURE_SCREEN, "window": game_window.CAPTURE_WINDOW,
+            "window_ok": window_ok}
 
 
 def language_view():
@@ -1829,6 +1843,22 @@ def game_aspect_setting():
         return setting_saved("已保存：正在记录的话，几秒内就按新的比例识别")
     picked = "自动检测" if value == game_aspect.AUTO else value
     flash(f"游戏画面比例已改成\"{picked}\"：正在记录的话，几秒内就按新的比例识别。", "ok")
+    return redirect(url_for("settings"))
+
+
+@app.post("/settings/capture-method")
+def capture_method_setting():
+    """"截屏方式"：截整个屏幕 / 只抓 Apex 的窗口（game_window.CAPTURE_CHOICES）。记录程序每隔几秒看一眼设置，几秒内换过去。
+    Windows 10 上只抓窗口不能选（页面上也是灰的）。"""
+    value = request.form.get("method")
+    if value not in game_window.CAPTURE_CHOICES:
+        abort(400)
+    if value == game_window.CAPTURE_WINDOW and recorder.window_capture_has_border():
+        return setting_saved("没改：Windows 10 上只抓窗口时屏幕上会有一圈黄框（系统画的，关不掉）", error=True)
+    app_settings.set_value(game_window.CAPTURE_KEY, value)
+    if autosave():
+        return setting_saved("已保存：正在记录的话，几秒内就换过去")
+    flash(f"截屏方式已改成\"{CAPTURE_NAMES[value]}\"：正在记录的话，几秒内就换过去。", "ok")
     return redirect(url_for("settings"))
 
 

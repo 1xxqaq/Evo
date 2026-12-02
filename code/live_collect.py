@@ -3,8 +3,8 @@
 
 只截屏，不碰游戏（唯一的例外：读 Apex 自己的视频设置文件，知道游戏画面是 16:9、16:10、4:3 还是 5:4；文件里的只当初值，
 一直拿游戏画面核对，见 game_aspect.py）。
-截屏见 wgc_capture.py（2026-11-30 起：Windows 11 上只抓 Apex 的窗口；Windows 10、找不到窗口、只抓窗口出错时
-截整个主显示器，见 capture.py：dxcam，双显卡的笔记本上先把 Evo 设成「节能」，还不行改用 mss）。拿不到新画面时沿用上一张，
+截屏见 wgc_capture.py（2026-12-02 起：默认截整个主显示器，见 capture.py：dxcam，双显卡的笔记本上先把 Evo 设成「节能」，
+还不行改用 mss；设置页"截屏方式"可以改成只抓 Apex 的窗口，记录中途改了几秒内换过去）。拿不到新画面时沿用上一张，
 连续 2 分钟没有新画面在日志里写一行（截屏卡住了？见 StaleWatch）；dxcam 自己的警告也写进日志；
 对局中很久没看到游戏、Apex 却在前台时写一行并重建截屏对象（截到的不是游戏画面？见 NoGameWatch）。
 每截一张，先判断是哪个画面（见 screens.py：先比外观，几毫秒；像了才用识别引擎读关键字确认，
@@ -806,7 +806,7 @@ def collect(db_path=storage.DB_PATH, interval=1.0, fast=0.3, summary_timeout=10.
     返回这次一共记下了几局。"""
     set_low_priority()
     dx_warnings = capture.DxcamWarnings.attach(log)  # dxcam 自己的警告写进日志（以前没人接，截屏卡住时日志里看不出来）
-    # 先建截屏对象（能只抓 Apex 的窗口就只抓窗口，见 wgc_capture.py）：建不起来（或要新开进程才生效，
+    # 先建截屏对象（按设置页的截屏方式，默认截整个屏幕，见 wgc_capture.py）：建不起来（或要新开进程才生效，
     # capture.NeedRestart）就不建这次的截图文件夹
     try:
         camera = wgc_capture.GameCamera(log)

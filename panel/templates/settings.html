@@ -262,6 +262,22 @@
           <noscript><button type="submit" class="btn">保存</button></noscript>
         </div>
       </form>
+      {# 截屏方式（2026-12-02 用户定的，wgc_capture.py）：默认截整个屏幕；只抓窗口在一些全屏、高刷新率的电脑上会让游戏卡（反馈版 #67、#78）。
+         Windows 10 上只抓窗口有关不掉的黄框，不能选。名字下面不写说明（面板.md"设置名字下面不写说明"）。记录程序每隔几秒看一眼 #}
+      <form method="post" action="{{ url_for('capture_method_setting') }}" class="setting" id="capture-form" data-autosave>
+        <input type="hidden" name="token" value="{{ token }}">
+        <div class="setting-text">
+          <label class="setting-name" for="capture-select">截屏方式</label>
+          <div class="setting-desc autosave-status" id="capture-status" data-autosave-status role="status" aria-live="polite"></div>
+        </div>
+        <div class="setting-actions inline">
+          <select id="capture-select" name="method">
+            <option value="{{ capture.screen }}"{{ ' selected' if capture.choice == capture.screen }}>截整个屏幕（推荐）</option>
+            <option value="{{ capture.window }}"{{ ' selected' if capture.choice == capture.window }}{{ ' disabled' if not capture.window_ok }}>只抓 Apex 的窗口{{ '（Windows 10 上用不了）' if not capture.window_ok }}</option>
+          </select>
+          <noscript><button type="submit" class="btn">保存</button></noscript>
+        </div>
+      </form>
       {# 录入历史赛季数据（2026-11-01 用户要的按钮，panel_seasons.py）：和"赛季"页面最上面同一块 #}
       {{ import_box(season_mode(), url_for('settings'), on_settings=True) }}
     </section>
