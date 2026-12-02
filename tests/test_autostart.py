@@ -5,7 +5,8 @@
 - 装了安装版、旧的压缩包版还在（2026-11-30）：用同一份数据时接过来，反过来不接
 - 用源码运行、在压缩包里直接打开：不能设置
 - 被安全软件拦住（写不进去、写了没生效）：返回没开成
-- 面板：第一次打开时问一次（回答了"自动检查新版本"以后才问）；设置页的开关；没开成的提示（用户定的说法）
+- 面板：没开着时首页问（回答了"自动检查新版本"以后才问）：开启、15 天之后提醒（之后多一个永远不再提醒）；
+  设置页的开关（关掉也算推迟一次）；没开成的提示（用户定的说法）
 全部写在测试用的注册表位置（HKCU\\Software\\Evo-test），跑完删掉，不碰真正的开机启动项。
 
 运行：python tests/test_autostart.py
@@ -13,6 +14,7 @@
 
 import sys
 import tempfile
+import time
 import winreg
 from pathlib import Path
 from unittest import mock
@@ -23,6 +25,7 @@ import app_settings  # noqa: E402
 import autostart  # noqa: E402
 import panel_app  # noqa: E402
 import storage  # noqa: E402
+import telemetry  # noqa: E402
 
 TEST_KEY = r"Software\Evo-test"
 autostart.RUN_KEY = TEST_KEY + r"\Run"
@@ -119,7 +122,8 @@ def panel_checks():
     panel_app.app.config["DB"] = str(Path(tempfile.mkdtemp(prefix="evo-autostart-")) / "panel.db")
     storage.connect(panel_app.app.config["DB"]).close()
     client, token = panel_app.app.test_client(), panel_app.app.config["TOKEN"]
-    ask = "是否在开机时自动启动 Evo？"  # 2026-10-22 用户改的说法（0.4.0 起）
+    ask = "是否选择开机自启Evo？"  # 2026-12-02 用户写的说法
+    later, never = "15天之后提醒我", "永远不再提醒我"
 
     def flat(html):  # 模板里属性分几行写：空白合成一个空格再比
         return " ".join(html.split())
@@ -127,24 +131,43 @@ def panel_checks():
     def page(url="/"):
         return flat(client.get(url).get_data(as_text=True))
 
-    def post(**form):
-        return client.post("/settings/autostart", data={"token": token, **form}, follow_redirects=True)
+    def post(url="/settings/autostart", **form):
+        return client.post(url, data={"token": token, **form}, follow_redirects=True)
 
-    def posted(**form):
-        return flat(post(**form).get_data(as_text=True))
+    def posted(url="/settings/autostart", **form):
+        return flat(post(url, **form).get_data(as_text=True))
 
+    def reset():
+        for key in (autostart.REMIND_KEY, autostart.NEVER_KEY, "autostart_asked"):
+            app_settings.set_value(key, None)
+
+    def remind_after():
+        return app_settings.get(autostart.REMIND_KEY) or 0
+
+    def about_15_days(value):
+        return abs(value - (time.time() + 15 * 86400)) < 60
+
+    remove_test_key()  # 上一组（安装版接过来）留下的启动项指向别的 Evo：那样首页不问
     with mock.patch.object(autostart, "EXE", EXE):
         app_settings.set_value("update_auto", None)
-        app_settings.set_value(autostart.ASKED_KEY, None)
+        app_settings.set_value(telemetry.CONSENT_KEY, None)
+        reset()
         first = page()
         out["第一次打开：先只问\"自动检查新版本\"，不同时问开机自启"] = "要不要自动检查新版本和公告？" in first and ask not in first
         app_settings.set_value("update_auto", False)
-        out["回答了检查更新以后：顶部问开机自启"] = ask in page() and ask in page("/matches")
+        home = page()
+        out["回答了检查更新以后：首页（总览）顶部问开机自启，用户写的说明，按钮\"开启\"和\"15天之后提醒我\""] = (
+            ask in home and "Evo在后台静默运行，占用内存和CPU极少" in home and ">开启</button>" in home and later in home)
+        out["还没推迟过：没有\"永远不再提醒我\""] = never not in home
+        matches = page("/matches")
+        out["别的页面不问开机自启；这时也先不问匿名统计（一次只问一件事）"] = (
+            ask not in matches and "愿意发送匿名的对局数据" not in matches)
+        app_settings.set_value("autostart_asked", True)
+        out["以前点过\"不用了\"（autostart_asked）的老玩家：照样问"] = ask in page()
 
         got = posted(on="1", next="/")
-        out["点\"开机自动启动\"：开好，提示开了，不再问"] = (
-            autostart.status()["on"] and app_settings.get(autostart.ASKED_KEY) is True
-            and "已开启开机自动启动" in got and ask not in got)
+        out["点\"开启\"：开好，提示开了，不再问"] = (
+            autostart.status()["on"] and "已开启开机自动启动" in got and ask not in got)
 
         settings = page("/settings")
         out["设置页：第一栏叫\"常规\"，有开机自动启动的开关，显示开着"] = (
@@ -155,18 +178,36 @@ def panel_checks():
         got = posted(on="0", inline="1", next="/settings")
         out["设置页关掉：启动项删掉，开关显示关"] = (
             run_value() is None and 'aria-checked="false" aria-labelledby="autostart-name"' in got)
+        out["设置页关掉也算推迟一次：15 天以内首页不问"] = about_15_days(remind_after()) and ask not in page()
 
-        app_settings.set_value(autostart.ASKED_KEY, None)
-        got = posted(on="0", next="/")
-        out["顶部提问点\"不用了\"：不开、不再问"] = (
-            run_value() is None and app_settings.get(autostart.ASKED_KEY) is True and ask not in got)
+        reset()
+        got = posted("/settings/autostart/remind", when="later", next="/")
+        out["点\"15天之后提醒我\"：不开，提示 15 天之后再提醒，记下 15 天以后的时间，首页不再问"] = (
+            run_value() is None and "15 天之后再提醒你" in got and about_15_days(remind_after()) and ask not in got)
+        with mock.patch.object(autostart.time, "time", return_value=time.time() + 14 * 86400):
+            out["过了 14 天：还不问"] = ask not in page()
+        with mock.patch.object(autostart.time, "time", return_value=time.time() + 15 * 86400 + 60):
+            again = page()
+            out["过了 15 天：又问，这次多一个\"永远不再提醒我\""] = ask in again and later in again and never in again
+            got = posted("/settings/autostart/remind", when="never", next="/")
+            out["点\"永远不再提醒我\"：不开，以后不再问"] = (
+                run_value() is None and app_settings.get(autostart.NEVER_KEY) is True
+                and "以后不再提醒" in got and ask not in got)
+        with mock.patch.object(autostart.time, "time", return_value=time.time() + 400 * 86400):
+            out["不再提醒以后，过多久都不问"] = ask not in page()
+        out["不再提醒以后，设置页的开关照样能开"] = "已开启开机自动启动" in posted(on="1", next="/settings")
+        autostart.disable()
 
+        reset()
         turn_off_in_windows()
         set_run(f'"{EXE}" --background')
-        app_settings.set_value(autostart.ASKED_KEY, None)
-        out["在任务管理器里关掉过、没问过：照样问（现在开机不会启动）"] = ask in page()
+        out["在任务管理器里关掉了（现在开机不会启动）：照样问"] = ask in page()
         out["设置页写明是在 Windows 的启动应用里关掉的"] = "启动应用" in page("/settings")
         autostart.disable()
+
+        set_run(f'"{OTHER}" --background')
+        out["启动项指向另一个位置的 Evo：不问（免得两个来回抢）"] = ask not in page()
+        remove_test_key()
 
         with mock.patch.object(autostart, "_write", side_effect=PermissionError("拒绝访问")):
             got = posted(on="1", inline="1", next="/settings")
@@ -174,21 +215,25 @@ def panel_checks():
                 'id="autostart-error" role="alert">没有成功开启自启，请检查是否被杀毒软件拦截<' in got
                 and 'aria-checked="false" aria-labelledby="autostart-name" aria-describedby="autostart-error"' in got)
             out["这句提示只显示一次"] = "没有成功开启自启" not in page("/settings")
+            reset()
             got = posted(on="1", next="/")
-            out["顶部提问点了没开成：提示写在页面顶部"] = (
-                'class="flash flash-error" role="status">没有成功开启自启，请检查是否被杀毒软件拦截<' in got)
+            out["首页提问点了没开成：提示写在页面顶部，提问还在"] = (
+                'class="flash flash-error" role="status">没有成功开启自启，请检查是否被杀毒软件拦截<' in got and ask in got)
 
-        out["没带口令：拒绝"] = client.post("/settings/autostart", data={"on": "1"}).status_code == 403
+        out["没带口令：拒绝"] = (client.post("/settings/autostart", data={"on": "1"}).status_code == 403
+                            and client.post("/settings/autostart/remind", data={"when": "later"}).status_code == 403)
+        out["不认识的选项：拒绝"] = post("/settings/autostart/remind", when="soon").status_code == 400
 
     with mock.patch.object(autostart, "EXE", None):
-        app_settings.set_value(autostart.ASKED_KEY, None)
+        reset()
         out["用源码运行：不问"] = ask not in page()
         settings = page("/settings")
         out["用源码运行：设置页的开关变灰，写明原因"] = (
             "用源码运行时不能设置" in settings and 'aria-labelledby="autostart-name" disabled' in settings)
-        out["用源码运行：提交开关被拒绝"] = post(on="1").status_code == 400
+        out["用源码运行：提交开关、推迟都被拒绝"] = (
+            post(on="1").status_code == 400 and post("/settings/autostart/remind", when="later").status_code == 400)
     app_settings.set_value("update_auto", None)
-    app_settings.set_value(autostart.ASKED_KEY, None)
+    reset()
     return out
 
 

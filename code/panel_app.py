@@ -338,8 +338,8 @@ def template_globals():
         "default_range": DEFAULT_RANGE,  # 范围按钮：默认的那个不写进网址（_range.html）
         # 检查更新：还没问过要不要自动检查 → 页面顶部问一次；已知有新版本 → 顶部提示条（一键更新的各个阶段见 updater.state）
         "ask_update": ask_update,
-        # 开机自启：回答了上面那个以后再问（一次只问一件事）
-        "ask_autostart": ask_start,
+        # 开机自启：没开着时在首页（总览）问（2026-12-02 用户定的）；回答了上面那个以后才问，后面几个提问等它回答了再问
+        "ask_autostart": ask_start if request.endpoint == "overview" else None,
         # 压缩包版一键更新以后原地变成了安装版：问一次要不要桌面快捷方式（2026-11-30 用户定的；见 installed.py）
         "ask_desktop": ask_desk,
         # 匿名统计：前面的都回答了以后再问（默认不发；见 telemetry.py）
@@ -385,9 +385,9 @@ def activity_page():
 
 
 def ask_autostart():
-    """第一次打开时要不要问"开机自动启动"：能设置（打包好的 Evo）、没问过、现在没开着。"""
-    return (autostart.unavailable() is None and not app_settings.get(autostart.ASKED_KEY)
-            and not autostart.status()["on"])
+    """首页要不要问"开机自动启动"（2026-12-02 用户定的）：没开着、没推迟、没点过"永远不再提醒我"（见 autostart.remind_state）。
+    不问返回 None；要问返回 {"snoozed": 推迟过没有}。"""
+    return autostart.remind_state()
 
 
 def account_view():
@@ -1842,13 +1842,15 @@ def game_language_setting():
 
 @app.post("/settings/autostart")
 def autostart_setting():
-    """"开机自动启动"：设置页的开关，和第一次打开时页面顶部的提问（next 回到原来的页面）。
-    没开成 / 没关成：从设置页的开关点的，写在开关下面（inline）；从顶部提问点的，写在页面顶部。"""
+    """"开机自动启动"：设置页的开关，和首页顶部提问的"开启"（next 回到原来的页面）。
+    没开成 / 没关成：从设置页的开关点的，写在开关下面（inline）；从顶部提问点的，写在页面顶部。
+    在设置页关掉也算推迟一次：15 天以内首页不来问。"""
     if autostart.unavailable():
         abort(400)
     on = request.form.get("on") == "1"
-    app_settings.set_value(autostart.ASKED_KEY, True)
     ok = autostart.enable() if on else autostart.disable()
+    if not on:
+        autostart.snooze()
     if not ok:
         problem = autostart.FAILED_ON if on else autostart.FAILED_OFF
         if request.form.get("inline") == "1":
@@ -1859,6 +1861,23 @@ def autostart_setting():
         flash("已开启开机自动启动：开机后 Evo 会在托盘里运行（不弹出窗口），打游戏时自动记录。", "ok")
     else:
         flash("开机时不会自动启动 Evo。需要时可以在\"设置\"里打开。", "ok")
+    return back_to_page()
+
+
+@app.post("/settings/autostart/remind")
+def autostart_remind():
+    """首页提问的"15天之后提醒我"（when=later）和"永远不再提醒我"（when=never）。"""
+    if autostart.unavailable():
+        abort(400)
+    when = request.form.get("when")
+    if when == "later":
+        autostart.snooze()
+        flash(f"好的，{autostart.REMIND_DAYS} 天之后再提醒你。也可以随时在\"设置\"里打开开机自动启动。", "ok")
+    elif when == "never":
+        autostart.never_ask()
+        flash("以后不再提醒。需要时可以在\"设置\"里打开开机自动启动。", "ok")
+    else:
+        abort(400)
     return back_to_page()
 
 

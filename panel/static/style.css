@@ -281,7 +281,7 @@ a.partner-btn { max-width: 100%; text-decoration: none; }
 .ask-text { flex: 1 1 420px; min-width: 0; }
 .ask-card h2 { margin: 0 0 6px; font-size: 16px; font-weight: 600; }
 .ask-card p { margin: 0; line-height: 1.7; }
-.ask-actions { display: flex; gap: 8px; }
+.ask-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .ask-actions form { margin: 0; }
 /* "你是从哪儿知道 Evo 的"（2026-11-30）：六个选项放在说明下面一整行，放不下时换行；"跳过"在最后 */
 .ask-source .ask-source-options { flex: 1 1 100%; flex-wrap: wrap; align-items: center; margin: 0; }

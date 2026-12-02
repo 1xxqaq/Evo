@@ -2,7 +2,9 @@
 开机时运行 "Evo.exe" --background：只进托盘、不弹窗口，打游戏时照常自动记录。
 
 - 只影响当前 Windows 用户，不用管理员权限；任务管理器的"启动应用"里看得到、能关
-- 默认关。第一次打开 Evo 时在页面顶部问一次（在"要不要自动检查新版本"之后，一次只问一件事），设置页随时改
+- 默认关（安装程序里有个默认勾上的"开机时自动启动 Evo"，见 tools/evo.iss）。没开着时在首页（总览）顶部问
+  （2026-12-02 用户定的；在"要不要自动检查新版本"之后，一次只问一件事）："开启"或"15 天之后提醒我"；推迟过一次以后
+  多一个"永远不再提醒我"。设置页随时改；在设置页关掉也算推迟一次（免得刚关掉首页就来问）
 - 开关显示 Windows 里实际的状态，不另外记：在任务管理器里关掉了，Windows 记在 ...\\Explorer\\StartupApproved\\Run
   （第一个字节是单数 = 关掉了），设置页也显示关；在 Evo 里重新打开时把这条删掉，Windows 就当作开着
 - 只有打包好的 Evo.exe 能设置：用源码运行（开机启动的会是 Python）、在压缩包里直接打开（临时文件夹会被删掉）都不行
@@ -14,9 +16,11 @@
 
 import os
 import sys
+import time
 import winreg
 from pathlib import Path
 
+import app_settings
 import paths
 
 VALUE_NAME = "Evo Tracker"
@@ -24,7 +28,10 @@ VALUE_NAME = "Evo Tracker"
 RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
 APPROVED_KEY = r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run"
 EXE = Path(sys.executable).resolve() if paths.FROZEN else None  # 开机要打开的 Evo.exe；用源码运行时没有
-ASKED_KEY = "autostart_asked"  # settings.json：第一次打开时问过了（不管选的什么），不再问
+# settings.json 里首页提问的状态（2026-12-02 起；以前的 autostart_asked 不再看：当时选了"不用了"的人也会再被问到）
+REMIND_KEY = "autostart_remind_after"  # 点了"15 天之后提醒我"（或在设置页关掉）：这个时间（Unix 秒）以前不问；有值 = 推迟过
+NEVER_KEY = "autostart_never_ask"  # 点了"永远不再提醒我"
+REMIND_DAYS = 15
 FAILED_ON = "没有成功开启自启，请检查是否被杀毒软件拦截"  # 2026-10-21 用户定的说法
 FAILED_OFF = "没有成功关闭自启，请检查是否被杀毒软件拦截"
 
@@ -103,6 +110,31 @@ def enable():
     except OSError:
         return False
     return status()["on"]
+
+
+def remind_state(now=None):
+    """首页要不要问"开机自动启动"：能设置、现在没开着（也没有指向别的 Evo 的启动项，免得两个 Evo 来回抢）、
+    没点过"永远不再提醒我"、推迟的 15 天已经过了。
+    不问返回 None；要问返回 {"snoozed": 推迟过没有}（推迟过才显示"永远不再提醒我"）。"""
+    if unavailable() or app_settings.get(NEVER_KEY):
+        return None
+    after = app_settings.get(REMIND_KEY)
+    if isinstance(after, (int, float)) and (time.time() if now is None else now) < after:
+        return None
+    state = status()
+    if state["on"] or state["other"]:
+        return None
+    return {"snoozed": after is not None}
+
+
+def snooze(now=None):
+    """"15 天之后提醒我"（在设置页关掉也这样记）：15 天以内首页不再问。"""
+    app_settings.set_value(REMIND_KEY, (time.time() if now is None else now) + REMIND_DAYS * 86400)
+
+
+def never_ask():
+    """"永远不再提醒我"：首页不再问（设置页的开关照旧能开）。"""
+    app_settings.set_value(NEVER_KEY, True)
 
 
 def disable():
