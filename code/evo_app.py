@@ -734,6 +734,9 @@ def main():
     if INSTALLED_DATA is not None:
         backup_before_source_run(log)
     data_move.after_start(log)  # 刚搬过数据文件夹：删掉旧位置里搬走的东西，窗口顶部说一次
+    import old_data
+
+    old_data.scan(log)  # 数据文件夹里还没有战绩：找这台电脑上以前的战绩，窗口顶部问要不要接着用（要在写指路文件之前）
     data_move.remember_location(log)  # 数据文件夹记进 C 盘的指路文件：装了安装版、换了程序文件夹也找得到
     import installed
     import updater

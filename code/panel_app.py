@@ -43,6 +43,7 @@ import map_rotation
 import mirrorchyan
 import modes
 import notice_check
+import old_data
 import panel_account
 import panel_esports
 import panel_feedback
@@ -323,9 +324,11 @@ def nav_items():
 @app.context_processor
 def template_globals():
     offer = update_check.available()
-    ask_update = app_settings.get("update_auto") is None
-    ask_start = not ask_update and ask_autostart()
-    ask_desk = not ask_update and not ask_start and installed.ask_desktop()
+    # 找到了以前的战绩（old_data.py）：比别的提问都先问，别的等它回答了再问（改用以后 Evo 重新打开，读的是那份里的设置）
+    ask_old = old_data.offer()
+    ask_update = not ask_old and app_settings.get("update_auto") is None
+    ask_start = not ask_old and not ask_update and ask_autostart()
+    ask_desk = not ask_old and not ask_update and not ask_start and installed.ask_desktop()
     return {
         # 在 Evo 自己的窗口里打开（app_window.py 会在 User-Agent 里带上 EvoApp）：显示自定义标题栏
         "in_app": "EvoApp/" in request.headers.get("User-Agent", ""),
@@ -336,6 +339,8 @@ def template_globals():
         "nav": nav_items(),
         "switch": page_switch(),
         "default_range": DEFAULT_RANGE,  # 范围按钮：默认的那个不写进网址（_range.html）
+        # 新的 Evo 用的是还没有战绩的数据文件夹、这台电脑上找到了以前的战绩：顶部问要不要接着用（2026-12-02 反馈版 #63）
+        "ask_old_data": ask_old,
         # 检查更新：还没问过要不要自动检查 → 页面顶部问一次；已知有新版本 → 顶部提示条（一键更新的各个阶段见 updater.state）
         "ask_update": ask_update,
         # 开机自启：没开着时在首页（总览）问（2026-12-02 用户定的）；回答了上面那个以后才问，后面几个提问等它回答了再问
@@ -343,10 +348,11 @@ def template_globals():
         # 压缩包版一键更新以后原地变成了安装版：问一次要不要桌面快捷方式（2026-11-30 用户定的；见 installed.py）
         "ask_desktop": ask_desk,
         # 匿名统计：前面的都回答了以后再问（默认不发；见 telemetry.py）
-        "ask_telemetry": not ask_update and not ask_start and not ask_desk and telemetry.consent() is None,
+        "ask_telemetry": (not ask_old and not ask_update and not ask_start and not ask_desk
+                          and telemetry.consent() is None),
         # "你是从哪儿知道 Evo 的"（2026-11-30）：开了匿名统计、还没答过的，在总览页顶部问一次（前面的提问都答完了才问）
-        "ask_source": (request.endpoint == "overview" and not ask_update and not ask_start and not ask_desk
-                       and telemetry.ask_source()),
+        "ask_source": (request.endpoint == "overview" and not ask_old and not ask_update and not ask_start
+                       and not ask_desk and telemetry.ask_source()),
         "source_options": SOURCE_LABELS,
         # 匿名统计开着、在 Evo 窗口里：页面在后台报这一页在前台的秒数（base.html 的脚本；telemetry.add_activity）
         "activity_page": activity_page(),
@@ -1892,6 +1898,23 @@ def desktop_shortcut():
             flash("已在桌面加上 Evo 的快捷方式。", "ok")
     else:
         flash("没加上桌面快捷方式，可能被杀毒软件拦住了。可以从开始菜单打开 Evo。", "error")
+    return back_to_page()
+
+
+@app.post("/old-data")
+def old_data_answer():
+    """页面顶部"找到了你以前的战绩"的回答（old_data.py）：接着用（和设置页"改用那份数据"一样，Evo 会重新打开）/ 不用了。"""
+    import logging
+
+    log = logging.getLogger("evo").info
+    if request.form.get("use") != "1":
+        old_data.decline(log)
+        flash("好的，接着用现在这个数据文件夹。以后想换，可以在\"设置\"→\"数据与隐私\"里改。", "ok")
+        return back_to_page()
+    try:
+        old_data.use(log)
+    except data_move.MoveError as e:
+        flash(f"没改成：{e}", "error")
     return back_to_page()
 
 

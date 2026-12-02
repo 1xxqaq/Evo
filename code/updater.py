@@ -20,7 +20,11 @@
    增量包照包里的文件清单拼出新版本（update_patch.compose，每个文件都核对）。只走玩家选的渠道，出错就写明原因停下，
    不自动换到国际渠道（用户决定：让玩家自己选）；面板上有"这次改用国际渠道下载"（start_download 的 channel）
 2. 解压到 _update/<版本号>/Evo/（用补丁包时：照补丁包里的清单，用补丁包里的文件和现在的程序文件拼出来，每个都核对），
-   确认里面有 Evo.exe 和 _internal，写 ready.json（"已下载好"，Evo 重新打开后也认得）
+   确认里面有 Evo.exe 和 _internal，最后写 ready.json（"已下载好"，Evo 重新打开后也认得；没有 ready.json 的不算数）。
+   直接解压到这个文件夹，不先解压到 <版本号>.tmp 再改名（2026-12-02 反馈版 #76：刚解压出来的文件常被杀毒软件开着检查，
+   这时 Windows 不让给整个文件夹改名，报"[WinError 5] 拒绝访问"，有的电脑上一次都过不去）。
+   解压时写不进文件（被占着、空间不够……）：下载好、核对过的包留在 _update/kept-<版本号>-<SHA-256 前 16 位>.zip，
+   玩家点"重试"时核对一遍直接用，不再重新下载（那位玩家点了 22 次，每次重下 154 MB）
 3. 点"安装并重新启动"（Apex 开着时不能点，免得丢掉正在记录的那一局）：打开新版本自己的 Evo.exe --apply-update，
    等它写出 _update/started（说明它真的跑起来了，没被杀毒软件拦住），旧的 Evo 才退出
 4. 新版本（在 _update 里运行，apply_update）等旧的 Evo 完全退出，把程序文件夹里要换的东西挪进 _old_version/，
@@ -75,6 +79,10 @@ UNLOCK_WAIT = 30  # 秒：旧的 Evo 刚退出时文件可能还被占着几秒�
 FULL_SIZE_GUESS = 120 * 2**20  # 字节：Mirror酱 的增量包不知道完整的有多大，查硬盘空间时按这么大的完整安装包算
 CLEANUP_DELAY = 60  # 秒：Evo 启动后等这么久再删装过的版本（安装程序要先退出）
 RESULT_KEY = "update_result"  # app_settings：上次一键更新的结果，窗口顶部显示一次
+KEPT_PREFIX = "kept-"  # _update 里留着的、核对过的安装包（解压没成时留下，见开头第 2 步）
+# 解压时文件被占着（PermissionError）给玩家看的原因（2026-12-02 反馈版 #76：以前只说"写入文件失败（拒绝访问。）"，看不出原因）
+LOCKED_TEXT = ("新版本下载好了，但解压出来的文件被别的程序占着（多半是杀毒软件在检查新文件）。等一会儿再点重试，"
+               "不用重新下载；还不行就把 Evo 所在的文件夹加进杀毒软件的信任，或者去官网下载")
 
 
 class UpdateError(Exception):
@@ -384,9 +392,9 @@ def _download(version, info, task):
             except update_patch.Unusable as e:
                 _log(f"补丁包用不了（{e}），改下完整的安装包")
                 _set_job(task, phase="downloading", done=0, total=info["size"], mirror=False)
-        _get(info, part, f"{version} 的安装包", task)
+        _get(info, part, f"{version} 的安装包", task, version)
         _set_job(task, phase="extracting")
-        extract(part, UPDATE_DIR / version, version)
+        _unpack(lambda: extract(part, UPDATE_DIR / version, version), part, info, version)
         _end_job(task)
     except _Cancelled:
         _log("下载取消了")
@@ -402,8 +410,13 @@ def _download(version, info, task):
         patch_part.unlink(missing_ok=True)
 
 
-def _get(info, path, what, task):
-    """用各条线路（info 的 mirrors 和 url）把这个文件下载到 path，核对大小和 SHA-256。"""
+def _get(info, path, what, task, version):
+    """用各条线路（info 的 mirrors 和 url）把这个文件下载到 path，核对大小和 SHA-256。
+    上次下载好了、只是没解压成（_update 里有留着的那份）：核对一遍直接拿来用，不再下载。"""
+    if _reuse_kept(info, path, version):
+        _set_job(task, done=info["size"])
+        _log(f"{what}上次已经下载好了（只是没解压成），这次直接用，不再重新下载")
+        return
     started = time.monotonic()
     urls = [*info.get("mirrors", []), info["url"]]  # 先国内线路（COS），再 dl.evotracker.cn
     _log(f"开始下载 {what}（{_size_text(info['size'])}），线路：{'、'.join(map(_host, urls))}")
@@ -416,38 +429,91 @@ def _get(info, path, what, task):
     _log(f"{what}下载好了，用时 {seconds:.0f} 秒（平均 {_speed_text(info['size'] / seconds)}）")
 
 
+def _kept_path(info, version):
+    """解压没成时留着的那份安装包放在哪：按版本号和 SHA-256 起名，不会拿错。"""
+    return UPDATE_DIR / f"{KEPT_PREFIX}{version}-{info['sha256'][:16]}.zip"
+
+
+def _reuse_kept(info, path, version):
+    """有留着的那份、大小和 SHA-256 都对：挪成 path（这次的下载文件）返回 True。对不上就删掉；挪不动就照常下载。"""
+    kept = _kept_path(info, version)
+    if not kept.is_file():
+        return False
+    try:
+        if kept.stat().st_size == info["size"] and _sha256(kept) == info["sha256"]:
+            os.replace(kept, path)
+            return True
+        kept.unlink()
+        _log(f"留着的 {kept.name} 对不上，删掉、重新下载")
+    except OSError as e:
+        _log(f"留着的 {kept.name} 用不了（{_short(e)}），重新下载")
+    return False
+
+
+def _sha256(path):
+    digest = hashlib.sha256()
+    with open(path, "rb") as f:
+        for block in iter(lambda: f.read(CHUNK * 4), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def _unpack(build, part, info, version):
+    """解压 / 拼出新版本（build()）。写文件时出错：留着下载好、核对过的包（part），玩家点"重试"只重新解压；
+    被占着（多半是杀毒软件在检查刚解压的文件）时给玩家看的原因写清楚（LOCKED_TEXT）。"""
+    try:
+        return build()
+    except OSError as e:
+        _log(f"解压没成：{_short(e)}")
+        kept = _kept_path(info, version)
+        try:
+            os.replace(part, kept)
+            _log(f"下载好的包留着（{kept.name}），重试时不用重新下载")
+        except OSError as keep_error:
+            _log(f"下载好的包没能留下（{_short(keep_error)}），重试时要重新下载")
+        if isinstance(e, PermissionError):
+            raise UpdateError(LOCKED_TEXT) from e
+        raise
+
+
 def _patch_update(version, patch, path, full_size, task):
     """用补丁包更新：下载、核对，照补丁包里的清单拼出完整的新版本（_update/<版本号>/Evo/），写 ready.json。
     补丁包用不了（服务器上没有、本机的文件对不上……）时抛出 update_patch.Unusable，什么也不留。"""
     _log(f"有从 {APP_VERSION} 升上来的补丁包，只下载变了的文件（完整的安装包是 {_size_text(full_size)}）")
     try:
-        _get(patch, path, f"{version} 的补丁包", task)
+        _get(patch, path, f"{version} 的补丁包", task, version)
     except urllib.error.HTTPError as e:
         if 400 <= e.code < 500:
             raise update_patch.Unusable(f"服务器上没有（HTTP {e.code}）") from e
         raise
     _set_job(task, phase="extracting")
-    took, copied = _stage(version, lambda tmp: update_patch.apply(path, EXE_DIR, tmp, APP_VERSION, version))
+    took, copied = _unpack(lambda: _stage(version, lambda folder: update_patch.apply(path, EXE_DIR, folder, APP_VERSION,
+                                                                                     version)), path, patch, version)
     _log(f"用补丁包拼好了 {version}：补丁包里的 {took} 个文件，加上现在的程序里没变的 {copied} 个，都核对过")
 
 
 def _stage(version, build):
-    """拼出新版本：build(tmp) 把它写进 _update/<版本号>.tmp/Evo/，确认有 Evo.exe 和 _internal，写 ready.json，
-    再改名成 _update/<版本号>/。出错删掉拼了一半的。返回 build 的结果。"""
+    """拼出新版本：build(folder) 把它直接写进 _update/<版本号>/Evo/，确认有 Evo.exe 和 _internal，最后写 ready.json
+    （不先写进 .tmp 再改名，见开头第 2 步）。出错删掉拼了一半的。返回 build 的结果。"""
     target = UPDATE_DIR / version
-    tmp = target.with_name(target.name + ".tmp")
-    for folder in (tmp, target):
-        shutil.rmtree(folder, ignore_errors=True)
+    _clear_staging(target)
     try:
-        result = build(tmp)
-        if not (tmp / "Evo" / "Evo.exe").is_file() or not (tmp / "Evo" / "_internal").is_dir():
+        result = build(target)
+        if not (target / "Evo" / "Evo.exe").is_file() or not (target / "Evo" / "_internal").is_dir():
             raise update_patch.Unusable("拼出来的新版本里没有 Evo.exe 或 _internal")
-        _write_json(tmp / "ready.json", {"version": version})
-        tmp.rename(target)
+        _write_json(target / "ready.json", {"version": version})
     except BaseException:
-        shutil.rmtree(tmp, ignore_errors=True)
+        shutil.rmtree(target, ignore_errors=True)
         raise
     return result
+
+
+def _clear_staging(target):
+    """解压 / 拼新版本之前：删掉上次没弄完的（0.8.0 及以前还会留下 <版本号>.tmp）。
+    先删 ready.json：删不掉就停下（不然没解压完的也会被当成"已下载好"），别的删不掉的（被占着）留着，解压时盖掉。"""
+    (target / "ready.json").unlink(missing_ok=True)
+    for folder in (target.with_name(target.name + ".tmp"), target):
+        shutil.rmtree(folder, ignore_errors=True)
 
 
 # ---------- 国内渠道（Mirror酱） ----------
@@ -472,11 +538,13 @@ def _mirror_download(version, key, task):
             _mirror_get(package, part, version, task)
         _set_job(task, phase="extracting")
         if package["update_type"] == "incremental":
-            took, copied = _stage(version, lambda tmp: update_patch.compose(part, EXE_DIR, tmp, version))
+            took, copied = _unpack(lambda: _stage(version, lambda folder: update_patch.compose(part, EXE_DIR, folder,
+                                                                                              version)),
+                                   part, package, version)
             _log(f"用 Mirror酱 的增量包拼好了 {version}：增量包里的 {took} 个文件，加上现在的程序里没变的 {copied} 个，"
                  "都照文件清单核对过")
         else:
-            extract(part, UPDATE_DIR / version, version)
+            _unpack(lambda: extract(part, UPDATE_DIR / version, version), part, package, version)
         _end_job(task)
     except _Cancelled:
         _log("下载取消了")
@@ -514,7 +582,7 @@ def _mirror_package(version, key):
 def _mirror_get(package, part, version, task):
     _set_job(task, done=0, total=package["size"])
     kind = "增量包" if package["update_type"] == "incremental" else "安装包"
-    _get({**package, "mirrors": []}, part, f"{version} 的{kind}（Mirror酱）", task)
+    _get({**package, "mirrors": []}, part, f"{version} 的{kind}（Mirror酱）", task, version)
 
 
 class _Part:
@@ -674,23 +742,21 @@ def check_folder(size, folder=None):
 
 def extract(zip_path, target, version):
     """解压到 target（里面是 Evo/ 文件夹），确认有 Evo.exe 和 _internal，最后写 ready.json。
-    先解压到 target.tmp，全部成功再改名，所以 target 要么完整、要么没有。"""
-    tmp = target.with_name(target.name + ".tmp")
-    for folder in (tmp, target):
-        shutil.rmtree(folder, ignore_errors=True)
+    直接解压到 target（不先解压到 target.tmp 再改名，见开头第 2 步）：Evo 只认有 ready.json 的（staged），
+    所以 target 要么完整、要么不算数；出错就删掉解压了一半的。"""
+    _clear_staging(target)
     try:
         with zipfile.ZipFile(zip_path) as z:
             for name in z.namelist():
                 parts = PurePosixPath(name).parts
                 if not parts or parts[0] != "Evo" or ".." in parts or "\\" in name or ":" in name:
                     raise UpdateError("安装包里的文件位置不对，已经停下")
-            z.extractall(tmp)
-        if not (tmp / "Evo" / "Evo.exe").is_file() or not (tmp / "Evo" / "_internal").is_dir():
+            z.extractall(target)
+        if not (target / "Evo" / "Evo.exe").is_file() or not (target / "Evo" / "_internal").is_dir():
             raise UpdateError("安装包里没有 Evo.exe，已经停下")
-        _write_json(tmp / "ready.json", {"version": version})
-        tmp.rename(target)
+        _write_json(target / "ready.json", {"version": version})
     except BaseException:
-        shutil.rmtree(tmp, ignore_errors=True)
+        shutil.rmtree(target, ignore_errors=True)
         raise
 
 
@@ -942,13 +1008,19 @@ def after_start(log):
 
 
 def cleanup():
-    """删掉 _update 里装过的（不比现在新的）版本，和换下来的旧版本。删不掉的（还被占用）下次启动再删。"""
+    """删掉 _update 里装过的（不比现在新的）版本、给它们留着的安装包（kept-<版本号>-….zip）、0.8.0 及以前留下的
+    <版本号>.tmp，和换下来的旧版本。删不掉的（还被占用）下次启动再删。"""
     current = version_tuple(APP_VERSION)
     if UPDATE_DIR.is_dir():
         for p in UPDATE_DIR.iterdir():
-            v = version_tuple(p.name)
-            if p.is_dir() and v is not None and v <= current:
+            name = p.name.removesuffix(".tmp") if p.is_dir() else p.name.removeprefix(KEPT_PREFIX).split("-")[0]
+            v = version_tuple(name)
+            if v is None or v > current:
+                continue
+            if p.is_dir():
                 shutil.rmtree(p, ignore_errors=True)
+            elif p.name.startswith(KEPT_PREFIX) and p.suffix == ".zip":
+                p.unlink(missing_ok=True)
         try:
             UPDATE_DIR.rmdir()  # 空了就删掉
         except OSError:

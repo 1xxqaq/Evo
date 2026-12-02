@@ -121,6 +121,31 @@
   </form>
 </div>
 {% endfor %}
+{% if ask_old_data %}
+{# 新的 Evo 用的是还没有战绩的数据文件夹、这台电脑上找到了以前的战绩（old_data.py，2026-12-02 反馈版 #63）：
+   比别的提问都先问；"接着用"和设置页"改用那份数据"一样（Evo 重新打开）。Apex 开着时不能改：主按钮不能点，写原因 #}
+<section class="card ask-card" aria-labelledby="h-ask-old-data">
+  <div class="ask-text">
+    <h2 id="h-ask-old-data">找到了你以前的战绩，要接着用吗？</h2>
+    <p class="setting-desc">现在这个 Evo 用的数据文件夹里还没有战绩。在 <span class="move-path">{{ ask_old_data.path }}</span> 找到了以前的战绩：<span class="num">{{ ask_old_data.games }}</span> 局{% if ask_old_data.last %}，最近一局 <span class="num">{{ ask_old_data.last }}</span>{% endif %}。接着用的话 Evo 会重新打开一下，以后都记在那里；现在这个空的数据文件夹留着，不用可以自己删。</p>
+    {% if ask_old_data.blocked %}<span class="update-hint" id="old-data-blocked">{{ ask_old_data.blocked }}</span>{% endif %}
+  </div>
+  <div class="ask-actions">
+    <form method="post" action="{{ url_for('old_data_answer') }}">
+      <input type="hidden" name="token" value="{{ token }}">
+      <input type="hidden" name="use" value="1">
+      <input type="hidden" name="next" value="{{ request.full_path }}">
+      <button type="submit" class="btn btn-primary"{% if ask_old_data.blocked %} disabled aria-describedby="old-data-blocked"{% endif %}>接着用以前的战绩</button>
+    </form>
+    <form method="post" action="{{ url_for('old_data_answer') }}">
+      <input type="hidden" name="token" value="{{ token }}">
+      <input type="hidden" name="use" value="0">
+      <input type="hidden" name="next" value="{{ request.full_path }}">
+      <button type="submit" class="btn">不用了</button>
+    </form>
+  </div>
+</section>
+{% endif %}
 {% if ask_update %}
 {# 第一次打开时问一次：要不要自动检查新版本（和公告共用这个开关，notice_check.py） #}
 <section class="card ask-card" aria-labelledby="h-ask-update">
