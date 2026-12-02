@@ -92,7 +92,7 @@ function el(tag, attrs = {}, ...kids) {
     if (v == null || v === false) continue;
     if (k === "class") node.className = v;
     else if (k === "text") node.textContent = v;
-    else if (k === "style") node.setAttribute("style", v);
+    else if (k === "style") Object.assign(node.style, v);  // 用脚本设（_headers 的 CSP 不许写 style="…"，2026-12-02 线上才发现）
     else if (k.startsWith("on")) node.addEventListener(k.slice(2), v);
     else node.setAttribute(k, v === true ? "" : v);
   }
@@ -123,7 +123,7 @@ function store(value) {
 function shot(event, extra = "") {
   const box = el("div", { class: `shot ${extra}`.trim(), "aria-hidden": "true" });
   for (const [x, y, w, h, soft] of (EVENTS[event] || EVENTS.in_match).boxes) {
-    box.append(el("span", { class: `r${soft ? " soft" : ""}`, style: `left:${x}%;top:${y}%;width:${w}%;height:${h}%` }));
+    box.append(el("span", { class: `r${soft ? " soft" : ""}`, style: { left: `${x}%`, top: `${y}%`, width: `${w}%`, height: `${h}%` } }));
   }
   return box;
 }
@@ -214,7 +214,7 @@ function renderCards() {
     el("h3", { text: info.label }),
     shot(event),
     el("p", { class: "ecard-what", text: info.what }),
-    el("div", { class: "meter", "aria-hidden": "true" }, el("span", { style: `width:${Math.min(100, (n / state.levels[2]) * 100)}%` })),
+    el("div", { class: "meter", "aria-hidden": "true" }, el("span", { style: { width: `${Math.min(100, (n / state.levels[2]) * 100)}%` } })),
     el("span", { class: "ecard-foot" }, el("span", {}, "已有 ", el("b", { text: fmt(n) }), " 份"), el("span", { class: "ecard-go" }, "交这一类", icon("arrow")))));
   }));
 }  // 卡片下面原来有一行"急缺（0–4 份）……"的图例，用户 12-02 说不要
