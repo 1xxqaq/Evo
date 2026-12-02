@@ -343,3 +343,6 @@ p, li { text-wrap: pretty; }
 .sm thead th { white-space: pre-line; line-height: 1.25; vertical-align: bottom; }
 .smalls { grid-template-columns: repeat(auto-fill, minmax(380px, 1fr)); }
 @media (max-width: 880px) { .smalls { grid-template-columns: 1fr; } }
+
+/* 自由上传那一句（用户 12-02 写的）：比别的说明显眼 */
+.lead-strong { color: var(--fg); font-size: 17px; font-weight: 700; }
