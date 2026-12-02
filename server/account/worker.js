@@ -38,7 +38,16 @@ const MAX_JSON = 4096;
 const TOUCH_MS = 12 * 3600 * 1000;   // 登录钥匙最多 12 小时记一次"最后用过"（每个请求都写太浪费）
 const DAY_MS = 24 * 3600 * 1000;
 
-const EMAIL = /^[^\s@]{1,64}@[^\s@]{1,190}\.[^\s@.]{2,}$/;
+// 邮箱只收常见的字符（@ 前面：字母、数字、. _ % + -；后面：几段字母数字连字符，最后一段是字母或 xn-- 开头的中文域名）。
+// 2026-12-02 改严的：发出去退信的多了，Cloudflare 的发信信誉变差（2% 以上算有风险），每天的发信额度涨得慢
+const EMAIL = /^[a-z0-9._%+-]{1,64}@(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+(?:[a-z]{2,}|xn--[a-z0-9-]+)$/;
+// 常用邮箱：后缀和它们差一个字（多一个、少一个、错一个，或相邻两个颠倒）的当作写错了，不发信。
+// 上线第一天 13 封退信里至少 5 封是这样：qq.cpm、qq.coom、qq.cim、icoud.com，还有带引号的 qq.com'（上面的字符那条拦）
+const COMMON_DOMAINS = new Set([
+  "qq.com", "foxmail.com", "163.com", "126.com", "yeah.net", "139.com", "189.cn", "sina.com", "sina.cn", "sohu.com",
+  "aliyun.com", "gmail.com", "outlook.com", "hotmail.com", "live.com", "icloud.com", "yahoo.com",
+]);
+const REAL_DOMAINS = new Set(["mail.com", "email.com", "ymail.com"]);  // 和上面差一个字、但确实是别家的邮箱
 const DEVICE = /^[0-9a-f]{32}$/;
 const ACCOUNT = /^[0-9a-f]{32}$/;
 const TOKEN = /^[A-Za-z0-9_-]{43}$/;
@@ -78,10 +87,27 @@ export function newCode() {
   }
 }
 
+// 两个字符串是不是只差一个字：多一个、少一个、错一个，或相邻两个颠倒（一样的不算）
+export function oneEditApart(a, b) {
+  if (a === b || Math.abs(a.length - b.length) > 1) return false;
+  let i = 0;
+  while (i < a.length && i < b.length && a[i] === b[i]) i += 1;
+  if (a.length > b.length) return a.slice(i + 1) === b.slice(i);
+  if (a.length < b.length) return a.slice(i) === b.slice(i + 1);
+  return a.slice(i + 1) === b.slice(i + 1)
+    || (a[i] === b[i + 1] && a[i + 1] === b[i] && a.slice(i + 2) === b.slice(i + 2));
+}
+
+// 发验证码、登录、换邮箱都用这个（四处一样严，发出去的验证码登录时一定对得上）。不收的回 bad_email（0.8.0 显示"邮箱格式不对"）
 export function cleanEmail(value) {
   if (typeof value !== "string") return null;
   const email = value.trim().toLowerCase();
-  return email.length <= 254 && EMAIL.test(email) ? email : null;
+  if (email.length > 254 || !EMAIL.test(email)) return null;
+  const [local, domain] = email.split("@");
+  if (local.startsWith(".") || local.endsWith(".") || local.includes("..")) return null;
+  if (!COMMON_DOMAINS.has(domain) && !REAL_DOMAINS.has(domain)
+      && [...COMMON_DOMAINS].some((common) => oneEditApart(domain, common))) return null;
+  return email;
 }
 
 // 昵称、电脑的名字：连续的空白（含换行）合成一个空格，再去掉控制字符和看不见的字符；太长截掉（按字算，不按字节）

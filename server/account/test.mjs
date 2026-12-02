@@ -5,7 +5,7 @@
 
 import { readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
-import worker, { KEEP_DAYS, MAX_TRIES, SENDS_PER_HOUR, cleanEmail, cleanText, newCode, newToken } from "./worker.js";
+import worker, { KEEP_DAYS, MAX_TRIES, SENDS_PER_HOUR, cleanEmail, cleanText, newCode, newToken, oneEditApart } from "./worker.js";
 
 const schema = readFileSync(new URL("./schema.sql", import.meta.url), "utf-8");
 
@@ -137,6 +137,18 @@ check(/^\d{6}$/.test(newCode()), "验证码是 6 位数字");
 check(/^[A-Za-z0-9_-]{43}$/.test(newToken()), "登录钥匙 43 个字母数字");
 check(cleanEmail("  Foo.Bar@QQ.com ") === "foo.bar@qq.com", "邮箱去空格、转小写");
 check(cleanEmail("foo@bar") === null && cleanEmail("没有艾特") === null && cleanEmail(42) === null, "格式不对的邮箱不收");
+check(["1234@qq.cpm", "1234@qq.coom", "1234@qq.cim", "a@icoud.com", "a@gamil.com", "a@gmai.com", "a@163.con", "a@126.co",
+       "a@qq.cm", "a@outlok.com", "a@hotmial.com", "a@foxmail.con"].every((e) => cleanEmail(e) === null),
+      "常用邮箱的后缀写错一个字（上线第一天退信里的 qq.cpm、qq.coom、qq.cim、icoud.com 等）：不收");
+check(["1234@qq.com'", "a b@qq.com", "\"a\"@qq.com", ".a@qq.com", "a.@qq.com", "a..b@qq.com", "a@qq..com", "a@-qq.com",
+       "a@qq.c0m"].every((e) => cleanEmail(e) === null), "带引号、空格，点的位置不对，后缀里有数字：不收");
+check(["12345@qq.com", "a.b_c-d+e@gmail.com", "x%y@outlook.com", "a@vip.qq.com", "a@vip.163.com", "a@foxmail.com", "a@sina.cn",
+       "a@sina.com", "a@live.cn", "a@hotmail.co.uk", "a@yahoo.co.jp", "a@mail.com", "a@email.com", "a@ymail.com", "a@188.com",
+       "a@zhuxiaole.org", "a@2980.com", "a@88.com", "a@stu.pku.edu.cn", "a@example.xn--fiqs8s", "a@b.com"]
+        .every((e) => cleanEmail(e) === e), "真的邮箱照收（大学、别家邮箱、和常用邮箱差一个字的 mail.com 等）");
+check(oneEditApart("qq.cpm", "qq.com") && oneEditApart("qq.coom", "qq.com") && oneEditApart("gamil.com", "gmail.com")
+      && oneEditApart("icoud.com", "icloud.com") && !oneEditApart("qq.com", "qq.com") && !oneEditApart("126.com", "163.com"),
+      "差一个字：错、多、少、颠倒都算，一样的不算，差两个不算");
 check(cleanText("  黄​指\n导  ", 16) === "黄指 导", "去掉看不见的字符、空白合成一个");
 check(cleanText("一二三四五六七八九十一二三四五六七", 16).length === 16, "太长截到 16 个字");
 
@@ -155,6 +167,11 @@ check(cleanText("一二三四五六七八九十一二三四五六七", 16).lengt
   check(s2 === 429 && r2.error === "too_often" && r2.wait > 0 && r2.wait <= 60, "1 分钟内再要：too_often，告诉还要等几秒");
   const [s3, r3] = await call(env, "POST", "/v1/code", { body: { email: "不对" } });
   check(s3 === 400 && r3.error === "bad_email", "邮箱格式不对：bad_email");
+  const sentBefore = env.EMAIL.sent.length;
+  const [s3b, r3b] = await call(env, "POST", "/v1/code", { body: { email: "12345@qq.cpm" } });
+  check(s3b === 400 && r3b.error === "bad_email" && env.EMAIL.sent.length === sentBefore
+        && env.DB.rows("SELECT * FROM code_sends WHERE email = '12345@qq.cpm'").length === 0,
+        "后缀写错（qq.cpm）：bad_email，不发信、不记发信记录");
   // 1 小时最多 SENDS_PER_HOUR 次：把上一次发送挪到 2 分钟前，模拟隔一会儿再要
   for (let i = 1; i < SENDS_PER_HOUR; i += 1) {
     env.DB.db.prepare("UPDATE codes SET sent_at = sent_at - 120000").run();
