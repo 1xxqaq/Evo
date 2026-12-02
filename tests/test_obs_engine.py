@@ -253,6 +253,88 @@ class FakeEngineRec:
         pass
 
 
+# 反馈版 #71 那台电脑（RTX 4060 Ti）在 Apex 刚启动时探编码器的 OBS 日志：N 卡插件的检测程序 2.5 秒超时，不写原因
+TIMEOUT_LOG = OLD_DRIVER_LOG.replace("outdated_driver", "unknown")
+
+
+def probe_checks(tmp):
+    """探编码器（obs_engine.probe）：结果靠不住（N 卡插件检测超时）时不记住、要用时再探，最多 PROBE_TRIES 次；
+    确定的结果（探到了、驱动太旧）记住，不再启动 OBS。用假的 launch：每启动一次写一份 OBS 日志。"""
+    out = {}
+    real = (obs_engine.launch, obs_engine.quit_obs, obs_engine.write_config)
+    launched = []
+
+    def run(name, texts, calls, fresh=False):
+        """在一个新的 OBS 文件夹里探 calls 次（每次启动 OBS 依次写 texts 里的日志），返回 (每次的结果, 日志, 启动了几次)。"""
+        obs_dir = tmp / f"probe_{name}"
+        logs_dir = obs_engine.config_dir(obs_dir) / "logs"
+        queue, lines, start = list(texts), [], len(launched)
+
+        def fake_launch(folder, pipe=None, game_window=None):
+            logs_dir.mkdir(parents=True, exist_ok=True)
+            n = len(launched)
+            launched.append(n)
+            (logs_dir / f"2026-12-02 13-59-{n:02d}.txt").write_text(queue.pop(0) if queue else texts[-1], encoding="utf-8")
+            return SimpleNamespace(poll=lambda: None, pid=0)
+
+        obs_engine.launch, obs_engine.quit_obs = fake_launch, lambda proc, wait=None: None
+        obs_engine.write_config = lambda folder, plan: None
+        results = [obs_engine.probe(obs_dir, log=lines.append, timeout=5, fresh=fresh) for _ in range(calls)]
+        return results, lines, len(launched) - start
+
+    try:
+        got, lines, n = run("timeout_then_ok", [TIMEOUT_LOG, SAMPLE_LOG], 3)
+        text = "\n".join(lines)
+        out[f"探编码器：第一次 N 卡检测超时（只有 x264）不记住、说开局时再探，第二次探到 N 卡就记住，第三次不再启动 OBS"
+            f"（启动 {n} 次；{lines}）"] = (
+            n == 2 and got[0]["retry"] and got[0]["nvenc"] == "unknown" and "obs_nvenc_h264_tex" not in got[0]["encoders"]
+            and "检测程序超时了" in text and "开局时再探一次" in text
+            and "obs_nvenc_h264_tex" in got[1]["encoders"] and not got[1]["retry"] and got[2] is got[1]
+            and "又探了一次编码器（第 2 次）" in text)
+
+        got, lines, n = run("always_timeout", [TIMEOUT_LOG], 5)
+        out[f"探编码器：一直超时时一次记录最多探 {obs_engine.PROBE_TRIES} 次，之后照最后一次的记住、不再启动 OBS（启动 {n} 次）"] = (
+            n == obs_engine.PROBE_TRIES and [r["retry"] for r in got[:3]] == [True, True, False] and got[4] is got[2]
+            and any(f"已经探了 {obs_engine.PROBE_TRIES} 次" in line for line in lines))
+
+        got, lines, n = run("old_driver", [OLD_DRIVER_LOG], 3)
+        old_text = obs_engine.no_encoder_text(got[0])
+        out[f"探编码器：驱动太旧是确定的，探一次就记住（启动 {n} 次）；录不了的原因写驱动要 570、N 卡插件的原因，不说再探（{old_text}）"] = (
+            n == 1 and not got[0]["retry"] and not obs_engine.unsure(got[0]) and "570.0" in old_text
+            and "N 卡插件：outdated_driver" in old_text and "再探" not in old_text)
+
+        got, lines, n = run("fresh", [TIMEOUT_LOG], 2, fresh=True)
+        out[f"探编码器：设置页重新检测（fresh）每次都探（启动 {n} 次），不说开局时再探（日志它自己写）"] = (
+            n == 2 and not any("开局时再探" in line for line in lines))
+
+        timeout_result = run("unsure_text", [TIMEOUT_LOG], 1)[0][0]
+        unsure_text = obs_engine.no_encoder_text(timeout_result)
+        out[f"录不了的原因：检测超时时写上 N 卡插件的原因和下一局再探（{unsure_text}）"] = (
+            "N 卡插件：unknown，检测程序超时了" in unsure_text and unsure_text.endswith("下一局开局时再探一次")
+            and "obs_x264" in unsure_text)
+        out["结果靠不住的判断：探到显卡编码器的不算；OBS 没启动好、N 卡检测超时 / 崩了算；没有 N 卡、驱动太旧不算"] = (
+            not obs_engine.unsure({"encoders": ["obs_nvenc_h264_tex"], "started": True, "nvenc": "unknown"})
+            and obs_engine.unsure({"encoders": [], "started": False, "nvenc": None})
+            and obs_engine.unsure({"encoders": ["obs_x264"], "started": True, "nvenc": "test_crashed"})
+            and not obs_engine.unsure({"encoders": ["obs_x264"], "started": True, "nvenc": "no_devices"})
+            and not obs_engine.unsure({"encoders": ["obs_x264"], "started": True, "nvenc": "outdated_driver"}))
+
+        rec_dir = tmp / "probe_start_rec"
+        run("start", [TIMEOUT_LOG], 0)  # 只为装好假的 launch（写到 probe_start 的日志文件夹）
+        rec = obs_engine.EmbeddedRecording("ffmpeg.exe", match_recording.options_from({}), rec_dir, log=lambda s: None,
+                                           obs_dir=tmp / "probe_start")
+        try:
+            rec.start()
+            why = "没报错"
+        except recorder.RecordingUnavailable as e:
+            why = str(e)
+        out[f"开录时探到的只有 x264（N 卡检测超时）：录不了，原因里写着 N 卡插件超时、下一局再探（{why}）"] = (
+            "N 卡插件：unknown" in why and "下一局开局时再探一次" in why)
+    finally:
+        obs_engine.launch, obs_engine.quit_obs, obs_engine.write_config = real
+    return out
+
+
 def match_checks(tmp):
     out = {}
     warmed, recovered = [], []
@@ -262,18 +344,46 @@ def match_checks(tmp):
     settings = {"recording_enabled": True}
     real_find = recorder.find_ffmpeg
     recorder.find_ffmpeg = lambda *a, **k: "ffmpeg.exe"
+    now = [1000.0]
+    clock = lambda: now[0]  # noqa: E731
     try:
         t0 = time.time()
         mr = match_recording.MatchRecorder(lambda s: None, settings=lambda: settings, data_dir=tmp, factory=FakeEngineRec,
-                                           engine=engine, find_pid=lambda: 1)
+                                           engine=engine, find_pid=lambda: 1, clock=clock)
+        time.sleep(0.1)
+        mr._warm_up(None, now[0])  # 刚开始记录（看到 Apex 启动）、还没认出大厅：不探
+        early = list(warmed)
+        mr._warm_up("lobby", now[0])  # 第一次认出大厅：在后台探
+        mr._warm_up("lobby", now[0])  # 只探一次
         time.sleep(0.2)
         mr._start(SimpleNamespace(started=1, state="alive", saw_start=True))
         mr._start(SimpleNamespace(started=2, state="alive", saw_start=True))
         for w in mr.workers:
             w.join(5)
+        late_warmed = []
+        late = match_recording.MatchRecorder(lambda s: None, settings=lambda: settings, data_dir=tmp, factory=FakeEngineRec,
+                                             engine=SimpleNamespace(warm_up=lambda log=print: late_warmed.append(now[0])),
+                                             find_pid=lambda: 1, clock=clock)
+        start_at = now[0]
+        now[0] = start_at + match_recording.WARM_UP_SECONDS - 1
+        late._warm_up(None, now[0])  # 一直没认出大厅：开始记录 WARM_UP_SECONDS 秒以后才探
+        now[0] = start_at + match_recording.WARM_UP_SECONDS + 1
+        late._warm_up(None, now[0])
+        time.sleep(0.2)
+        first_warmed = []
+        first = match_recording.MatchRecorder(lambda s: None, settings=lambda: settings, data_dir=tmp, factory=FakeEngineRec,
+                                              engine=SimpleNamespace(warm_up=lambda log=print: first_warmed.append("不该探"),
+                                                                     recover_leftovers=lambda *a, **k: []),
+                                              find_pid=lambda: 1, clock=clock)
+        first._start(SimpleNamespace(started=3, state="alive", saw_start=True))  # 先开录了（开录时自己会探）：后台不再探
+        first._warm_up("lobby", now[0] + 999)
+        for w in first.workers:
+            w.join(5)
+        time.sleep(0.1)
         off = match_recording.MatchRecorder(lambda s: None, settings=lambda: {}, data_dir=tmp, factory=FakeEngineRec,
                                             engine=SimpleNamespace(warm_up=lambda log=print: warmed.append("不该探")),
                                             find_pid=lambda: 1)
+        off._warm_up("lobby", time.monotonic() + 999)
         obs_settings = {"recording_enabled": True, "recording_strategy": "obs"}
         fake_obs = SimpleNamespace(running=lambda: True, find_exe=lambda *a: None, launch=lambda exe: False)
         picked = []
@@ -289,12 +399,17 @@ def match_checks(tmp):
                                                                    recover_leftovers=lambda *a, **k: []))
         mr3._ensure_obs = lambda settings=None: "running"
         mr3._start(SimpleNamespace(started=1, state="alive", saw_start=True))
+        mr3._warm_up("lobby", time.monotonic() + 999)
+        time.sleep(0.1)
     finally:
         recorder.find_ffmpeg = real_find
-    out[f"记录程序：录制策略'Evo'用内置 OBS 录；录像开着时一开始在后台先探编码器（{warmed}），关着不探；第一次开录后收拾上次没录完的、"
-        f"只收拾这一局开录前的（{len(recovered)} 次）；录制策略 OBS 照旧用玩家的 OBS"] = (
-        warmed == [True] and len(FakeEngineRec.made) == 3 and picked == ["obs"] and off.rec is None
+    out[f"记录程序：录制策略'Evo'用内置 OBS 录；录像开着时第一次认出大厅才在后台先探编码器、只探一次（{early} → {warmed}），"
+        f"关着不探；第一次开录后收拾上次没录完的、只收拾这一局开录前的（{len(recovered)} 次）；录制策略 OBS 照旧用玩家的 OBS"] = (
+        early == [] and warmed == [True] and len(FakeEngineRec.made) == 4 and picked == ["obs"] and off.rec is None
         and len(recovered) == 1 and recovered[0] is not None and t0 <= recovered[0] <= time.time())
+    out[f"记录程序：一直没认出大厅时，开始记录 {match_recording.WARM_UP_SECONDS} 秒以后才在后台探（{late_warmed}）；"
+        f"先开录了就不再在后台探（{first_warmed}）（反馈版 #71：不在 Apex 刚启动、显卡正忙时探）"] = (
+        late_warmed == [start_at + match_recording.WARM_UP_SECONDS + 1] and first_warmed == [])
     return out
 
 
@@ -593,6 +708,7 @@ def main():
         tmp = Path(folder).resolve()
         checks = unit_checks(tmp)
         checks.update(pipe_checks())
+        checks.update(probe_checks(tmp))
         checks.update(match_checks(tmp))
         checks.update(lock_checks(tmp))
         checks.update(calm_checks())
