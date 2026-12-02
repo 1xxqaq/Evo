@@ -8,6 +8,8 @@
 - 测试工具：一样换 mss，诊断信息里写着截法和图形设置
 - 截屏卡住时日志里看得出来（2026-11-29）：拿不到新画面时沿用上一张（副本，和以前 dxcam 给的一样），记下次数；
   连续 2 分钟没有新画面写一行（Apex 在不在前台），恢复了再写一行；dxcam 自己的警告写进日志，同一种 1 分钟只写一次
+- 截到全黑时日志里看得出来（2026-12-02）：新画面里全黑的另外数（每 5 分钟的占用、"本次记录"都写）；
+  截到的新画面连续 1 分钟全黑写一行（截法、Apex 在不在前台），又有画面了再写一行
 图形设置全部写在测试用的注册表位置（HKCU\\Software\\Evo-test-gpu），跑完删掉，不碰真正的图形设置。
 
 运行：python tests/test_capture.py
@@ -322,6 +324,66 @@ class StuckCamera(fake_game.FakeCamera):
         return None if new_frame_only and 5 <= self.current < 135 else frame
 
 
+def black_checks():
+    """截到全黑（2026-12-02）：新画面里全黑的另外数；连续 1 分钟全黑写一行，又有画面了再写一行；占用那一行写这一段几张全黑。"""
+    out = {}
+    dark, game = np.zeros((1440, 2560, 3), np.uint8), np.full((1440, 2560, 3), 40, np.uint8)
+    lit = dark.copy()
+    lit[720, 1280] = 255  # 抽样的点（每隔 16 个像素）里有一个亮的
+    out["全黑：每隔 16 个像素抽一个点，最亮的也不到 16 才算；暗一点的游戏画面、只有一个亮点的不算"] = (
+        capture.is_black(dark) and not capture.is_black(game) and not capture.is_black(lit))
+
+    feed = capture.FreshFrames(Frames([dark, game, None, dark]))
+    flags = []
+    for _ in range(4):
+        feed.grab()
+        flags.append((feed.fresh, feed.dark))
+    out[f"新画面里全黑的另外数，沿用上一张的不重复数（{flags}，全黑 {feed.black} 张）"] = (
+        flags == [(True, True), (True, False), (False, False), (True, True)] and feed.black == 2)
+
+    logs = []
+    watch = live_collect.BlackWatch(logs.append, in_front=lambda: True)
+    t0 = datetime(2026, 12, 2, 23, 13, 19)
+    for tick in range(0, 60):
+        watch.update(True, True, tick, t0, "dxcam")
+    early = list(logs)
+    for tick in range(60, 200):
+        watch.update(tick % 2 == 0, True, tick, t0, "dxcam")  # 中间夹着没有新画面的，不打断
+    watch.update(True, False, 200, t0, "dxcam")
+    out[f"截到的新画面连续 1 分钟全黑写一行（只写一次，写着截法、Apex 在前台），又有画面了写一行（{logs}）"] = (
+        early == [] and len(logs) == 2
+        and "⚠ 已经 1 分钟截到的都是全黑的画面（截屏：dxcam）：Apex 在前台，截到的多半不是游戏画面" in logs[0]
+        and "截屏又截到画面了：全黑了 3 分钟以后" in logs[1])
+
+    short, away, unknown = [], [], []
+    watch = live_collect.BlackWatch(short.append, in_front=lambda: True)
+    for tick in range(0, 30):  # 加载、过场的黑屏只有几秒到几十秒
+        watch.update(True, True, tick, t0)
+    watch.update(True, False, 30, t0)
+    for tick in range(31, 100):
+        watch.update(True, True, tick, t0)
+    watch = live_collect.BlackWatch(away.append, in_front=lambda: False)
+    for tick in range(0, 61):
+        watch.update(True, True, tick, t0)
+    watch = live_collect.BlackWatch(unknown.append, in_front=lambda: (_ for _ in ()).throw(OSError("测试")))
+    for tick in range(0, 61):
+        watch.update(True, True, tick, t0)
+    out["黑一会儿（30 秒）又有画面不算，从头再算；不在前台、问不到前台时照样写，说清楚"] = (
+        len(short) == 1 and "已经 1 分钟" in short[0] and len(away) == 1 and "Apex 现在不在前台" in away[0]
+        and len(unknown) == 1 and "没看出 Apex 在不在前台" in unknown[0] and "截屏：" not in unknown[0])
+
+    lines = []
+    usage = live_collect.Usage(lines.append)
+    usage.mark = (live_collect.perf_counter() - 400, live_collect.process_time())
+    usage.tick(10, False, stale=2, label="dxcam", black=5)
+    usage.mark = (live_collect.perf_counter() - 400, live_collect.process_time())
+    usage.tick(20, False, stale=2, label="dxcam", black=5)
+    out[f"每 5 分钟的占用：这一段新画面里有全黑的才写几张（{lines}）"] = (
+        len(lines) == 2 and "这段截了 10 张，新画面 8 张（全黑 5 张）；截屏：dxcam" in lines[0]
+        and "这段截了 10 张，新画面 10 张；截屏：dxcam" in lines[1])
+    return out
+
+
 def stuck_checks(tmp):
     stop = threading.Event()
     camera = StuckCamera(stop)
@@ -336,8 +398,9 @@ def stuck_checks(tmp):
         f"记录程序：截屏卡住 2 分钟写一行、恢复了写一行，dxcam 的警告进日志（{[x for x in logs if 'dxcam' in x or '新画面' in x]}）": (
             "dxcam 警告：Output change/access loss detected" in text
             and "⚠ 已经 2 分钟没截到新画面" in text and "Apex 在前台，多半是截屏卡住了" in text and "截屏恢复了" in text),
-        "\"本次记录\"一行写着几次没有新画面、几次 dxcam 警告；没有新画面时照样交给识别（截屏次数不变），记完不再接 dxcam 的警告": (
-            "本次记录：截屏 138 次（130 次没有新画面，沿用上一张），dxcam 警告 1 次" in text and handlers == []),
+        "\"本次记录\"一行写着几次没有新画面、新画面里几张全黑、几次 dxcam 警告；没有新画面时照样交给识别（截屏次数不变），记完不再接 dxcam 的警告": (
+            "本次记录：截屏 138 次（130 次没有新画面，沿用上一张；新画面里全黑 8 张），dxcam 警告 1 次" in text
+            and handlers == []),
     }
 
 
@@ -369,7 +432,7 @@ def main():
     remove_test_key()
     try:
         checks = {**rules_checks(), **open_checks(), **mss_checks(), **recorder_checks(tmp), **tester_checks(),
-                  **fresh_checks(), **stuck_checks(tmp)}
+                  **fresh_checks(), **black_checks(), **stuck_checks(tmp)}
     finally:
         remove_test_key()
     return report(checks)

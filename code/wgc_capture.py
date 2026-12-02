@@ -53,7 +53,6 @@ B8G8R8A8 = 87  # DirectXPixelFormat_B8G8R8A8UIntNormalized（= DXGI_FORMAT_B8G8R
 POOL_SIZE = 2  # 帧池里几张：取的时候留下最新的一张、空出一格等更新的
 MIN_UPDATE_MS = 100  # 限频：两张之间至少隔多久（Evo 最快 0.3 秒要一张）
 FRESH_WAIT = 0.05  # 帧池里最新的那张可能是上次取完以后的第一张（最多旧一个截屏间隔）：再等这么久看有没有更新的（秒）
-BLACK = 16  # 抽样的点最亮也不到这么亮：算全黑
 DWMWA_EXTENDED_FRAME_BOUNDS = 9
 SETTING_KEY = game_window.CAPTURE_KEY  # 设置页"截屏方式"（数据文件夹的 settings.json；定义在 game_window，面板也读）
 SCREEN, WINDOW = game_window.CAPTURE_SCREEN, game_window.CAPTURE_WINDOW  # 截整个屏幕（dxcam，再不行 mss）、只抓 Apex 的窗口
@@ -579,7 +578,7 @@ class GameCamera:
             except Exception as e:  # noqa: BLE001 显卡重置等：退回截整个屏幕
                 self._failed(f"出错（{type(e).__name__}: {e}）")
             else:
-                if frame is not None and frame[::16, ::16].max() > BLACK:
+                if frame is not None and not capture.is_black(frame):
                     self.last_good, self.front_since = now, None
                 elif self._stuck(now):
                     self._failed(f"已经 {self.NO_FRAME_SECONDS} 秒没截到画面（Apex 一直在前台，可能是独占全屏）",

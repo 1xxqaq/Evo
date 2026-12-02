@@ -5,7 +5,8 @@
 一直拿游戏画面核对，见 game_aspect.py）。
 截屏见 wgc_capture.py（2026-12-02 起：默认截整个主显示器，见 capture.py：dxcam，双显卡的笔记本上先把 Evo 设成「节能」，
 还不行改用 mss；设置页"截屏方式"可以改成只抓 Apex 的窗口，记录中途改了几秒内换过去）。拿不到新画面时沿用上一张，
-连续 2 分钟没有新画面在日志里写一行（截屏卡住了？见 StaleWatch）；dxcam 自己的警告也写进日志；
+连续 2 分钟没有新画面在日志里写一行（截屏卡住了？见 StaleWatch），截到的新画面连续 1 分钟全黑也写一行（见 BlackWatch）；
+dxcam 自己的警告也写进日志；
 对局中很久没看到游戏、Apex 却在前台时写一行并重建截屏对象（截到的不是游戏画面？见 NoGameWatch）。
 每截一张，先判断是哪个画面（见 screens.py：先比外观，几毫秒；像了才用识别引擎读关键字确认，
 停在同一个画面上、关键字那一块没变就不再读），
@@ -88,6 +89,7 @@ LATE_FIELDS = ("placement", "squad_kills")  # 总结页上晚 1–2 秒才滑进
 MODEL_IDLE_SECONDS = 120  # 识别模型闲置这么久就释放
 NO_SCREEN_WARNING_MINUTES = 45  # 这么久一个画面都没认出来，在日志里提醒（可能是游戏更新了界面，参照图过时了）
 STALE_WARNING_MINUTES = 2  # 这么久一张新画面都没截到，在日志里写一行（截屏卡住了，或者切出去了、屏幕没动；见 StaleWatch）
+BLACK_WARNING_SECONDS = 60  # 截到的新画面这么久都是全黑，在日志里写一行（截到的多半不是游戏；见 BlackWatch）
 NO_GAME_MINUTES = 3  # 对局中这么久没看到游戏、Apex 却在前台：截到的多半不是游戏画面（见 NoGameWatch）
 NO_GAME_ASK_SECONDS = 30  # 那时最多每隔这么久问一次 Apex 在不在前台（问一次要列一遍进程）
 USAGE_EVERY_SECONDS = 300  # 每隔这么久在日志里写一行 CPU、内存占用
@@ -459,6 +461,44 @@ class StaleWatch:
         self.log(f"[{now:%H:%M:%S}] ⚠ 已经 {STALE_WARNING_MINUTES} 分钟没截到新画面，{old}：{why}")
 
 
+class BlackWatch:
+    """截到的新画面连续 BLACK_WARNING_SECONDS 秒都是全黑时在日志里写一行，又截到有东西的画面再写一行（2026-12-02 用户要的）。
+    以前全黑的画面照样算"新画面"：反馈版 #90、#74 和 2FEPU3 截整个屏幕时一直有新画面，却一个画面都认不出，日志里看不出
+    截到的是不是黑屏。只看新画面（沿用上一张的不算，那是 StaleWatch 管的）。写的时候问一句 Apex 在不在前台。
+    游戏自己的黑屏（加载、过场）只有几秒，1 分钟不会误报。in_front：game_window.game_in_front（测试换成假的）。"""
+
+    def __init__(self, log, in_front=None):
+        self.log = log
+        self.in_front = in_front or game_window.game_in_front
+        self.since = None  # 从这一刻起截到的新画面一直是全黑（time.monotonic()）
+        self.warned = False
+
+    def update(self, fresh, dark, tick, now, label=""):
+        """每截一张调用一次。fresh、dark：capture.FreshFrames 的（这张是不是新画面、新画面是不是全黑）；
+        tick：time.monotonic()；now：datetime；label：现在的截法（写进日志）。"""
+        if not fresh:
+            return
+        if not dark:
+            if self.warned:
+                self.log(f"[{now:%H:%M:%S}] 截屏又截到画面了：全黑了 {(tick - self.since) / 60:.0f} 分钟以后")
+            self.since, self.warned = None, False
+            return
+        if self.since is None:
+            self.since = tick
+        if self.warned or tick - self.since < BLACK_WARNING_SECONDS:
+            return
+        self.warned = True
+        try:
+            front = self.in_front()
+        except OSError:
+            front = None
+        why = {True: "Apex 在前台，截到的多半不是游戏画面",
+               False: "Apex 现在不在前台（锁屏、切到全黑的窗口时也会这样）",
+               None: "没看出 Apex 在不在前台"}[front]
+        how = f"（截屏：{label}）" if label else ""
+        self.log(f"[{now:%H:%M:%S}] ⚠ 已经 {BLACK_WARNING_SECONDS // 60} 分钟截到的都是全黑的画面{how}：{why}")
+
+
 class NoGameWatch:
     """对局中很久没看到游戏（没认出自己的界面、观战，也没认出任何画面），Apex 却在前台：截到的多半不是游戏画面
     （2026-11-30 日志 2FEPU3：dxcam 一次访问丢失以后，新画面照样有、却再也不是能认的游戏画面，Evo 卡在"对局中"82 分钟，
@@ -770,20 +810,22 @@ class Usage:
     def __init__(self, log):
         self.log = log
         self.start = self.mark = (perf_counter(), process_time())
-        self.frames = self.stale = 0  # 上次写的时候截了几张、其中几次没有新画面
+        self.frames = self.stale = self.black = 0  # 上次写的时候截了几张、其中几次没有新画面、新画面里几张全黑
 
-    def tick(self, frames, in_match, stale=0, label=""):
-        """stale：到现在一共几次没有新画面；label：现在的截法。写的是最近这一段的：几张新画面、截法（2026-11-30：
-        日志 2FEPU3 里看不出截到的是不是新画面、是不是游戏）。"""
+    def tick(self, frames, in_match, stale=0, label="", black=0):
+        """stale：到现在一共几次没有新画面；label：现在的截法；black：到现在新画面里一共几张全黑。写的是最近这一段的：
+        几张新画面（其中几张全黑）、截法（2026-11-30：日志 2FEPU3 里看不出截到的是不是新画面、是不是游戏）。"""
         wall, cpu = perf_counter(), process_time()
         if wall - self.mark[0] >= USAGE_EVERY_SECONDS:
             share = (cpu - self.mark[1]) / (wall - self.mark[0]) * 100
             shots, fresh = frames - self.frames, (frames - stale) - (self.frames - self.stale)
+            dark = black - self.black
             self.log(f"[{datetime.now():%H:%M:%S}] 占用：最近 {(wall - self.mark[0]) / 60:.0f} 分钟 CPU 平均 {share:.0f}% 个核，"
                      f"内存 {memory_mb()[0]:.0f} MB（{'对局中，每 0.3 秒一张' if in_match else '每 1 秒一张'}；共截屏 {frames} 次；"
-                     f"这段截了 {shots} 张，新画面 {fresh} 张" + (f"；截屏：{label}" if label else "") + "）")
+                     f"这段截了 {shots} 张，新画面 {fresh} 张" + (f"（全黑 {dark} 张）" if dark else "")
+                     + (f"；截屏：{label}" if label else "") + "）")
             self.mark = (wall, cpu)
-            self.frames, self.stale = frames, stale
+            self.frames, self.stale, self.black = frames, stale, black
 
     def total(self):
         wall, cpu = perf_counter() - self.start[0], process_time() - self.start[1]
@@ -816,6 +858,7 @@ def collect(db_path=storage.DB_PATH, interval=1.0, fast=0.3, summary_timeout=10.
         raise
     feed = capture.FreshFrames(camera)  # 拿不到新画面时沿用上一张，但记下来（StaleWatch 写日志）
     stale = StaleWatch(log)
+    black = BlackWatch(log)
     no_game = NoGameWatch(log)
     usage = Usage(log)
     meter = evo_usage.MatchMeter(usage_root, log, evo_usage.usage_path(db_path))  # 用真的时钟：CPU 占用要按真的时间算
@@ -954,6 +997,7 @@ def collect(db_path=storage.DB_PATH, interval=1.0, fast=0.3, summary_timeout=10.
                 frame = None
             else:
                 stale.update(feed.fresh, tick, datetime.now())  # 很久没截到新画面：写进日志（截屏卡住了？）
+                black.update(feed.fresh, feed.dark, tick, datetime.now(), camera.label)  # 截到的一直是全黑：写进日志
 
             if frame is not None:
                 frames += 1
@@ -994,7 +1038,7 @@ def collect(db_path=storage.DB_PATH, interval=1.0, fast=0.3, summary_timeout=10.
                 if action:
                     camera.reset("对局中很久没看到游戏")
             engine.release_if_idle()
-            usage.tick(frames, in_match.active, feed.stale, camera.label)
+            usage.tick(frames, in_match.active, feed.stale, camera.label, feed.black)
             meter.tick(in_match.active, total())
 
             if status is not None:
@@ -1028,7 +1072,10 @@ def collect(db_path=storage.DB_PATH, interval=1.0, fast=0.3, summary_timeout=10.
         screenshots.prune(run_dir)  # 删掉空的分类文件夹；一张截图都没留下时，这次记录的文件夹也删掉
         saved = total()
         per_call = f"（平均每次 {engine.busy / engine.calls:.2f} 秒）" if engine.calls else ""
-        no_new = f"（{feed.stale} 次没有新画面，沿用上一张）" if feed.stale else ""
+        notes = [f"{feed.stale} 次没有新画面，沿用上一张"] if feed.stale else []
+        if feed.black:
+            notes.append(f"新画面里全黑 {feed.black} 张")
+        no_new = f"（{'；'.join(notes)}）" if notes else ""
         dx_note = f"，dxcam 警告 {dx_warnings.count} 次" if dx_warnings.count else ""
         log(f"本次记录：截屏 {frames} 次{no_new}{dx_note}，{camera.summary()}，其中外观像的 {detector.looked_alike + detector.unchanged} 次"
             f"（{detector.unchanged} 次画面没变，没再读关键字）；识别 {engine.calls} 次{per_call}，"
