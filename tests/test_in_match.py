@@ -496,6 +496,182 @@ def rp_fix_checks():
     }
 
 
+def quit_squad_checks():
+    """队友退出、自己中途退出、掉线重连的局（2026-12-02 用户定的，排查见 docs/识别经验.md"队友退出的局"）。
+    数字照反馈版 #88（日志 MG7WGU）、#31（日志 GDC6BJ）里的几局编的：游戏对这种局免扣 RP（实际 0），右上角显示的是门票分。"""
+    import panel_app
+    from post_match import LEFT_EARLY_NOTE, QUIT_EARLY_NOTE, SHORT_SQUAD_NOTE, SOURCE_XP, in_stats
+    from ranks import score
+
+    t = datetime(2026, 12, 2, 20, 0)
+
+    def at(minutes):
+        return t + timedelta(minutes=minutes)
+
+    def stamp(minutes):
+        return f"{at(minutes):%Y-%m-%d %H:%M:%S}"
+
+    def lobby(conn, minutes, tier, division, progress, log):
+        reading = {"read_at": stamp(minutes), "player_name": "Me", "rank_tier": tier, "rank_division": division,
+                   "rank_progress": progress, "score": score(tier, division, progress)}
+        storage.save_lobby(conn, reading)
+        calibration.calibrate(conn, reading, log.append)
+
+    def hud(start, end_min, end, rp, mates, squads=16, kills=0, damage=0, own_dead=False, weapons=None):
+        return {"started": at(start), "ended": at(end_min), "end": end, "saw_start": True, "own_dead": own_dead,
+                "values": {"squads_left": squads, "kills": kills, "assists": 0, "participation": 0, "damage": damage,
+                           "rp_delta": rp},
+                "mates": [{"slot": f"hud{i + 1}", "name": n, "legend": "探路者"} for i, n in enumerate(mates)],
+                "modes": set(), "legend": "班加罗尔", "weapons": weapons or []}
+
+    def play(conn, log, h, lobby_after=False, elim=None):
+        post = PostMatch(conn, log=log.append)
+        post.player_name = "Me"
+        post.on_match_start({"mode": "ranked", "map": "风暴点", "raw_map": "风暴点"}, h["started"] - timedelta(minutes=2))
+        if elim is not None:
+            post.on_eliminated(elim, 0.99, h["ended"])
+        post.on_hud_final(h)
+        post.finish(returned_to_lobby=lobby_after)
+        return conn.execute("SELECT MAX(match_id) FROM matches").fetchone()[0]
+
+    def game(conn, minutes, rp, source, mates=2, **extra):
+        m = storage.insert_match(conn, {"ended_at": stamp(minutes), "rp_delta": rp, "rp_source": source,
+                                        "mode": "ranked", "player_name": "Me", **extra})
+        storage.save_teammates(conn, m, [{"slot": f"hud{i + 1}", "name": f"M{i}"} for i in range(mates)])
+        return m
+
+    out = {}
+    # #88 编号 42：开局十几秒就退出（对局中只认出 1 名队友），右上角 -65、剩余 16 队；一秒后回大厅，总分没变
+    conn, log = storage.connect(":memory:"), []
+    lobby(conn, 0, "钻石", "IV", 228, log)
+    q = play(conn, log, hud(3, 3.2, "lobby", -65, ["A"]), lobby_after=True)
+    lobby(conn, 3.3, "钻石", "IV", 228, log)
+    row = storage.get_match(conn, q)
+    rows = [(c["delta"]) for c in calibration.adjustments(storage.lobby_readings(conn), storage.all_matches(conn))]
+    out[f"自己开局就退出：右上角的 -65 不用，下一秒的大厅补成 0；名次不记退出时的剩余小队数；没有校准行"
+        f"（{pick(row, 'rp_delta', 'rp_source', 'placement')}，校准行 {rows}）"] = \
+        pick(row, "rp_delta", "rp_source", "placement") == (0, "大厅校准", None) and rows == []
+    out[f"  这局记下了，但标\"开局就退出\"、不算进场次和平均数（{row['review_note']}）"] = \
+        QUIT_EARLY_NOTE in (row["review_note"] or "") and not in_stats(row) and not row["needs_review"]
+    numbers = panel_app.group_numbers(storage.all_matches(conn))
+    out[f"  总览页的统计局数不算它（{numbers['games']}）"] = numbers["games"] == 0
+    out["  日志写为什么不用右上角的 RP"] = any("自己中途回了大厅：右上角的 RP -65 不是最终的" in line for line in log)
+
+    # #88 编号 45：退出前后的大厅之间还有两局经验值页读到的（+162、-17），总分 +145
+    conn, log = storage.connect(":memory:"), []
+    lobby(conn, 0, "钻石", "IV", 228, log)
+    game(conn, 10, 162, SOURCE_XP)
+    game(conn, 20, -17, SOURCE_XP)
+    q = play(conn, log, hud(22, 22.3, "lobby", -65, ["A"], squads=20), lobby_after=True)
+    lobby(conn, 22.4, "钻石", "IV", 373, log)
+    out[f"  前后大厅之间还有两局：照样补成 0（{pick(storage.get_match(conn, q), 'rp_delta', 'rp_source')}）"] = \
+        pick(storage.get_match(conn, q), "rp_delta", "rp_source") == (0, "大厅校准")
+
+    # 中途退出、打出过数据（有击杀、伤害）：RP 照样等大厅，但算一局
+    conn, log = storage.connect(":memory:"), []
+    q = play(conn, log, hud(0, 6, "lobby", -20, ["A", "B"], kills=2, damage=300), lobby_after=True)
+    row = storage.get_match(conn, q)
+    out[f"中途退出、打出过数据：RP 不用右上角的，照样算一局（{pick(row, 'rp_delta', 'kills', 'damage')}）"] = \
+        pick(row, "rp_delta", "kills", "damage") == (None, 2, 300) and LEFT_EARLY_NOTE in row["review_note"] and in_stats(row)
+
+    # #31 编号 1–3：缺一人打完、小队被淘汰（右上角 -43），下一局先成盒（成盒时 +63）、经验值页没读全，再下一局 -14；
+    # 大厅 +49。以前把 -43 当真、把下一局补成 +106；现在两局都空着，校准行 +63
+    conn, log = storage.connect(":memory:"), []
+    lobby(conn, 0, "白金", "IV", 294, log)
+    m1 = play(conn, log, hud(3, 5, "squad_out", -43, ["A"], squads=14, damage=135), elim=14)
+    m2 = play(conn, log, hud(10, 30, "squad_out", 63, ["B", "C"], squads=4, own_dead=True))
+    m3 = play(conn, log, hud(35, 45, "squad_out", -14, ["D", "E"], squads=7))
+    lobby(conn, 46, "白金", "IV", 343, log)
+    got = [pick(storage.get_match(conn, m), "rp_delta", "rp_source") for m in (m1, m2, m3)]
+    rows = [c["delta"] for c in calibration.adjustments(storage.lobby_readings(conn), storage.all_matches(conn))]
+    note1 = storage.get_match(conn, m1)["review_note"] or ""
+    out[f"队伍不满、小队被淘汰、右上角负分：不用右上角的；旁边那局不再被补成 +106，两局都空着、校准行 +63"
+        f"（{got}，校准行 {rows}）"] = got == [(None, None), (None, None), (-14, "对局中")] and rows == [63]
+    out["  这局写明\"队伍不满\"，名次照样用淘汰画面的，算一局"] = \
+        SHORT_SQUAD_NOTE in note1 and storage.get_match(conn, m1)["placement"] == 14 \
+        and in_stats(storage.get_match(conn, m1))
+
+    # 规则：经验值页 +0 照用；队伍不满但右上角是正分照用；满编的负分照用
+    def settled(readings, mates):
+        m = storage.insert_match(conn, {"ended_at": stamp(100), "mode": "ranked", "player_name": "Me"})
+        storage.save_teammates(conn, m, [{"slot": f"hud{i + 1}", "name": f"M{i}"} for i in range(mates)])
+        for source, values in readings.items():
+            storage.save_readings(conn, m, source, values, stamp(100))
+        settle(conn, m, log.append)
+        return storage.get_match(conn, m)
+
+    hud_short = {"rp_delta": -32, "end_screen": "squad_out", "kills": 0, "assists": 0, "damage": 40}
+    row = settled({SOURCE_XP: {"rp_delta": 0, "placement": 16}, SOURCE_HUD: hud_short}, 1)
+    out[f"队伍不满、经验值页 +0：用经验值页的，不写\"队伍不满\"（{pick(row, 'rp_delta', 'rp_source')}）"] = \
+        pick(row, "rp_delta", "rp_source") == (0, "经验值页") and SHORT_SQUAD_NOTE not in (row["review_note"] or "")
+    row = settled({SOURCE_HUD: {**hud_short, "rp_delta": 7}}, 1)
+    out[f"队伍不满、右上角正分：照用（游戏只免扣、不收走赚的分）（{pick(row, 'rp_delta', 'rp_source')}）"] = \
+        pick(row, "rp_delta", "rp_source") == (7, "对局中")
+    row = settled({SOURCE_HUD: {**hud_short, "rp_delta": -43}}, 2)
+    out[f"满编、右上角负分：照用（{pick(row, 'rp_delta', 'rp_source')}）"] = pick(row, "rp_delta", "rp_source") == (-43, "对局中")
+
+    # 以前记错的局：开 Evo 时照新规矩重算（#88 编号 26：+121 经验值页 + 退出 -48，大厅 +121；
+    # #31 编号 1、2：-43 和按它补的 +106）。用户改过 RP 的不动，改过别的项的只清掉 RP
+    conn = storage.connect(":memory:")
+
+    def old_lobby(minutes, tier, division, progress):
+        storage.save_lobby(conn, {"read_at": stamp(minutes), "player_name": "Me", "rank_tier": tier,
+                                  "rank_division": division, "rank_progress": progress,
+                                  "score": score(tier, division, progress)})
+
+    def old_hud(m, **values):
+        storage.save_readings(conn, m, SOURCE_HUD, values, storage.get_match(conn, m)["ended_at"])
+
+    old_lobby(0, "白金", "II", 375)
+    game(conn, 10, 121, SOURCE_XP)
+    o26 = game(conn, 12, -48, "对局中", mates=1, placement=16)
+    old_hud(o26, rp_delta=-48, placement=16, end_screen="lobby", kills=0, assists=0, damage=0)
+    old_lobby(12.1, "白金", "II", 496)
+    o1 = game(conn, 20, -43, "对局中", mates=1, placement=14)
+    old_hud(o1, rp_delta=-43, placement=14, end_screen="squad_out", kills=0, assists=0, damage=135)
+    o2 = game(conn, 30, 106, "大厅校准")
+    storage.save_readings(conn, o2, "大厅校准", {"rp_delta": 106}, stamp(46))
+    o3 = game(conn, 45, -14, "对局中")
+    old_lobby(46, "白金", "II", 545)
+    o4 = game(conn, 50, -65, "对局中", mates=1, edited="rp_delta")
+    old_hud(o4, rp_delta=-65, end_screen="lobby", kills=0, assists=0, damage=0)
+    o5 = game(conn, 55, -65, "对局中", mates=1, edited="map")
+    old_hud(o5, rp_delta=-65, end_screen="lobby", kills=0, assists=0, damage=0)
+    fixed = calibration.fix_rps(conn)
+    got = {k: pick(storage.get_match(conn, m), "rp_delta", "rp_source")
+           for k, m in (("26", o26), ("1", o1), ("2", o2), ("3", o3), ("改过RP", o4), ("改过地图", o5))}
+    want = {"26": (0, "大厅校准"), "1": (None, None), "2": (None, None), "3": (-14, "对局中"),
+            "改过RP": (-65, "对局中"), "改过地图": (None, None)}
+    out[f"以前记错的局：开 Evo 时照新规矩重算；按它凑出来的 +106 也清掉；用户改过 RP 的不动（{got}）"] = got == want
+    out[f"  退出的那局名次清掉、标\"开局就退出\"（{pick(storage.get_match(conn, o26), 'placement')}）"] = \
+        storage.get_match(conn, o26)["placement"] is None and not in_stats(storage.get_match(conn, o26))
+    out[f"  日志每改一局一行（{len(fixed)} 行）"] = len(fixed) >= 4 and any("清掉重补" in line for line in fixed)
+    out["  再跑一次什么都不改"] = calibration.fix_rps(conn) == []
+
+    # 掉线重连（#88 12-01 19:55）：游戏关了时还活着（停止记录），2 分钟后重连回同一局，队友还是那两个 → 合成一局
+    def reconnect(between_lobby=False, mates2=("A", "B")):
+        conn, log = storage.connect(":memory:"), []
+        first = play(conn, log, hud(0, 4.5, "stop", -43, ["A", "B"], squads=14, weapons=[("r301", 0.0, 30.0)]))
+        if between_lobby:
+            storage.save_lobby(conn, {"read_at": stamp(5.5), "player_name": "Me", "rank_tier": "白金", "rank_division": "I",
+                                      "rank_progress": 298, "score": score("白金", "I", 298)})
+        second = play(conn, log, hud(6.5, 10, "eliminated", -38, list(mates2), squads=10,
+                                     weapons=[("car_smg", 0.0, 20.0)]), elim=10)
+        return conn, log, first, second
+
+    conn, log, first, second = reconnect()
+    left = [r["match_id"] for r in storage.all_matches(conn)]
+    holds = [(w["weapon"], w["start_s"]) for w in storage.weapon_holds_of(conn, second)]
+    out[f"掉线重连：前半局合进重连后的这一局（剩下 {left}），武器时长并进来、排在前面（{holds}）"] = \
+        left == [second] and holds[0] == ("r301", 0.0) and holds[1][0] == "car_smg" and holds[1][1] > 30
+    out["  日志写合并了"] = any("掉线（游戏关了）以前的半局" in line for line in log)
+    conn, log, first, second = reconnect(between_lobby=True)
+    out["  中间回过大厅：是新的一局，不合"] = len(storage.all_matches(conn)) == 2
+    conn, log, first, second = reconnect(mates2=("X", "Y"))
+    out["  队友不一样：不合"] = len(storage.all_matches(conn)) == 2
+    return out
+
+
 def lobby_misread_checks():
     """大厅读错的段位（2026-10-22 用户本机连着两张把钻石 I 412 读成了大师 412，截图删了）：
     A. 段位那一栏有两行段位不一样时用徽章下面的罗马数字分（lobby.pick_tier）；B. 前后一样、夹在中间不一样的删掉
@@ -714,6 +890,7 @@ def main():
         f"  日志：{r['fill_chain_log']}": len(r["fill_chain_log"]) == 3,
         **rank_fill_checks(),
         **rp_fix_checks(),
+        **quit_squad_checks(),
         **lobby_misread_checks(),
         f"那一局结束一周后才回大厅（中间换了赛季）：不补（{r['fill_rank_late']}）": r["fill_rank_late"] == (None, None),
         f"对局中比总结页少（最后一秒没截到）：用总结页的，不标；老板分、RP 用对局中的（{r['hud_less']}）":

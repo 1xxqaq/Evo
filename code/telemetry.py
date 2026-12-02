@@ -73,6 +73,7 @@ import net_route
 import pc_info
 import storage
 from paths import DB_PATH, LOG_DIR
+from post_match import in_stats
 
 DEFAULT_STATS_URL = "https://stats.evotracker.cn"  # 正式地址：只有它连不上时，地图轮换、全体玩家才走国内备用线路（net_route）
 STATS_URL = os.environ.get("EVO_STATS_URL", DEFAULT_STATS_URL).rstrip("/")
@@ -338,6 +339,8 @@ def pending(conn, install, sent, now=None):
                         (since, cutoff)).fetchall()
     out = []
     for row in rows:
+        if not in_stats(row):
+            continue  # 开局就退出、什么数据都没有的局不发（2026-12-02 用户定的：不算平均数，"全体玩家"也不该算它）
         payload = match_payload(conn, row, install)
         digest = _digest(payload)
         if sent.get(payload["k"]) != digest:

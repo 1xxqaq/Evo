@@ -29,7 +29,7 @@ import net_route
 import storage
 import telemetry
 from paths import DB_PATH
-from post_match import COUNTED_KILLS_NOTES
+from post_match import COUNTED_KILLS_NOTES, in_stats
 
 CACHE_PATH = DB_PATH.parent / "global_stats.json"  # {"fetched_at": 下载的时间, "summary": 汇总}；和数据库放在一起，搬数据文件夹时一起搬
 FRESH_HOURS = 24  # 下载过的汇总这么久以内不重新下载（右上角的刷新按钮不管这个）
@@ -167,7 +167,9 @@ def _avg(values):
 
 
 def own_numbers(rows):
-    """自己一组局的场均数字（和服务器一样不算待确认的局；击杀来自经验值页的局不算场均击杀，同总览页）。"""
+    """自己一组局的场均数字（和服务器一样不算待确认的局；击杀来自经验值页的局不算场均击杀，同总览页；
+    开局就退出的局不算，匿名统计也不发它，见 post_match.in_stats）。"""
+    rows = [r for r in rows if in_stats(r)]
     ok = [r for r in rows if not r["needs_review"]]
     places = [r["placement"] for r in ok if r["placement"] is not None]
     kills = [r["kills"] for r in ok if r["kills"] is not None

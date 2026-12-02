@@ -68,7 +68,7 @@ try:  # 账户页"微信小程序"一块（2026-12-01 以前在设置页）。�
 except ImportError:
     panel_cloud = None
 from paths import CAPTURES_DIR, CONFIG_DIR, PANEL_DIR, data_absolute
-from post_match import COUNTED_KILLS_NOTES, NO_SUMMARY_NOTES
+from post_match import COUNTED_KILLS_NOTES, NO_SUMMARY_NOTES, in_stats
 
 # 面板文件的类型写死：Flask 按 Windows 注册表判断文件类型，有的软件会把 .css 改成 text/plain，
 # WebView2 和浏览器就不用这个样式表，面板只剩一堆没排好的文字
@@ -716,7 +716,9 @@ def rp_chart(rows, lobby=(), extra=None):
 
 
 def group_numbers(rows):
-    """一组对局的场均数字（总览页的统计数字、数据页的表格共用）。读不到的项不算进去；一局都没有时写"—"。"""
+    """一组对局的场均数字（总览页的统计数字、数据页的表格共用）。读不到的项不算进去；一局都没有时写"—"。
+    开局就退出、什么数据都没有的局不算（post_match.in_stats，2026-12-02 用户定的）。"""
+    rows = [r for r in rows if in_stats(r)]
     placements = [r["placement"] for r in rows if r["placement"] is not None]
     # 击杀来自经验值页的局（没有总结页，也没读到对局中右上角），击杀是"计分次数"（可能比实际少），不算进场均击杀
     kills = [r["kills"] for r in rows if r["kills"] is not None
@@ -762,10 +764,10 @@ def rp_sum(rows):
 
 
 def legend_bars(rows, top=3):
-    """传奇表现：用得最多的几个传奇，每个一条横条，按名次分段上色。没有传奇数据返回 None。"""
+    """传奇表现：用得最多的几个传奇，每个一条横条，按名次分段上色。没有传奇数据返回 None。开局就退出的局不算（in_stats）。"""
     groups = {}
     for r in rows:
-        if r["legend"]:
+        if r["legend"] and in_stats(r):
             groups.setdefault(r["legend"], []).append(r)
     if not groups:
         return None
@@ -1126,8 +1128,8 @@ def share_match_card(row, mates, player):
 
 
 def share_today_card(rows, lobby, player):
-    """今日战绩卡片：今天打了几局、每局的名次、加起来的击杀和伤害、RP 一共涨了多少、现在的段位。"""
-    today = today_matches(rows)
+    """今日战绩卡片：今天打了几局、每局的名次、加起来的击杀和伤害、RP 一共涨了多少、现在的段位。开局就退出的局不算（in_stats）。"""
+    today = [r for r in today_matches(rows) if in_stats(r)]
     start = day_start(datetime.now())
     places = [r["placement"] for r in today if r["placement"] is not None]
     kills = [r["kills"] for r in today if r["kills"] is not None]
@@ -1238,7 +1240,7 @@ def overview():
         chart=rp_chart(in_range, rank_lobby, None if range_key == "last" else predator_line.chart_line(predator)),
         range_rp=rp_sum(in_range),
         today_rp=rp_sum(today),
-        today_games=len(today),
+        today_games=sum(1 for r in today if in_stats(r)),  # 开局就退出的局不算局数（2026-12-02）
         stats=stat_cards(in_range),
         recent=[view(r) for r in reversed(in_range[-5:])],
         legends=legend_bars(in_range),
@@ -1427,7 +1429,7 @@ def stats(part=None):
     range_key = choose_range(request.args)
     mode_key = choose_mode(request.args)
     names = account_view()["names"]
-    rows = storage.all_matches(db(), names)
+    rows = [r for r in storage.all_matches(db(), names) if in_stats(r)]  # 开局就退出的局不算（2026-12-02）
     in_range, rank_rows = mode_scope(rows, range_key, mode_key)
     rank_lobby = range_scope(rows, storage.lobby_readings(db(), names), range_key)[2] \
         if mode_key in (None, "ranked") else []

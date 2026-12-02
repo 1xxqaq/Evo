@@ -47,7 +47,7 @@ import modes
 import ranks
 import seasons
 import storage
-from post_match import SOURCE_LOBBY, _split_notes, settle
+from post_match import SOURCE_LOBBY, _split_notes, recheck_hud_rps, settle
 
 RP_RANGE = (-200, 600)  # 补出来的 RP 不在这个范围里，说明中间还有别的变化（掉线惩罚、赛季重置……），不补
 OLD_NOTE = "大厅校准："  # 以前对不上时写进各局备注的开头（见 clear_old_flags）
@@ -217,8 +217,14 @@ def drop_misreads(conn, name=None):
 
 def fix_rps(conn, name=None):
     """每一小段（两个参照点之间）只缺一局 RP 时，用前后的总分推出它：补上没有 RP 的局，以前按两次大厅之差补的不一样时改过来。
-    name：只看这个玩家名的（回大厅时）；None = 所有账号（补以前的局）。返回日志，每改一局一行。"""
+    name：只看这个玩家名的（回大厅时）；None = 所有账号（补以前的局）。返回日志，每改一局一行。
+    补以前的局时，先把以前按对局中右上角记、现在的规矩不信的 RP 清掉（自己中途退出、队伍不满的局，见 post_match.recheck_hud_rps），
+    同一段里大厅校准拿它凑出来的 RP 也清掉（_clear_window_fills），再一起补。"""
     out = []
+    if name is None:
+        rechecked = recheck_hud_rps(conn)
+        out += [line for _, line in rechecked]
+        out += _clear_window_fills(conn, [m for m, _ in rechecked])
     for a, gap, b in _all_segments(conn, name):
         got = _missing_rp(a, gap, b)
         if got is None:
@@ -240,6 +246,31 @@ def fix_rps(conn, name=None):
         else:
             out.append(f"编号 {row['match_id']} 的 RP 按前后的段位改成 {rp:+d}（以前按两次大厅之差补的是 "
                        f"{row['rp_delta']:+d}，差的部分在这一段以外的局上）")
+    return out
+
+
+def _clear_window_fills(conn, ids):
+    """ids 这几局以前按右上角记的 RP 刚清掉（recheck_hud_rps）：同一段（前后两次大厅之间、同一个玩家名）里大厅校准补出来的 RP
+    是拿那个数凑出来的（2026-12-01 反馈版 #31：右上角 -43 实际免扣了，旁边那局被补成 +106，实际 +63），也清掉，交给 fix_rps 重补。
+    用户改过 RP 的不动。返回日志。"""
+    lobby = [r for r in storage.lobby_readings(conn) if r["score"] is not None]
+    out, done = [], set()
+    for match_id in ids:
+        row = storage.get_match(conn, match_id)
+        if row is None or not row["ended_at"]:
+            continue
+        mine = [r["read_at"] for r in lobby if _same_player(r["player_name"], row["player_name"])]
+        before = max((t for t in mine if t < row["ended_at"]), default="")
+        after = min((t for t in mine if t >= row["ended_at"]), default="9999")
+        for m in conn.execute("SELECT * FROM matches WHERE rp_source = ? AND ended_at > ? AND ended_at <= ? "
+                              "ORDER BY ended_at", (SOURCE_LOBBY, before, after)).fetchall():
+            if m["match_id"] in done or "rp_delta" in _edited(m) or not _same_player(m["player_name"], row["player_name"]):
+                continue
+            conn.execute("DELETE FROM readings WHERE match_id = ? AND field = 'rp_delta' AND source = ?",
+                         (m["match_id"], SOURCE_LOBBY))
+            storage.update_match(conn, m["match_id"], {"rp_delta": None, "rp_source": None})  # 一起提交
+            done.add(m["match_id"])
+            out.append(f"编号 {m['match_id']} 的 RP {m['rp_delta']:+d} 是大厅校准拿编号 {match_id} 以前的数凑出来的，清掉重补")
     return out
 
 

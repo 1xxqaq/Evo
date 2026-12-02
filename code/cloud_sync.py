@@ -43,7 +43,7 @@ import ranks
 import storage
 import telemetry
 from paths import DB_PATH
-from post_match import COUNTED_KILLS_NOTES, NO_SUMMARY_NOTES
+from post_match import COUNTED_KILLS_NOTES, NO_SUMMARY_NOTES, in_stats
 
 # 微信云开发的环境：2026-10-27 起是合作者的小程序「派圈助手」的环境（同那个仓库 miniprogram/app.js 的 CLOUD_ENV）；
 # 之前我们自己的 EVO Tracker 用的是 evo-tracker-d9gxbsamvb3e3b063（已搁置）
@@ -220,11 +220,13 @@ def pending(conn, sent):
     first_match, first_reading = (0, 0) if old else (start.get("match") or 0, start.get("reading") or 0)
     matches = []
     for row in conn.execute("SELECT * FROM matches WHERE match_id > ? ORDER BY match_id", (first_match,)):
+        if not in_stats(row):
+            continue  # 开局就退出、什么数据都没有的局不传（2026-12-02 用户定的：不算平均数；以前传过的下面当作删掉了）
         payload = match_payload(conn, row)
         digest = _digest(payload)
         if sent["m"].get(str(row["match_id"])) != digest:
             matches.append((str(row["match_id"]), digest, payload))
-    all_ids = {str(r[0]) for r in conn.execute("SELECT match_id FROM matches")}
+    all_ids = {str(r["match_id"]) for r in conn.execute("SELECT match_id, review_note FROM matches") if in_stats(r)}
     deleted = [int(k) for k in sent["m"] if k not in all_ids]
     lobby = []
     for row in conn.execute("SELECT * FROM lobby_readings WHERE reading_id > ? ORDER BY reading_id", (first_reading,)):
