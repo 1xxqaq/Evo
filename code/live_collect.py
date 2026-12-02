@@ -58,6 +58,7 @@ import capture
 import evo_usage
 import game_window
 import match_recording
+import pool_capture
 import modes
 import game_lang
 import ranks
@@ -841,8 +842,9 @@ def collect(db_path=storage.DB_PATH, interval=1.0, fast=0.3, summary_timeout=10.
 
     def round_end():
         """一局彻底结束（下一局开局、回到大厅，或停止记录）：先看一眼"保留全部截图"开关（设置页改了，从下一局开始生效），
-        再删掉这次记录里不需要的截图（只留"待确认"的局要用的）。开着时什么都不删。"""
+        再删掉这次记录里不需要的截图（只留"待确认"的局要用的）。开着时什么都不删。素材池记下这一局的编号、存右上角最后一块。"""
         nonlocal keep
+        pool.round_end()
         if keep_now() != keep:
             keep = other.keep_all = not keep
             if keep:
@@ -886,6 +888,9 @@ def collect(db_path=storage.DB_PATH, interval=1.0, fast=0.3, summary_timeout=10.
     lobby = LobbyWatcher(LobbyReader(engine, load_config("lobby.json", lang)), post, conn, log)
     seasons = SeasonWatcher(engine, conn, post, log, lang=lang)  # 录入历史赛季数据（设置页的按钮）
     recording = match_recording.MatchRecorder(log)  # 录像（设置里打开才录，默认关；见 match_recording.py）
+    # 素材池（侧边栏「帮 Evo 变得更准」开着、登录了 Evo 账户才存，默认关）：对局中每分钟随机一张、击杀数变了、"击倒"那一刻，
+    # 存进 pool_queue/，托盘关了游戏以后传（见 pool_capture.py）
+    pool = pool_capture.PoolCapture(log, conn, rules=load_config("recording.json")["kills"], lang=lambda: detector.lang)
 
     def aspect_sources():
         """看游戏画面认比例时比哪些画面：认定了游戏语言就只比这种语言的；录入模式里加上数据页。"""
@@ -970,6 +975,7 @@ def collect(db_path=storage.DB_PATH, interval=1.0, fast=0.3, summary_timeout=10.
                     summary.catch_up()  # 存总结页时先留着的队友、名字：回到大厅、下一局开局时读，在交对局中的数据之前
                 in_match.update(screen, frame, now)  # 一局结束时先记下；回到大厅、下一局开局时交对局中的数据（先交才收尾）
                 recording.update(screen, in_match, frame)  # 录像：一局开始开录、记事件（含中间那一行的'击倒'）、结束后在后台拼 MP4
+                pool.update(screen, frame, in_match, now)  # 素材池：开关开着时对局中多存几张（压缩、写盘在后台线程）
                 other.update(None if on_summary else screen, frame, now)  # 总结页还没存下时，经验值页先不读
                 lobby.update(screen, frame, now)
                 seasons.update(screen, frame, now, in_match.active)  # 录入模式里：游戏里的数据页
@@ -1010,6 +1016,7 @@ def collect(db_path=storage.DB_PATH, interval=1.0, fast=0.3, summary_timeout=10.
         recording.close()  # 还在录的拼完，等后台拼 MP4 做完
         other.leave()
         post.finish()
+        pool.close()  # 素材池：等后台把对局中的截图写完
         meter.finish(total())
         aspect.reset()
         seasons.stop(now)

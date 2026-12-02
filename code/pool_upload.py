@@ -214,6 +214,25 @@ def match_meta(conn, row, shot):
     return meta
 
 
+MAP_FILE = "matches.json"  # 同 pool_capture.MAP_FILE：记录程序记下的"这一局的随机编号 → 本机编号"
+WAIT_FOR_MATCH = timedelta(days=1)  # 队列里的图等这么久还对不上是哪一局（没写进数据库，比如靶场）：不带答案照传
+
+
+def queue_meta(conn, meta, path, now=None):
+    """队列里一张图传的时候带的信息：对得上是哪一局时，换成和证据截图一样的局编号（同一局串得起来），带上这一局的答案。
+    还对不上、又没等够 WAIT_FOR_MATCH 时返回 None（先不传）。"""
+    try:
+        mapping = json.loads((QUEUE_DIR / MAP_FILE).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        mapping = {}
+    match_id = mapping.get(meta.get("match")) if isinstance(mapping, dict) else None
+    row = conn.execute("SELECT * FROM matches WHERE match_id = ?", (match_id,)).fetchone() if match_id else None
+    if row is None:
+        age = (now or datetime.now()) - datetime.fromtimestamp(path.stat().st_mtime)
+        return meta if age >= WAIT_FOR_MATCH else None
+    return {**meta, "match": match_key(row["match_id"]), "answers": answers(conn, row)}
+
+
 def queued():
     """记录程序放进 QUEUE_DIR 的：[(文件, 信息)]，旧的在前。信息文件坏了的跳过（文件留着，下次再看）。"""
     if not QUEUE_DIR.is_dir():
@@ -309,6 +328,9 @@ def run_once(log=None, stop=None, limit=PER_ROUND, gap=GAP, game_running=game_de
                     _remember(me["id"], "matches", row["match_id"], item_id)
                 else:
                     path, meta = item
+                    meta = queue_meta(conn, meta, path)
+                    if meta is None:  # 还对不上是哪一局：等下一轮（记录程序可能还没把这一局写进数据库）
+                        continue
                     item_id, sha = upload(path, meta)
                     for p in [path, path.with_suffix(".json")]:
                         p.unlink(missing_ok=True)

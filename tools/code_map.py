@@ -40,6 +40,7 @@ SECTIONS = [
         "code/screens.py", "code/summary_page.py", "code/teammates.py", "code/xp_page.py",
         "code/eliminated.py", "code/match_start.py", "code/lobby.py", "code/player_name.py"]),
     ("模型", "对局中", ["code/in_match.py", "code/hud.py", "code/legends.py", "code/weapons.py"]),
+    ("模型", "素材池：对局中存的图（帮 Evo 变得更准开着时）", ["code/pool_capture.py"]),
     ("模型", "合并、校准、段位、赛季、留截图", [
         "code/post_match.py", "code/calibration.py", "code/ranks.py", "code/seasons.py", "code/screenshots.py"]),
     ("模型", "模式（排位、匹配、外卡……的名字和口径）", ["code/modes.py"]),

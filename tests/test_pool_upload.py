@@ -232,15 +232,26 @@ def rule_checks():
                                           and str(old) in pool_upload.sent()["matches"])
     Server.status = None
 
-    # 记录程序放进队列的：传完两个文件都删
+    # 记录程序放进队列的：对上是哪一局才传（带答案、换成那一局的编号），传完两个文件都删
     pool_upload.QUEUE_DIR.mkdir(parents=True, exist_ok=True)
     frame = pool_upload.QUEUE_DIR / "20261202_201500_000.jpg"
     Image.new("RGB", (64, 36), "purple").save(frame)
-    frame.with_suffix(".json").write_text(json.dumps({"screen": "in_match", "reason": "random", "match": "0" * 16}), encoding="utf-8")
+    frame.with_suffix(".json").write_text(json.dumps({"screen": "in_match", "reason": "random", "match": "1" * 16}), encoding="utf-8")
+    waiting = pool_upload.run_once(game_running=never, gap=0)
+    out["队列里的：还对不上是哪一局、又是刚存的，先不传"] = waiting["sent"] == 0 and frame.exists()
+    (pool_upload.QUEUE_DIR / pool_upload.MAP_FILE).write_text(json.dumps({"1" * 16: old}), encoding="utf-8")
     done = pool_upload.run_once(game_running=never, gap=0)
     last = uploads()[-1][0]
-    out["队列里的：传上去、两个文件都删"] = (done["sent"] == 1 and last["reason"] == "random"
-                                     and not frame.exists() and not frame.with_suffix(".json").exists())
+    out["队列里的：对上了，带着那一局的答案和编号传上去、两个文件都删"] = (
+        done["sent"] == 1 and last["reason"] == "random" and last["match"] == pool_upload.match_key(old)
+        and last["answers"]["ended_at"] == "2026-11-01 10:00:00" and not frame.exists() and not frame.with_suffix(".json").exists())
+    stray = pool_upload.QUEUE_DIR / "20261202_201600_000.jpg"
+    Image.new("RGB", (64, 36), "teal").save(stray)
+    stray.with_suffix(".json").write_text(json.dumps({"screen": "in_match", "reason": "random", "match": "2" * 16}), encoding="utf-8")
+    long_ago = (datetime.now() - timedelta(days=2)).timestamp()
+    os.utime(stray, (long_ago, long_ago))
+    pool_upload.run_once(game_running=never, gap=0)
+    out["队列里的：等了一天还对不上（比如靶场），不带答案照传"] = not stray.exists() and "answers" not in uploads()[-1][0]
 
     # 换一个 Evo 账户登录：传过的按账户分开
     out["换了账户：传过的按账户分开记"] = pool_upload.sent("b" * 32)["matches"] == {} and pool_upload.sent_count() > 0
