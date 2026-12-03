@@ -5,11 +5,13 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "tools"))
 import changelog  # noqa: E402
 import publish  # noqa: E402
+import release  # noqa: E402
 
 
 def report(checks):
@@ -80,7 +82,15 @@ def check_classify():
         "外部 PR 合并带 type(scope) 前缀也能剥离并感谢": changelog.classify_commit(
             "Merge pull request #17 from Alice/feat：feat(panel): 新增深色主题开关"
         ) == ("新增", "新增深色主题开关（感谢 Alice）", False),
-        "默认 PR 合并标题（无中文说明）归入忽略并提示补写": (
+        "GitHub 合并提交从正文第一行提取 PR 标题与致谢": changelog.classify_commit(
+            "Merge pull request #20 from C1ouD220/fix/edit-match-identities",
+            "战绩详情支持修正本人和队友身份\n\n详细说明",
+        ) == ("新增", "战绩详情支持修正本人和队友身份（感谢 C1ouD220）", False),
+        "GitHub 合并提交正文为内部/文档改动时自动忽略": changelog.classify_commit(
+            "Merge pull request #35 from Relogys/fix/privacy-docs",
+            "文档：修正隐私与自述联网描述矛盾\n",
+        )[2] is True,
+        "默认 PR 合并标题（无标题说明也无正文）归入忽略并提示补写": (
             changelog.classify_commit(
                 "Merge pull request #13 from EvilScho1ar/sidebar-auto-collapse-and-scroll-sync"
             ) == (None, f"{changelog.DEFAULT_PR_PREFIX}PR #13（感谢 EvilScho1ar）", True)
@@ -106,26 +116,36 @@ def check_draft_git_repo(tmp):
     _git(repo, "commit", "-m", "记录：0.7.1b 测试版改动")
     _git(repo, "tag", "v0.7.1b")
 
-    for i, msg in enumerate([
-        "feat(ocr): 新增 21:9 结算页适配",
-        "fix(panel): 修复设置页按钮错位",
-        "页面文字：优化总览页说明",
-        "Merge pull request #16 from KellyCaesar/main：外卡单独记成一种模式",
-        "Merge pull request #13 from EvilScho1ar/sidebar-auto-collapse-and-scroll-sync",
-        "记录：临时上线日志（没部署）",
-        "chore(github): 更新模板",
-    ], 1):
+    commits = [
+        ("feat(ocr): 新增 21:9 结算页适配", None),
+        ("fix(panel): 修复设置页按钮错位", None),
+        ("页面文字：优化总览页说明", None),
+        ("Merge pull request #16 from KellyCaesar/main：外卡单独记成一种模式", None),
+        ("战绩详情支持修正本人和队友身份", None),
+        ("Merge pull request #20 from C1ouD220/fix/edit-match-identities", "战绩详情支持修正本人和队友身份"),
+        ("Merge pull request #13 from EvilScho1ar/sidebar-auto-collapse-and-scroll-sync", None),
+        ("记录：临时上线日志（没部署）", None),
+        ("chore(github): 更新模板", None),
+    ]
+    for i, (msg, body) in enumerate(commits, 1):
         (repo / "a.txt").write_text(f"c{i}\n", encoding="utf-8")
         _git(repo, "add", "a.txt")
-        _git(repo, "commit", "-m", msg)
+        if body is None:
+            _git(repo, "commit", "-m", msg)
+        else:
+            _git(repo, "commit", "-m", msg, "-m", body)
 
     latest_tag = changelog.latest_stable_tag(repo=repo)
     draft, stats = changelog.draft_notes(repo=repo)
     return {
         "latest_stable_tag 跳过测试版标签 v0.7.1b": latest_tag == "v0.7.0",
-        "draft_notes 统计玩家向 4 条、忽略 4 条": stats["total"] == 8 and stats["player"] == 4 and stats["ignored"] == 4,
-        "draft_notes 正确输出新增/改进/修复、默认合并忽略提示与内部忽略注释": (
+        "draft_notes 统计玩家向 5 条（含合并去重）、忽略 4 条": (
+            stats["total"] == 10 and stats["player"] == 5 and stats["ignored"] == 4
+        ),
+        "draft_notes 正确输出新增/改进/修复、正文 PR 标题去重并保留署名与忽略注释": (
             "新增：新增 21:9 结算页适配\n" in draft
+            and "新增：战绩详情支持修正本人和队友身份（感谢 C1ouD220）\n" in draft
+            and draft.count("战绩详情支持修正本人和队友身份") == 1
             and "改进：页面文字：优化总览页说明\n" in draft
             and "改进：外卡单独记成一种模式（感谢 KellyCaesar）\n" in draft
             and "修复：修复设置页按钮错位\n" in draft
@@ -139,7 +159,8 @@ def check_draft_git_repo(tmp):
 def check_sync_and_cli(tmp):
     notes = tmp / "notes.txt"
     log = tmp / "CHANGELOG.md"
-    notes.write_text("# 注释\n新增：支持 5:4 画面比例\n修复：A 卡无法录像问题\n", encoding="utf-8")
+    # 故意带 UTF-8 BOM，验证首行 # 注释不会被误判为更新条目
+    notes.write_text("# 注释\n新增：支持 5:4 画面比例\n修复：A 卡无法录像问题\n", encoding="utf-8-sig")
 
     st1, _ = changelog.sync_changelog(version="0.8.0", day="2026-12-02", notes_path=notes, changelog_path=log)
     st2, _ = changelog.sync_changelog(version="0.8.0", day="2026-12-02", notes_path=notes, changelog_path=log)
@@ -147,9 +168,11 @@ def check_sync_and_cli(tmp):
 
     notes.write_text("新增：Evo Pool 上线\n改进：段位识别逻辑改进\n", encoding="utf-8")
     st3, _ = changelog.sync_changelog(version="0.8.1", day="2026-12-01", notes_path=notes, changelog_path=log)
-    st_date1, _ = changelog.refresh_version_date(version="0.8.1", release_date="2026-12-03", changelog_path=log)
-    st_date2, _ = changelog.refresh_version_date(version="0.8.1", release_date="2026-12-03", changelog_path=log)
-    st_date_beta, _ = changelog.refresh_version_date(version="0.8.2b", release_date="2026-12-04", changelog_path=log)
+    # 不传 day 且内容未变：保留原日期 2026-12-01，返回 unchanged
+    st_keep_date, _ = changelog.sync_changelog(version="0.8.1", day=None, notes_path=notes, changelog_path=log)
+    kept_content = log.read_text(encoding="utf-8")
+    # 显式传 day：更新日期到 2026-12-03
+    st_set_date, _ = changelog.sync_changelog(version="0.8.1", day="2026-12-03", notes_path=notes, changelog_path=log)
 
     # 幂等替换已存在的 0.8.0，且不破坏顺序（0.8.1 仍在 0.8.0 上面）
     notes_080_edit = tmp / "notes_080.txt"
@@ -157,30 +180,44 @@ def check_sync_and_cli(tmp):
     st4, _ = changelog.sync_changelog(version="0.8.0", day="2026-12-02", notes_path=notes_080_edit, changelog_path=log)
     content = log.read_text(encoding="utf-8")
 
-    # --draft --write 默认不覆盖已有文件，加 --force 才覆盖
+    # --draft --write 默认不覆盖已有文件，加 --force 才覆盖（在临时仓库 repo 上测，不依赖真实仓库标签）
+    repo = tmp / "repo"
     draft_out = tmp / "draft_out.txt"
     draft_out.write_text("OLD_CONTENT\n", encoding="utf-8")
-    rc_no_force = changelog.main(["--draft", "--since", "v0.8.0", "--write", "--notes", str(notes)])
-    rc_force = changelog.main(["--draft", "--since", "v0.8.0", "--write", "--force", "--notes", str(draft_out)])
-    draft_written = draft_out.read_text(encoding="utf-8") if draft_out.is_file() else ""
+    with mock.patch.object(changelog, "ROOT", repo):
+        rc_no_force = changelog.main(["--draft", "--since", "v0.7.0", "--write", "--notes", str(draft_out)])
+        after_no_force = draft_out.read_text(encoding="utf-8")
+        rc_force = changelog.main(["--draft", "--since", "v0.7.0", "--write", "--force", "--notes", str(draft_out)])
+        draft_written = draft_out.read_text(encoding="utf-8") if draft_out.is_file() else ""
 
-    # 防 git 参数注入：--since/--until 以 '-' 开头时必须拒绝且不写任何文件
-    pwn_since = tmp / "pwn_since.txt"
-    pwn_until = tmp / "pwn_until.txt"
-    rc_inj_since = changelog.main(["--draft", f"--since=--output={pwn_since}", "--until", "HEAD"])
-    rc_inj_until = changelog.main(["--draft", "--since", "v0.8.0", f"--until=--output={pwn_until}"])
-    try:
-        changelog.draft_notes(since=f"--output={pwn_since}", until="HEAD")
-        inj_raises = False
-    except changelog.ChangelogError:
-        inj_raises = True
+        # 防 git 参数注入：--since/--until 以 '-' 开头时必须拒绝且不写任何文件
+        pwn_since = tmp / "pwn_since.txt"
+        pwn_until = tmp / "pwn_until.txt"
+        rc_inj_since = changelog.main(["--draft", f"--since=--output={pwn_since}", "--until", "HEAD"])
+        rc_inj_until = changelog.main(["--draft", "--since", "v0.7.0", f"--until=--output={pwn_until}"])
+        try:
+            changelog.draft_notes(since=f"--output={pwn_since}", until="HEAD", repo=repo)
+            inj_raises = False
+        except changelog.ChangelogError:
+            inj_raises = True
 
     return {
-        "sync 首次生成 CHANGELOG.md": st1 == "updated" and log.is_file(),
+        "sync 首次生成 CHANGELOG.md（含 UTF-8 BOM 注释行过滤）": (
+            st1 == "updated" and log.is_file() and "# 注释" not in content
+        ),
         "sync 二次运行幂等 unchanged": st2 == "unchanged",
         "sync 跳过 *b 测试版": st_beta == "skipped_beta" and "0.8.2b" not in content,
         "sync 新版本插入顶部（0.8.1 在 0.8.0 前面）": (
             st3 == "updated" and content.index("## [0.8.1]") < content.index("## [0.8.0]")
+        ),
+        "sync 不传 day 且内容未变时保留原日期；显式传 --date 可更新日期": (
+            st_keep_date == "unchanged"
+            and "## [0.8.1] - 2026-12-01" in kept_content
+            and st_set_date == "updated"
+            and "## [0.8.1] - 2026-12-03" in content
+            and "## [0.8.1] - 2026-12-01" not in content
+            and content.count("## [0.8.1]") == 1
+            and "- Evo Pool 上线" in content
         ),
         "sync 幂等替换旧版本内容且无重复标题": (
             st4 == "updated"
@@ -188,17 +225,9 @@ def check_sync_and_cli(tmp):
             and "支持 5:4 画面比例（更新）" in content
             and content.index("## [0.8.1]") < content.index("## [0.8.0]")
         ),
-        "refresh_version_date 发布日原位更新 0.8.1 日期且幂等": (
-            st_date1 == "updated"
-            and st_date2 == "unchanged"
-            and st_date_beta == "skipped_beta"
-            and "## [0.8.1] - 2026-12-03" in content
-            and "## [0.8.1] - 2026-12-01" not in content
-            and content.count("## [0.8.1]") == 1
-            and "- Evo Pool 上线" in content
-        ),
         "draft --write 不覆盖已有文件；--force 确实覆盖": (
             rc_no_force == 1
+            and after_no_force == "OLD_CONTENT\n"
             and rc_force == 0
             and "# 草稿来源：" in draft_written
             and "OLD_CONTENT" not in draft_written
@@ -211,7 +240,22 @@ def check_sync_and_cli(tmp):
             and not Path(f"{pwn_since}..HEAD").exists()
             and not pwn_until.exists()
         ),
+        "release.sync_release_changelog 自动同步新版本、二次幂等且跳过测试版": _check_release_auto_sync(tmp),
     }
+
+
+def _check_release_auto_sync(tmp):
+    rel_notes = tmp / "rel_notes.txt"
+    rel_log = tmp / "REL_CHANGELOG.md"
+    rel_notes.write_text("新增：发版自动同步测试\n", encoding="utf-8")
+    with mock.patch.object(release, "NOTES", rel_notes), \
+            mock.patch.object(release, "CHANGELOG", rel_log), \
+            mock.patch.object(release, "APP_VERSION", "0.9.0"):
+        first = release.sync_release_changelog(allow_dirty=False, testing=False)
+        second = release.sync_release_changelog(allow_dirty=False, testing=False)
+        beta = release.sync_release_changelog(allow_dirty=False, testing=True)
+    text = rel_log.read_text(encoding="utf-8") if rel_log.is_file() else ""
+    return first == ["CHANGELOG.md"] and second == [] and beta == [] and "## [0.9.0]" in text
 
 
 def check_validation_edges(tmp):
@@ -292,10 +336,15 @@ def check_validation_edges(tmp):
 
 
 def check_repo_and_compat():
-    repo_problems = changelog.check_all(strict_version=True)
+    # 真实仓库单测只校验格式健康（strict_version=False），避免 --allow-dirty 试打包时误拦截；
+    # 正式发版时由 release.py 自动同步并由 strict_version=True 把关
+    repo_problems = changelog.check_all(strict_version=False)
+    log_text = changelog.CHANGELOG_FILE.read_text(encoding="utf-8-sig") if changelog.CHANGELOG_FILE.is_file() else ""
     sample = ["新增：A", "改进：B", "修复：C", "随便写的一条"]
     return {
-        "真实仓库 CHANGELOG.md 与 release/更新内容.txt 及 APP_VERSION 严格一致": repo_problems == [],
+        "真实仓库 CHANGELOG.md 与 release/更新内容.txt 格式合法且含完整历史（0.1.0 起）": (
+            repo_problems == [] and "## [0.1.0]" in log_text
+        ),
         "publish.py 仍导出 NOTE_GROUPS 与 changelog_groups": (
             publish.NOTE_GROUPS == changelog.NOTE_GROUPS
             and publish.changelog_groups(sample) == changelog.changelog_groups(sample)

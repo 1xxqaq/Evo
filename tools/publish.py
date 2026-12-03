@@ -271,20 +271,20 @@ def prepare():
     if not COS and not COS_PAUSED:
         raise Stop("还没有设国内线路的 COS 存储桶（code/update_check.py 的 COS_BASE）：设好、提交以后再发布")
     release.check_clean(False)
-    if not update_check.is_test_version(APP_VERSION):
-        if changelog.NOTES_FILE.is_file():
-            for w in changelog.note_warnings(changelog.parse_notes_file()):
-                print(f"    ⚠ {w}")
-        for w in changelog.date_warnings():
-            print(f"    ⚠ {w}")
-        problems = changelog.check_all(strict_version=True)
-        if problems:
-            raise Stop("更新日志校验未通过：\n      - " + "\n      - ".join(problems))
     head = git("rev-parse", "--short", "HEAD")
     if ready(head):
+        if not update_check.is_test_version(APP_VERSION):
+            if changelog.NOTES_FILE.is_file():
+                for w in changelog.note_warnings(changelog.parse_notes_file()):
+                    print(f"    ⚠ {w}")
+            for w in changelog.date_warnings():
+                print(f"    ⚠ {w}")
+            problems = changelog.check_all(strict_version=True)
+            if problems:
+                raise Stop("更新日志校验未通过：\n      - " + "\n      - ".join(problems))
         print(f"    dist 里已经有提交 {head} 打的 {ZIP_NAME}，不用重新打包")
     else:
-        print("    运行 release.py（检查提交、测试、打包、自检、压缩、做补丁包，要几分钟）", flush=True)
+        print("    运行 release.py（同步贡献者与更新日志、检查提交、测试、打包、自检、压缩、做补丁包，要几分钟）", flush=True)
         if subprocess.run([sys.executable, "tools/release.py"], cwd=ROOT).returncode != 0:
             raise Stop("release.py 没有做完（原因见上面）")
         if not ready(head):

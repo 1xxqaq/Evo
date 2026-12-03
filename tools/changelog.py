@@ -101,7 +101,7 @@ def parse_notes_file(path=NOTES_FILE):
     path = Path(path)
     if not path.is_file():
         raise ChangelogError(f"找不到更新内容文件：{path}")
-    return parse_notes(path.read_text(encoding="utf-8"))
+    return parse_notes(path.read_text(encoding="utf-8-sig"))
 
 
 def validate_notes(notes):
@@ -170,13 +170,33 @@ def _is_internal_commit(subject):
 DEFAULT_PR_PREFIX = "__DEFAULT_PR__:"
 
 
-def classify_commit(subject):
+def _first_body_line(body):
+    """提取提交正文第一行非空说明（跳过 Co-Authored-By / Signed-off-by 等尾注）。"""
+    for line in (body or "").splitlines():
+        text = line.strip()
+        if not text:
+            continue
+        low = text.lower()
+        if low.startswith(("co-authored-by:", "signed-off-by:")):
+            continue
+        return text
+    return ""
+
+
+def _strip_credit(text):
+    """去掉末尾的「（感谢 ...）」署名，供去重比较。"""
+    return re.sub(r"（感谢 [^）]+）$", "", text).strip()
+
+
+def classify_commit(subject, body=""):
     """将单条提交说明分类为 (类别或 None, 清理后文本, 是否内部提交)。
 
     支持解析两种提交标题格式：
     1. Evo 原有中文提交："<模块>：<说明>"
     2. PR 标题 / Squash 合并："type(scope): <描述>"（feat/fix/perf/refactor 为玩家向，docs/test/ci/chore/build 归入内部忽略）
-    维护者补充了说明的 PR 合并会提取作者署名（"（感谢 <author>）"）；未补充说明的默认合并标题归入忽略注释提醒人工补写。
+    GitHub 常规合并提交（Merge pull request #N from <author>/...）会优先读标题冒号后的说明，
+    没有时自动读取正文第一行（即 GitHub 写入的 PR 标题）并提取作者署名（"（感谢 <author>）"）；
+    两处都没有说明时才归入忽略注释提醒人工补写。
     """
     raw = subject.strip()
     if not raw:
@@ -191,9 +211,12 @@ def classify_commit(subject):
         pr_num, author, detail = pr.groups()
         if author and author != "Evo-Apex":
             credit = f"（感谢 {author}）"
-        if not detail or not detail.strip():
+        detail_text = (detail or "").strip() or _first_body_line(body)
+        if not detail_text:
             return None, f"{DEFAULT_PR_PREFIX}PR #{pr_num}{credit}", True
-        text = detail.strip()
+        if _is_internal_commit(detail_text):
+            return None, f"{detail_text}{credit}", True
+        text = detail_text
 
     explicit = None
     pr_title = PR_TITLE_RE.fullmatch(text)
@@ -238,20 +261,35 @@ def draft_notes(since=None, until="HEAD", repo=ROOT):
     safe_until = _validate_git_ref(until, "--until")
     resolved_since = _validate_git_ref(since, "--since") if since is not None else latest_stable_tag(repo=repo)
     rev_range = f"{resolved_since}..{safe_until}" if resolved_since else safe_until
-    out = _run_git(["log", "--format=%H%x00%s", "--end-of-options", rev_range], repo=repo)
+    out = _run_git(["log", "--format=%H%x1f%s%x1f%b%x1e", "--end-of-options", rev_range], repo=repo)
 
     buckets = {"新增": [], "改进": [], "修复": []}
+    seen_player = {}  # 核心文案 -> (类别, 在 buckets[类别] 里的下标, 是否已带感谢署名)
     ignored = []
     total = 0
-    for line in out.splitlines():
-        if not line.strip():
+    for record in out.split("\x1e"):
+        record = record.strip("\r\n")
+        if not record:
             continue
-        _, _, subject = line.partition("\x00")
+        parts = record.split("\x1f", 2)
+        if len(parts) < 2:
+            continue
+        subject = parts[1]
+        body = parts[2] if len(parts) > 2 else ""
         total += 1
-        cat, text, is_internal = classify_commit(subject)
+        cat, text, is_internal = classify_commit(subject, body)
         if is_internal:
             ignored.append(text)
         elif text:
+            base = _strip_credit(text)
+            has_credit = base != text
+            if base in seen_player:
+                prev_cat, prev_idx, prev_has_credit = seen_player[base]
+                if has_credit and not prev_has_credit:
+                    buckets[prev_cat][prev_idx] = f"{prev_cat}：{text}"
+                    seen_player[base] = (prev_cat, prev_idx, True)
+                continue
+            seen_player[base] = (cat, len(buckets[cat]), has_credit)
             buckets[cat].append(f"{cat}：{text}")
 
     lines = [
@@ -381,6 +419,7 @@ def sync_changelog(
     """将 release/更新内容.txt 幂等同步进 CHANGELOG.md。返回 (状态码字符串, 写入路径或 None)。
 
     状态码：'skipped_beta' / 'unchanged' / 'updated'
+    不传 day 且该版本条目未变化时保留原有日期，避免跨天重跑无故改脏已提交文件。
     """
     ver = str(APP_VERSION if version is None else version).strip()
     if update_check.is_test_version(ver):
@@ -388,17 +427,14 @@ def sync_changelog(
     if not STABLE_TAG_RE.fullmatch(f"v{ver}"):
         raise ChangelogError(f"版本号格式不对（应为 X.Y.Z）：{ver}")
 
-    day_str = date.today().isoformat() if day is None else date.fromisoformat(str(day).strip()).isoformat()
     notes = parse_notes_file(notes_path)
     problems = validate_notes(notes)
     if problems:
         raise ChangelogError("更新内容校验失败：\n- " + "\n- ".join(problems))
 
-    rendered = render_version_section(ver, day_str, notes).strip()
     changelog_path = Path(changelog_path)
-
     if changelog_path.is_file():
-        old_text = changelog_path.read_text(encoding="utf-8")
+        old_text = changelog_path.read_text(encoding="utf-8-sig")
         preamble, sections, parse_problems = parse_changelog(old_text)
         if parse_problems:
             raise ChangelogError("现有 CHANGELOG.md 结构有误：\n- " + "\n- ".join(parse_problems))
@@ -409,11 +445,20 @@ def sync_changelog(
     if not preamble:
         preamble = CHANGELOG_HEADER.strip()
 
+    existing = next(((d, b) for v, d, b in sections if v == ver), None)
+    default_day = date.today().isoformat() if day is None else date.fromisoformat(str(day).strip()).isoformat()
+    rendered = render_version_section(ver, default_day, notes).strip()
+    _, _, new_body = rendered.partition("\n\n")
+    new_body = new_body.strip()
+
+    if day is None and existing is not None and existing[1].strip() == new_body:
+        day_str = existing[0]
+    else:
+        day_str = default_day
+
     # 幂等替换或插入，并按版本号从新到旧排序
     kept = [(v, d, b) for v, d, b in sections if v != ver]
-    # 从 rendered 去掉 "## [ver] - day\n\n" 得到 body
-    _, _, new_body = rendered.partition("\n\n")
-    kept.append((ver, day_str, new_body.strip()))
+    kept.append((ver, day_str, new_body))
     kept.sort(key=lambda item: update_check.version_tuple(item[0]) or (0, 0, 0, 0, 0), reverse=True)
 
     parts = [preamble, ""]
@@ -430,30 +475,6 @@ def sync_changelog(
     return "updated", changelog_path
 
 
-def refresh_version_date(version=None, release_date=None, changelog_path=CHANGELOG_FILE):
-    """正式发布当天，仅把 CHANGELOG.md 中对应正式版本的标题日期更新为发布日（幂等，不改动条目内容）。
-
-    返回 (状态码, 路径或 None)，状态码：'skipped_beta' / 'missing' / 'unchanged' / 'updated'
-    """
-    ver = str(APP_VERSION if version is None else version).strip()
-    if update_check.is_test_version(ver):
-        return "skipped_beta", None
-    changelog_path = Path(changelog_path)
-    if not changelog_path.is_file():
-        return "missing", None
-
-    day_str = date.today().isoformat() if release_date is None else date.fromisoformat(str(release_date).strip()).isoformat()
-    old_text = changelog_path.read_text(encoding="utf-8")
-    pattern = re.compile(rf"^(## \[{re.escape(ver)}\] - )\d{{4}}-\d{{2}}-\d{{2}}(\s*)$", re.MULTILINE)
-    new_text, count = pattern.subn(rf"\g<1>{day_str}\g<2>", old_text, count=1)
-    if count == 0:
-        return "missing", changelog_path
-    if new_text == old_text:
-        return "unchanged", changelog_path
-    changelog_path.write_text(new_text, encoding="utf-8", newline="\n")
-    return "updated", changelog_path
-
-
 def date_warnings(version=None, changelog_path=CHANGELOG_FILE, today=None):
     """发版前提醒（不阻断）：CHANGELOG.md 里当前正式版的日期不是今天时，提示先用 --sync --date 改好再提交。"""
     ver = str(APP_VERSION if version is None else version).strip()
@@ -462,7 +483,7 @@ def date_warnings(version=None, changelog_path=CHANGELOG_FILE, today=None):
         return []
     day = (today or date.today()).isoformat()
     m = re.search(rf"^## \[{re.escape(ver)}\] - (\d{{4}}-\d{{2}}-\d{{2}})\s*$",
-                  changelog_path.read_text(encoding="utf-8"), re.MULTILINE)
+                  changelog_path.read_text(encoding="utf-8-sig"), re.MULTILINE)
     if m and m.group(1) != day:
         return [f"CHANGELOG.md 里 {ver} 的日期是 {m.group(1)}，不是今天 {day}："
                 f"要今天发布就先运行 python tools/changelog.py --sync --date {day}，提交以后再打包"]
@@ -494,7 +515,7 @@ def check_all(
             problems.append(f"缺少 {changelog_path.name}：请运行 python tools/changelog.py --sync")
         return problems
 
-    text = changelog_path.read_text(encoding="utf-8")
+    text = changelog_path.read_text(encoding="utf-8-sig")
     _, sections, parse_problems = parse_changelog(text)
     problems.extend(parse_problems)
 
