@@ -17,7 +17,9 @@ Evo 的"Evo"录制策略改用一份内置的 OBS 录（obs_engine.py）：站�
    很多笔记本的驱动没那么新，0.7.7 换成内置 OBS 以后录不了（0.7.6 Evo 自己的 ffmpeg 用 12.1，531.61 就行）。
    改用 12.1 的头文件（和 tools/build_ffmpeg.py 同一份 nv-codec-headers），531.61 以上就行。OBS 的源码本来就支持
    12.x（find_package(FFnvcodec 12)，新功能用 NVENC_12_2_OR_LATER 这类开关包着），少的只有 Evo 不用的：UHQ 调校、
-   前瞻等级、时域滤波、H.264 10 位、HDR 信息、四路分割编码。源码一行不改：用 MSYS2 的 gcc 编，补几个 MSVC 内建函数
+   前瞻等级、时域滤波、H.264 10 位（只有 RTX 50）、编码器往视频流里写的 HDR 亮度信息、四路分割编码。
+   HDR 本身照样能录（10 位 HEVC / AV1，Evo 现在录的是 SDR），MP4 文件里的亮度信息 OBS 的 MP4 输出自己写
+   （obs-outputs 的 mp4-mux.c：clli、mdcv）。源码一行不改：用 MSYS2 的 gcc 编，补几个 MSVC 内建函数
    （tools/obs_nvenc_shim.h）。2026-12-03 实测（RTX 5060 Ti、驱动 621）：和原版录同一段 1080p60 H.264，编码设置一样、
    都不丢帧，显卡编码器占用、OBS 的 CPU 占用在同一个范围，VMAF 一样，有一组画面数据逐字节相同（docs/录屏实测.md）
 4. 自检：obs.dll 里那份名单上的每个插件都有文件；录像要的插件（KEEP）都是真的；OBS 换了版本名单变了就停下
