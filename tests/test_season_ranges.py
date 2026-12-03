@@ -252,7 +252,8 @@ def custom_range_checks():
 
 def countdown_checks():
     """总览页"赛季倒计时"（seasons.countdown_card、panel/templates/_season_countdown.html）：
-    Split 1 / Split 2 切换、最后 24 小时精确到秒、已结束不出现负数、缺省配置隐藏、总览页左列最上面（2026-12-03 从侧边栏挪回来）。"""
+    Split 1 / Split 2 切换、最后 24 小时精确到秒、已结束不出现负数、缺省配置隐藏、总览页左列「当前地图」下面（2026-12-03 从侧边栏挪回来）、
+    设置页"常规"里的开关（默认开，关了不画）。"""
     out = {}
     meta = seasons.load_meta()
     out["配置：第 31 赛季带有 split2_start、end、end_estimated，第 30 赛季没有"] = (
@@ -294,17 +295,34 @@ def countdown_checks():
     t_s30 = datetime(2026, 10, 20, 18, 0, tzinfo=timezone.utc)
     out["未配置结束时间的赛季不显示倒计时卡片"] = seasons.countdown_card(t_s30, seasons=SEASONS, meta=meta) is None
 
-    # 2026-12-03 从侧边栏挪到总览页左列最上面（「当前地图」上面，给侧边栏的赞助位腾地方）：别的页面、侧边栏里都没有了
+    # 2026-12-03 从侧边栏挪到总览页左列（给侧边栏的赞助位腾地方），当天用户要求放到「当前地图」下面：别的页面、侧边栏里都没有了
     client = make_db()
     home = client.get("/").get_data(as_text=True)
     matches = client.get("/matches").get_data(as_text=True)
     card = seasons.countdown_card()
     main = home[home.index('class="ov-main"'):] if 'class="ov-main"' in home else ""
-    out["总览页左列最上面：赛季倒计时卡片（两格并排），在最近对局上面；侧边栏和别的页面没有"] = (
-        card is not None and main.count('id="season-cd"') == 1
+    maps_at = main.find('id="maps-card"')
+    out["总览页左列：赛季倒计时卡片（两格并排）在「当前地图」下面、最近对局上面；侧边栏和别的页面没有"] = (
+        card is not None and main.count('id="season-cd"') == 1 and maps_at != -1
         and all(slot["name"] in main for slot in card["slots"]) and main.count('class="season-cd-slot') == len(card["slots"])
-        and main.index('id="season-cd"') < main.index('aria-label="最近对局"')
+        and maps_at < main.index('id="season-cd"') < main.index('aria-label="最近对局"')
         and "season-cd" not in matches and 'id="season-cd-open"' not in home)
+    token = panel_app.app.config["TOKEN"]
+    settings = client.get("/settings").get_data(as_text=True)
+    out["设置页\"常规\"里有\"总览页显示赛季倒计时\"，默认开，在猎杀线那一行下面"] = (
+        re.search(r'id="season-cd-name">总览页显示赛季倒计时</div>.*?aria-checked="true"', settings, re.S) is not None
+        and settings.index('id="h-general"') < settings.index('id="predator-name"') < settings.index('id="season-cd-name"')
+        < settings.index('id="h-sounds"'))
+    off = client.post("/settings/season-countdown", data={"token": token, "on": "0", "next": "/settings"})
+    home_off = client.get("/").get_data(as_text=True)
+    settings_off = client.get("/settings").get_data(as_text=True)
+    out["关掉：总览页不画赛季倒计时（也没有每秒走的脚本），设置页的开关是关的"] = (
+        off.status_code == 302 and 'id="season-cd"' not in home_off and "season-cd-slot" not in home_off
+        and re.search(r'id="season-cd-name">.*?aria-checked="false"', settings_off, re.S) is not None)
+    on = client.post("/settings/season-countdown", data={"token": token, "on": "1", "next": "/settings"})
+    out["再打开：总览页又有了；开关要口令"] = (
+        on.status_code == 302 and 'id="season-cd"' in client.get("/").get_data(as_text=True)
+        and client.post("/settings/season-countdown", data={"on": "0"}).status_code == 403)
     return out
 
 

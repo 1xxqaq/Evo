@@ -505,7 +505,7 @@ def template_globals():
         "login_prompt": panel_account.login_prompt(),  # 没登录时提示登录（账户菜单里能关，设置页"常规"里能开）
         # 侧边栏下面的「Evo 占用」（_usage.html，每一页都有）、总览页的「赛季倒计时」（_season_countdown.html）：用到时才算
         "usage_card": usage_card,
-        "season_countdown": seasons.countdown_card,
+        "season_countdown": season_countdown,
         # "Evo 官方合作小程序：派圈助手"（总览页"关注我"那一栏、设置页鸣谢卡片）：没有小程序码图片时是 None，不显示
         "partner": partner_qr(),
         "partner_icon": PARTNER_ICON,
@@ -1920,6 +1920,7 @@ def settings():
         sounds_on=sounds.enabled(),
         maps_on=map_rotation.enabled(),
         predator_on=predator_line.enabled(),
+        season_cd_on=season_countdown_on(),
         sound=sound_view(),
         data_dir=db_path().parent,
         db_file=db_path().name,
@@ -2393,6 +2394,28 @@ def maps_setting():
     on = request.form.get("on") == "1"
     app_settings.set_value(map_rotation.SETTING_KEY, on)
     flash("总览页会显示各模式现在的地图。" if on else "好的，总览页不显示地图，也不下载地图轮换。以后可以在\"设置\"里打开。", "ok")
+    return back_to_page()
+
+
+SEASON_CD_KEY = "show_season_countdown"  # 总览页的赛季倒计时：没有 / True = 显示（默认），False = 不显示（2026-12-03 用户要的开关）
+
+
+def season_countdown_on():
+    """总览页显示不显示赛季倒计时：默认显示（纯离线，不用先问），设置页"常规"里关了才不显示。"""
+    return app_settings.get(SEASON_CD_KEY) is not False
+
+
+def season_countdown():
+    """_season_countdown.html 用：开着时是 seasons.countdown_card() 的结果（当前赛季没配结束时间时也是 None），关着时 None。"""
+    return seasons.countdown_card() if season_countdown_on() else None
+
+
+@app.post("/settings/season-countdown")
+def season_countdown_setting():
+    """设置页"常规"里的"总览页显示赛季倒计时"（2026-12-03 用户要的，和猎杀线一样的开关；纯离线，默认开）。"""
+    on = request.form.get("on") == "1"
+    app_settings.set_value(SEASON_CD_KEY, on)
+    flash("总览页会显示赛季倒计时。" if on else "好的，总览页不显示赛季倒计时。以后可以在\"设置\"里打开。", "ok")
     return back_to_page()
 
 

@@ -110,6 +110,22 @@
           </button>
         </form>
       </div>
+      {# 总览页的赛季倒计时（_season_countdown.html，2026-12-03 用户要的，和猎杀线一样的开关）：纯离线，默认开 #}
+      <div class="setting">
+        <div class="setting-text">
+          <div class="setting-name" id="season-cd-name">总览页显示赛季倒计时</div>
+        </div>
+        <form method="post" action="{{ url_for('season_countdown_setting') }}">
+          <input type="hidden" name="token" value="{{ token }}">
+          <input type="hidden" name="next" value="{{ url_for('settings') }}">
+          <input type="hidden" name="on" value="{{ '0' if season_cd_on else '1' }}">
+          <button type="submit" class="switch" role="switch" aria-checked="{{ 'true' if season_cd_on else 'false' }}"
+                  aria-labelledby="season-cd-name">
+            <span class="switch-track" aria-hidden="true"><span class="switch-knob"></span></span>
+            <span class="switch-state" aria-hidden="true">{{ '已开启' if season_cd_on else '已关闭' }}</span>
+          </button>
+        </form>
+      </div>
       {# 没登录时提示登录（2026-12-01 用户要的）：侧边栏账户菜单里"关闭登录提示"关掉的，在这里再打开（panel_account.login_prompt_setting） #}
       <div class="setting">
         <div class="setting-text">
