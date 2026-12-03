@@ -81,3 +81,14 @@ release/宣传片2/
 release/宣传片3/
 # 「看直播」视频封面（2026-11-19）：底图是真实的直播截图（有主播名字），只留在本机
 release/看直播封面/
+
+# 本机敏感凭证、证书、环境变量和 JS 依赖，不进 git
+.env*
+!.env.example
+.dev.vars
+*.pem
+*.key
+*.pfx
+*.p12
+node_modules/
+cos.json
