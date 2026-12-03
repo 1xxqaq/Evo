@@ -26,7 +26,8 @@ finance/
 logs/
 # Evo 窗口（WebView2）的本地存储（记住主题等）
 webview/
-# 官网：先不上传 GitHub，只留在本机（2026-10-17 用户决定）。改写前含 site/ 的历史在本地分支 local/site-history
+# 官网：2026-12-03 起是 Evo 仓库旁边单独的仓库 E:\Evo-Apex\site（之前在这里、不进 git，2026-10-17 用户决定；
+# 更早含 site/ 的历史在本地分支 local/site-history）。留着这一条，免得哪个旧脚本又在这里建出 site/ 被提交
 site/
 # Wrangler（Cloudflare 命令行工具，上传网页用）在项目文件夹里留的缓存
 .wrangler/
@@ -36,12 +37,6 @@ settings.json
 installed_data_location.txt
 # 新版本宣传图（tools/feature_cards.py 随时能重新生成，见 release/做图流程.md）
 release/*截图/
-
-# ===== 小程序（微信开发者工具，见 docs/小程序.md）=====
-# 开发者工具在项目里存的个人设置（每台电脑不一样）
-miniprogram/project.private.config.json
-# 云函数的依赖（上传时在云端安装）
-miniprogram/cloud/*/node_modules/
 
 # ===== Python 自动生成的文件 =====
 __pycache__/
@@ -81,3 +76,14 @@ release/宣传片2/
 release/宣传片3/
 # 「看直播」视频封面（2026-11-19）：底图是真实的直播截图（有主播名字），只留在本机
 release/看直播封面/
+
+# 本机敏感凭证、证书、环境变量和 JS 依赖，不进 git
+.env*
+!.env.example
+.dev.vars
+*.pem
+*.key
+*.pfx
+*.p12
+node_modules/
+cos.json

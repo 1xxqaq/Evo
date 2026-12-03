@@ -475,7 +475,7 @@ def _post(path, body, timeout=TIMEOUT):
     request = urllib.request.Request(STATS_URL + path, data=data, method="POST", headers={
         "Content-Type": "application/json", "User-Agent": f"Evo/{storage.APP_VERSION}"})
     try:
-        with urllib.request.urlopen(request, timeout=timeout) as response:
+        with net_route.urlopen(request, timeout=timeout) as response:
             reply = json.loads(response.read(MAX_REPLY).decode("utf-8"))
     except urllib.error.HTTPError as e:
         raise SendError(f"统计服务器拒绝了（{e.code}）") from e

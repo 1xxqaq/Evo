@@ -679,17 +679,27 @@
     });
   });
 
-  // 一键更新正在下载 / 解压：每半秒问一次进度，更新进度条；阶段变了（下载好了、失败了）就重新打开这一页
+  // 一键更新正在下载 / 解压（或已下载好但因 Apex 运行暂时不能装）：定时问进度；阶段、版本或拦住状态变了就重新打开这一页
   (function () {
     var box = document.querySelector("[data-update-poll]");
     if (!box) return;
     var phase = box.dataset.updatePoll;
     var version = box.dataset.updateVersion;  // 点了立即更新后可能改下更新的版本：版本变了也重新打开页面
+    var blocked = box.dataset.updateBlocked === "1";
+    var interval = phase === "ready" ? 2000 : 500;
+    var timer = 0, busy = false;
+    function schedule(ms) { clearTimeout(timer); timer = setTimeout(tick, ms); }
     function tick() {
+      if (busy) return;
+      busy = true;
       fetch("{{ url_for('update_progress') }}", { cache: "no-store" })
         .then(function (r) { return r.json(); })
         .then(function (s) {
-          if (s.phase !== phase || s.version !== version) { location.reload(); return; }
+          busy = false;
+          if (s.phase !== phase || s.version !== version || (phase === "ready" && Boolean(s.blocked) !== blocked)) {
+            location.reload();
+            return;
+          }
           if (s.phase === "downloading") {
             document.querySelectorAll("[data-progress]").forEach(function (bar) {
               bar.setAttribute("aria-valuenow", s.percent);
@@ -704,11 +714,16 @@
               if (el.textContent !== line) el.textContent = line;
             });
           }
-          setTimeout(tick, 500);
+          schedule(interval);
         })
-        .catch(function () { setTimeout(tick, 2000); });
+        .catch(function () { busy = false; schedule(2000); });
     }
-    setTimeout(tick, 500);
+    if (phase === "ready") {
+      // 关掉 Apex 切回 Evo 窗口时立刻再查一次，不用等下一个轮询周期
+      window.addEventListener("focus", tick);
+      document.addEventListener("visibilitychange", function () { if (!document.hidden) tick(); });
+    }
+    schedule(interval);
   })();
 
   // 正在搬数据文件夹：每半秒问一次进度；阶段变了就重新打开这一页。快要重新打开 Evo 时，先让窗口允许新窗口到最前面

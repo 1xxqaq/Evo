@@ -406,7 +406,7 @@
       stateBox.setAttribute("aria-busy", "true");
       stateText.textContent = "正在读取别的玩家分享的方案…";
       retry.hidden = true;
-      fetch(URLS.list + "?sort=" + sort + (force ? "&force=1" : "")).then(function (r) { return r.json(); }).then(function (res) {
+      fetch(URLS.list + "?sort=" + sort + (force ? "&force=1&t=" + encodeURIComponent(TOKEN) : "")).then(function (r) { return r.json(); }).then(function (res) {
         stateBox.setAttribute("aria-busy", "false");
         if (!res.ok) {
           cards.textContent = "";

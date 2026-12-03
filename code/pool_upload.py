@@ -38,7 +38,7 @@ import game_lang
 import net_route
 import screenshots
 import storage
-from paths import DB_PATH, data_absolute
+from paths import DB_PATH, data_absolute, in_captures
 
 POOL_URL = os.environ.get("EVO_POOL_URL", "https://pool.evotracker.cn").rstrip("/")
 ON_KEY = "pool_on"                 # True = 开着；False = 关了；没有 = 还没开过
@@ -181,7 +181,7 @@ def candidates(conn, now=None):
             if now - ended < timedelta(days=PENDING_DAYS):
                 continue  # 等玩家确认
         shot = data_absolute(row["evidence_path"])
-        if shot.is_file() and shot.suffix.lower() in TYPES:
+        if in_captures(shot) and shot.is_file() and shot.suffix.lower() in TYPES:  # 只传截图文件夹里的
             out.append((row, shot))
     return out
 
@@ -298,7 +298,7 @@ def _request(method, path, data=None, headers=None, timeout=TIMEOUT):
             **(headers or {})}
     request = urllib.request.Request(POOL_URL + path, data=data, method=method, headers=head)
     try:
-        with urllib.request.urlopen(request, timeout=timeout) as response:
+        with net_route.urlopen(request, timeout=timeout) as response:
             reply = json.loads(response.read(MAX_REPLY).decode("utf-8"))
     except urllib.error.HTTPError as e:
         try:
@@ -385,7 +385,14 @@ def run_once(log=None, stop=None, limit=PER_ROUND, gap=GAP, game_running=game_de
 def refresh_me():
     """问服务器我的份数、名次，记进 settings.json（侧边栏卡片点开时用）。出错抛 PoolError。"""
     reply = _request("GET", "/v1/me", timeout=15)
-    app_settings.set_value(ME_KEY, {**{k: reply.get(k) for k in ("items", "web_items", "rank")},
+    raw_rank = reply.get("rank")
+    try:
+        rank = int(raw_rank) if raw_rank is not None and not isinstance(raw_rank, bool) else None
+    except (TypeError, ValueError):
+        rank = None
+    if rank is not None and rank <= 0:
+        rank = None
+    app_settings.set_value(ME_KEY, {"items": reply.get("items"), "web_items": reply.get("web_items"), "rank": rank,
                                     "show_name": bool((reply.get("account") or {}).get("show_name")),
                                     "name_block": (reply.get("account") or {}).get("name_block") or "",
                                     "at": datetime.now().isoformat(timespec="seconds")})

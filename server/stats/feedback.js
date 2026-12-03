@@ -19,6 +19,7 @@
 // 回答里的 error 是代号，Evo 换成给玩家看的话（code/feedback.py 的 ERRORS）。
 // 测试：node server/stats/test_feedback.mjs
 
+import { clientIp } from "../relay/client_ip.js";
 import { CODE } from "./logs.js";
 
 export const FEEDBACK_PATH = "/v1/feedback";
@@ -108,9 +109,10 @@ function postOf(body) {
   return body.post;
 }
 
-async function limited(binding, request) {
+// 按玩家的 IP 限速：经香港备用线路来的认它带来的真实 IP（口令对上才认，server/relay/client_ip.js）
+async function limited(binding, request, env) {
   if (!binding) return false;
-  const { success } = await binding.limit({ key: request.headers.get("CF-Connecting-IP") || "unknown" });
+  const { success } = await binding.limit({ key: clientIp(request, env) });
   return !success;
 }
 
@@ -182,7 +184,7 @@ async function create(body, request, env) {
   if (log !== null && (typeof log !== "string" || !CODE.test(log))) throw new Bad();
   const contact = typeof body.contact === "string" ? body.contact.trim() : body.contact ?? "";
   if (contact !== "" && (typeof contact !== "string" || !QQ.test(contact))) return answer({ ok: false, error: "contact_bad" }, 400);
-  if (await limited(env.FEEDBACK_POST_LIMITER, request)) return answer({ ok: false, error: "too_many" }, 429);
+  if (await limited(env.FEEDBACK_POST_LIMITER, request, env)) return answer({ ok: false, error: "too_many" }, 429);
 
   const author = await digest(fid);
   const now = new Date();
@@ -214,7 +216,7 @@ async function vote(body, request, env) {
   const post = postOf(body);
   if (body.on !== undefined && typeof body.on !== "boolean") throw new Bad();
   const on = body.on !== false;
-  if (await limited(env.FEEDBACK_VOTE_LIMITER, request)) return answer({ ok: false, error: "too_many" }, 429);
+  if (await limited(env.FEEDBACK_VOTE_LIMITER, request, env)) return answer({ ok: false, error: "too_many" }, 429);
   const at = new Date().toISOString();
   // 票数每次照 feedback_votes 重新数（原来顶过再顶、没顶过取消都不会算错）；藏起来的不能顶
   const [, updated] = await env.DB.batch([
@@ -232,7 +234,7 @@ async function vote(body, request, env) {
 async function report(body, request, env) {
   const reporter = await digest(fidOf(body));
   const post = postOf(body);
-  if (await limited(env.FEEDBACK_VOTE_LIMITER, request)) return answer({ ok: false, error: "too_many" }, 429);
+  if (await limited(env.FEEDBACK_VOTE_LIMITER, request, env)) return answer({ ok: false, error: "too_many" }, 429);
   const [, counted] = await env.DB.batch([
     env.DB.prepare(`INSERT OR IGNORE INTO feedback_reports (post, reporter, created_at)
                     SELECT ?, ?, ? WHERE EXISTS (SELECT 1 FROM feedback WHERE id = ?)`).bind(post, reporter, new Date().toISOString(), post),

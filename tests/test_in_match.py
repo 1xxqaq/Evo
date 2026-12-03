@@ -28,12 +28,14 @@ import fake_game
 from fake_game import MissingShots, load, report, run_collect, shot  # 要在项目代码之前导入
 
 import cv2
+import numpy as np
 
 import calibration
 import live_collect
 import ocr
 import storage
 from hud import Hud
+from in_match import InMatchWatcher, STATE_ALIVE, STATE_DEAD
 from lobby import LobbyReader
 from ocr import SMALL_CROP_PARAMS, create_engine, load_config
 from paths import CONFIG_DIR
@@ -344,8 +346,8 @@ def panel_checks():
     match_id = storage.insert_match(conn, {"ended_at": "2026-10-18 21:00:00", "placement": 3, "kills": 2, "assists": 1,
                                            "participation": 4, "damage": 800, "rp_delta": 25, "rp_source": "对局中",
                                            "review_note": HUD_ONLY_NOTE})
-    storage.save_teammates(conn, match_id, [{"slot": "hud1", "name": "MateA", "legend": "地平线"},
-                                            {"slot": "hud2", "name": "MateB", "legend": None}])
+    storage.save_teammates(conn, match_id, [{"slot": "hud1", "name": "MateA", "player_id": "111", "legend": "地平线"},
+                                            {"slot": "hud2", "name": "MateB", "player_id": "222", "legend": None}])
     conn.close()
     panel_app.app.config.update(DB=path, TESTING=True)
     client = panel_app.app.test_client()
@@ -353,15 +355,29 @@ def panel_checks():
     detail = client.get(f"/matches?open={match_id}&detail=1").get_data(as_text=True)
     token = panel_app.app.config["TOKEN"]
     form = {"token": token, "placement": "3", "kills": "2", "assists": "1", "knockdowns": "", "participation": "6",
-            "damage": "800", "rp_delta": "25"}
+            "damage": "800", "rp_delta": "25", "player_name": "MyMain",
+            "mate_name_hud1": "MateA-fixed", "mate_id_hud1": "0111",
+            "mate_name_hud2": "MateB-fixed", "mate_id_hud2": "0222"}
     client.post(f"/matches/{match_id}/update", data=form)
     conn = storage.connect(path)
     saved = storage.get_match(conn, match_id)["participation"]
+    saved_name = storage.get_match(conn, match_id)["player_name"]
+    saved_mates = [(m["slot"], m["name"], m["player_id"]) for m in storage.teammates_of(conn, match_id)]
+    conn.close()
+    # 全角数字的 ID（中文输入法全角时打的）不收：整张不保存，提示写"队友 1"（和页面上一样），不写内部的 hud1
+    bad = {**form, "kills": "5", "mate_id_hud1": "０１１１"}
+    refused = client.post(f"/matches/{match_id}/update", data=bad, follow_redirects=True).get_data(as_text=True)
+    conn = storage.connect(path)
+    kept_kills = storage.get_match(conn, match_id)["kills"]
+    kept_id = storage.teammates_of(conn, match_id)[0]["player_id"]
     conn.close()
     return {
         "战绩页：点开一局，队友那一行显示对局中认出的传奇": ">地平线<" in opened and "MateB" in opened,
         "详情：有老板分、RP 从哪来（对局中右上角）": "老板分 4" in detail and "RP 来自对局中右上角" in detail,
         "修改表单：能改老板分": 'name="participation"' in detail and saved == 6,
+        "详情：能修改本人游戏名和队友名字、ID": saved_name == "MyMain" and saved_mates == [("hud1", "MateA-fixed", "0111"), ("hud2", "MateB-fixed", "0222")],
+        "详情：队友 ID 填了全角数字，整张不保存，提示写队友 1": (kept_kills == 2 and kept_id == "0111" and "队友 1 的 ID" in refused
+                                               and "队友 hud1" not in refused),
     }
 
 
@@ -1005,6 +1021,75 @@ def hud_mode_checks():
     return checks
 
 
+def spectator_ownership_checks():
+    """头像误匹配时也排除观战；用真实观战参照图检查整段缓存和交接，不依赖私有截图。"""
+    engine, legends, post = mock.Mock(), mock.Mock(), mock.Mock(player_name="self")
+    legends.identify.return_value = "bloodhound"  # 强制被观战的头像也匹配，复现原来的错误路径
+    legends.name.side_effect = lambda key: key
+    hud = Hud(engine, legends=legends)
+    playing = np.zeros((1080, 1920, 3), dtype=np.uint8)
+    spectating = playing.copy()
+    x, y, _, _ = hud.cfg["spectate"]["template_box"]
+    h, w = hud.spectate_template.shape
+    spectating[y:y + h, x:x + w] = cv2.cvtColor(hud.spectate_template, cv2.COLOR_GRAY2BGR)
+    checks = {"真实观战标签模板在测试帧中命中": hud.spectating(spectating)}
+    legends.identify.reset_mock()
+    checks["观战标签优先于头像匹配（同传奇也不算自己的 HUD）"] = (
+        hud.own_legend(spectating) is None and not legends.identify.called
+    )
+    checks["没有观战标签时照常认自己的传奇"] = hud.own_legend(playing) == "bloodhound"
+    names = {"places": {"hud": {"roi": [0, 0, 1, 1]}}, "max_hud_reads": 1}
+    weapons = mock.Mock(cfg={"gap_seconds": 1})
+    now = datetime(2026, 12, 2, 12)
+
+    for respawn in (False, True):
+        post.reset_mock()
+        watcher = InMatchWatcher(hud, post, lambda line: None, names, weapons=weapons)
+        watcher.weapons = mock.Mock()
+        watcher.weapons.result.return_value = []
+        watcher.mate_votes = [{"bloodhound": 2}, {}]  # 队友与自己同传奇也不能绕过观战检查
+        values = lambda snip: ({"squads_left": 10, "kills": {"before": 1, "after": 2, "spectator": 9}[snip],
+                                "assists": 0, "participation": 0, "damage": 100, "rp_delta": -25},
+                               {}, {"kills", "assists", "participation", "damage"})
+        own_snips = iter(("before", "after"))
+        with mock.patch.object(hud, "knocked", return_value=False), \
+                mock.patch.object(hud, "mate_legends", return_value=[None, None]), \
+                mock.patch.object(hud, "mode_badge", return_value=None), \
+                mock.patch.object(hud, "top_snip", side_effect=lambda frame:
+                                  "spectator" if frame is spectating else next(own_snips)) as snip, \
+                mock.patch.object(hud, "changed", return_value=True), \
+                mock.patch.object(hud, "read_top", side_effect=values):
+            watcher.update("match_start", playing, now)
+            watcher.update(None, playing, now + timedelta(seconds=1))
+            # 多次观战不能冲掉最近 keep 块自己的数据，也不能被误判成复活。
+            for seconds in range(2, 7):
+                watcher.update(None, spectating, now + timedelta(seconds=seconds))
+            checks[f"观战期间冻结自己的缓存和成盒时间（复活场景={respawn}）"] = (
+                list(watcher.tops) == ["before"] and snip.call_count == 1
+                and watcher.state == STATE_DEAD and watcher.dead_at == now + timedelta(seconds=2)
+                and watcher.spectated == {"bloodhound": 5} and watcher.weapons.update.call_count == 1
+            )
+            if respawn:
+                watcher.update(None, playing, now + timedelta(seconds=7))
+                checks["观战结束且自己的 HUD 恢复后继续记录"] = (
+                    watcher.state == STATE_ALIVE and watcher.dead_at is None
+                    and not watcher.spectated and list(watcher.tops) == ["before", "after"]
+                )
+            watcher.update("lobby", playing, now + timedelta(seconds=8))
+            final = post.on_hud_final.call_args.args[0]
+            checks[f"交接时只采用自己的击杀和成盒状态（复活场景={respawn}）"] = (
+                final["values"]["kills"] == (2 if respawn else 1) and final["own_dead"] is (not respawn)
+            )
+
+    # 观战中启动：不能凭被观战者的头像创建自己的对局。
+    watcher = InMatchWatcher(hud, post, lambda line: None, names, weapons=weapons)
+    watcher.weapons = mock.Mock()
+    watcher.update(None, spectating, now)
+    checks["观战中启动不创建自己的 HUD 记录"] = watcher.started is None and not watcher.tops
+    checks["观战排除不用 OCR 引擎"] = not engine.called
+    return checks
+
+
 def main():
     print("0.3.0 新流程：对局中、一局结束、冠军、大厅校准、各来源的优先级")
     try:
@@ -1016,6 +1101,7 @@ def main():
         images = None
     r = rule_checks()
     checks = {
+        **spectator_ownership_checks(),
         **panel_checks(),
         **hud_mode_checks(),
         f"大厅校准：只缺一局的 RP，用差值补上（{r['fill']}）": r["fill"] == (-45, "大厅校准"),

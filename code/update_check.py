@@ -185,7 +185,7 @@ def _fetch_latest(url, timeout):
     request = urllib.request.Request(
         url, headers={"User-Agent": f"Evo/{APP_VERSION}", "Cache-Control": "no-cache"})
     try:
-        with urllib.request.urlopen(request, timeout=timeout) as response:
+        with net_route.urlopen(request, timeout=timeout) as response:
             body = response.read(MAX_BYTES)
     except OSError as e:
         raise UpdateError(net_route.describe(e), unreachable=True) from e

@@ -17,7 +17,7 @@ Evo：一个轻量、开源的 Apex Legends 战绩记录器，面向 PC 玩家�
 | 打包、安装、发布、改托盘或窗口 | [docs/底座.md](docs/底座.md) |
 | 做小程序、云同步（`miniprogram/`、Evo 上传战绩） | [docs/小程序.md](docs/小程序.md) |
 | 做 Evo 账户、云备份（邮箱登录、`account.py`、`cloud_backup.py`、`server/account/`、账户页；2026-12-01 起） | [docs/底座.md](docs/底座.md)「Evo 账户和云备份」（后台、上线顺序）、[docs/面板.md](docs/面板.md)「账户页和侧边栏的账户块」（界面） |
-| 做「派圈助手」（和合作者一起做的小程序，集成 Evo；2026-10-26 起） | 仓库在 **`E:\paiquan-miniprogram`**（公开仓库 `Evo-Apex/paiquan-miniprogram`，用户是管理员；原来是私有的 `AugustHuangMX/paiquan-miniprogram`）：先读那个仓库里的 `AGENTS.md`（合作者写的，不是本仓库这份）、`AI-CONTEXT.md`、`PRODUCT.md`（合作者的规矩：中英双语、深浅主题、不编数据、600 条测试）。合作者给了用户很大的自由度：**首页（地图页）和「我的」页由用户全权负责，结构也可以改；所有页面都可以滑动**（2026-10-27，原来的"一屏出结论"取消了），怎么改问用户、不用等合作者；他 `AGENTS.md` 的 8 条红线照守。在 Evo 这个窗口里直接改那个文件夹，不另开窗口。在开发者工具里看效果、截图：照 `miniprogram/paiquan-preview/README.md` 做（只在本机；用我们的 AppID 和测试云环境复制一份，不碰他的项目和云环境） |
+| 做「派圈助手」（和合作者一起做的小程序，集成 Evo；2026-10-26 起） | 仓库在 **`E:\Evo-Apex\paiquan-miniprogram`**（公开仓库 `Evo-Apex/paiquan-miniprogram`，用户是管理员；原来是私有的 `AugustHuangMX/paiquan-miniprogram`）：先读那个仓库里的 `AGENTS.md`（合作者写的，不是本仓库这份）、`AI-CONTEXT.md`、`PRODUCT.md`（合作者的规矩：中英双语、深浅主题、不编数据、600 条测试）。合作者给了用户很大的自由度：**首页（地图页）和「我的」页由用户全权负责，结构也可以改；所有页面都可以滑动**（2026-10-27，原来的"一屏出结论"取消了），怎么改问用户、不用等合作者；他 `AGENTS.md` 的 8 条红线照守。在 Evo 这个窗口里直接改那个文件夹，不另开窗口。在开发者工具里看效果、截图：照 `miniprogram/paiquan-preview/README.md` 做（只在本机；用我们的 AppID 和测试云环境复制一份，不碰他的项目和云环境） |
 | 做录像（整局录像、进度条上的事件；2026-11-20 起） | [docs/录像.md](docs/录像.md)（定下来的做法、分步）；实测数据在 [docs/录屏实测.md](docs/录屏实测.md) |
 | 审 PR（学弟 wzxlll33、其他网友提的） | [docs/PR_review.md](docs/PR_review.md)：每次都照它做 |
 | 给新版本做宣传图（新功能配图） | [release/做图流程.md](release/做图流程.md)：每次都照它做（`python tools/feature_cards.py`），风格不要自己改 |
@@ -27,7 +27,7 @@ Evo：一个轻量、开源的 Apex Legends 战绩记录器，面向 PC 玩家�
 - 一个窗口做一件事（2026-10-28 用户说的工作方式），东西按主题放、不按时间放：
   - 用户定下来、以后都适用的规矩：写进对应的 `docs/` 文档（或本文件）；只和某条待办有关的决定：写在 todo.md 那一条里；分析过程、实测数据：写进对应的 `docs/`
   - 做完一项：从 todo.md 删掉，提交说明里写清改了什么、为什么、怎么验证的（不另记里程碑）；发版、重新安装时在 progress.md 记一笔
-  - 官网（`site/`）、小程序的文件 git 不记录：改了要在 `docs/底座.md`、`docs/小程序.md` 里写一笔
+  - 官网在自己的仓库 `E:\Evo-Apex\site` 里提交（2026-12-03 起，提交说明写清改了什么、为什么；推到 GitHub 私有仓库 `Evo-Apex/site`，推之前照样先列给用户），和 Evo 有关的（隐私页、下载区等）照旧在 `docs/底座.md` 写一笔；小程序的文件 git 不记录：改了要在 `docs/小程序.md` 里写一笔
   - 不要把待办写进本文件
 - 改了模型：流程图、对局全流程图.md 要跟着改，三者（代码、流程图、记录）以最新讨论为准
 
@@ -39,16 +39,16 @@ Evo：一个轻量、开源的 Apex Legends 战绩记录器，面向 PC 玩家�
 | 引擎 | OCR 本身（RapidOCR + PP-OCRv6 模型文件），模型用到的一个工具 |
 | 页面 | Evo 窗口里的面板（`panel/`、`panel_app.py`） |
 | 底座 | 托盘、进程、数据库、文件位置、检查更新、打包安装。用户不太关心细节，但**改动也要先问**：问的时候写短一些（改什么、为什么、对用户有什么影响、我的建议），原理不展开 |
-| 网站 | 官网和下载（`site/`，只在本机，不进 git） |
-| 小程序 | 微信小程序（`miniprogram/app/`）和它的云端（微信云开发的云函数、云数据库，`miniprogram/cloud/`），Evo 里上传战绩的那部分也算 |
+| 网站 | 官网和下载。官网是单独的仓库 `E:\Evo-Apex\site`（2026-12-03 从 Evo 里拆出来；备份在 GitHub 私有仓库 `Evo-Apex/site`，Cloudflare 上照旧是直接上传）；文档里写的 `site/…` 都指它 |
+| 小程序 | 微信小程序「派圈助手」（仓库 `E:\Evo-Apex\paiquan-miniprogram`）和它的云端（微信云开发的云函数、云数据库；和 Evo 有关的云函数是 `evo_pc`、`evo_mp`、`evo_qrpool`），Evo 里上传战绩的那部分也算 |
 
 ## 关于我（开发者）
 
 - 我是编程新手：懂一点 Python。
 - 遇到需要我做决定的地方，先问我，不要自己假设
 - 回答我一律用简体中文（2026-10-21 用户要求），中途的进度说明、后台任务跑完以后的简短消息也一样；代码里的名字、命令、文件名照原样
-- 脚本、命令可以直接跑，不用先问；但每次都把我自己复现要用的命令给我（PowerShell 写法、从 `E:\Evo` 出发的相对路径，开着 `.venv`），再写一句输出里看哪儿（我想边做边学）
-  - 每次给命令时，开头都先提醒怎么进 `.venv`（2026-11-30 用户要的）：`cd E:\Evo`，再 `.\.venv\Scripts\Activate.ps1`（命令行前面出现 `(.venv)` 就对了）；报"禁止运行脚本"时先运行 `Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass`（只对这个窗口有效）
+- 脚本、命令可以直接跑，不用先问；但每次都把我自己复现要用的命令给我（PowerShell 写法、从 `E:\Evo-Apex\Evo` 出发的相对路径，开着 `.venv`），再写一句输出里看哪儿（我想边做边学）
+  - 每次给命令时，开头都先提醒怎么进 `.venv`（2026-11-30 用户要的）：`cd E:\Evo-Apex\Evo`，再 `.\.venv\Scripts\Activate.ps1`（命令行前面出现 `(.venv)` 就对了）；报"禁止运行脚本"时先运行 `Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass`（只对这个窗口有效）
 
 ## 项目原则（不可违背）
 
@@ -67,12 +67,14 @@ Evo：一个轻量、开源的 Apex Legends 战绩记录器，面向 PC 玩家�
 
 ## 技术栈
 
-- Python 3.13（Windows）：新版 numpy 要求 3.12+，onnxruntime 暂不支持 3.15。依赖都装在项目的虚拟环境 `E:\Evo\.venv` 里，系统自带的 `python` 只有 pip：下面写的 `python` 都指 `E:\Evo\.venv\Scripts\python.exe`（AI 助手运行命令时写完整路径）。报 `No module named 'cv2'` 一般是用错了 Python，不是包丢了
+- Python 3.13（Windows）：新版 numpy 要求 3.12+，onnxruntime 暂不支持 3.15。依赖都装在项目的虚拟环境 `E:\Evo-Apex\Evo\.venv` 里，系统自带的 `python` 只有 pip：下面写的 `python` 都指 `E:\Evo-Apex\Evo\.venv\Scripts\python.exe`（AI 助手运行命令时写完整路径）。报 `No module named 'cv2'` 一般是用错了 Python，不是包丢了
 - 文件布局：程序代码在 `code/`（互相 import 时直接写模块名，如 `import storage`）；只在开发时用的脚本（打包、安装、发布、伪数据、探测工具、`evo.spec`）在 `tools/`（先 `import code_path` 才能 import 程序代码）；测试在 `tests/`；根目录只放文档和文件夹；素材放 `assets/`。运行命令都带上文件夹，如 `python code/evo_app.py`、`python tools/build.py`
 - 截屏：默认截整个主显示器 `dxcam`（备选 `mss`）；设置页"截屏方式"可以改成只抓 Apex 的窗口（Windows Graphics Capture，comtypes 直接调，不加包，`code/wgc_capture.py`；2026-11-30 起是默认，2026-12-02 用户改成可选：一些全屏、高刷新率的电脑上它让游戏卡）；图像 `opencv-python-headless` + `numpy`（不要装 `opencv-python`，会冲突）；引擎 RapidOCR + onnxruntime（模型内置、单线程）；存储 SQLite；面板 Flask + 纯 HTML/CSS；窗口 `pywebview` + WebView2；托盘 `pystray`；打包 PyInstaller（一个文件夹）。细节见 docs/底座.md
 - 小程序：微信原生写法（JavaScript + WXML / WXSS）+ 微信云开发（云函数用 Node.js），用微信开发者工具调试。细节见 docs/小程序.md
+- 本机文件夹（2026-12-03 用户定的）：`E:\Evo-Apex`（和 GitHub 组织同名）下面每个仓库一个文件夹，用 GitHub 上的仓库名：本体 `E:\Evo-Apex\Evo`、派圈助手 `E:\Evo-Apex\paiquan-miniprogram`；上一层不是仓库，总说明在 `E:\Evo-Apex\AGENTS.md`。官网 `site\`（GitHub 私有仓库 `Evo-Apex/site`）；不是仓库的：`运营\`（电竞名单 `esports\`、收支表 `finance\`，`tools/esports.py`、`tools/finance.py` 读这里）、`ref\`（参考的别人的项目，只读）。新项目（Evo doc、安卓、iOS 等）也放在这一层
 - 打游戏用安装好的 Evo：程序在 `E:\Evo Tracker`，数据在 `E:\Evo Tracker Data`。用源码运行 `python code/evo_app.py` 时战绩也记进这个数据文件夹，所以源码版和安装版不能同时开；Evo 开着时不能重新安装
 - 下载和一键更新（2026-10-24 用户决定）：**一键更新只下载变了的文件**（增量更新：和玩家现在的版本比，只下变了的那些，0.3.7 → 0.3.8 是 11 MB，完整包是 112 MB），以后每次发布都这样；补丁包只做上一个版本的一个（2026-10-29 用户决定：多做几个上传太久），落后两个版本以上、第一次安装的下完整压缩包。**国内玩家多，默认走腾讯云 COS（上海）**（2026-10-28 用户决定）：官网下载区「国内下载」（COS）和「海外下载」（dl.evotracker.cn）两个一样大的按钮并排，首屏的下载按钮是国内下载；一键更新（0.4.3 起）先走 COS，太慢或出错再换 dl.evotracker.cn，检查更新也先读 COS 上的 latest.json。gh-proxy 用户决定暂时不用。**2026-10-31 起 COS 被封，2026-11-04 起国内下载改用 Mirror酱**（付费：玩家自己买 CDK，开发者有分成；设置页让玩家自己选国际 / 国内渠道，一键更新只走选的那个，见 docs/底座.md"一键更新"）。细节见 docs/底座.md，剩下没做的见 todo.md
+- **香港备用线路**（2026-12-03 用户定的；12-04 服务器的转发上线了，Evo 这边的代码随下一版发）：有的国内网络按域名拦 evotracker.cn，所以 Evo 连 evotracker.cn 的功能都要有一条备用线路：经阿里云香港的服务器、用新域名 `cnevo.cn` 转发到 Cloudflare（Evo 里连 evotracker.cn 一律用 `net_route.urlopen`，不直接用 `urllib.request.urlopen`；转发配置在 `server/relay/`，新加的功能要在那里的 `Caddyfile` 和 `net_route.HK_HOSTS` / `HK_PATHS` 加上它的地址；新的 Worker 要按 IP 限速时用 `server/relay/client_ip.js` 取玩家的 IP、存 secret `RELAY_SECRET`，不然经香港来的玩家都算成同一个 IP）。**只有下载安装包不走**（一键更新的压缩包、补丁包）。先连 Cloudflare，连不上才走香港；留一个远程开关，能整体改成先走香港。**以后新加连 evotracker.cn 的功能也要加上香港备用**。细节见 docs/底座.md「香港备用线路」
 
 ## 模型（怎么识别、记录）
 
@@ -111,21 +113,21 @@ RP：游戏里没有单一的"总 RP"，只有"段位 + 段内进度"。**总分
 - 每完成一个能运行的小功能就提交一次。提交信息用中文：第一行简要说明，下面写改了什么、为什么、怎么验证的（以前写进 progress.md 的里程碑，现在都写在这里）
 - 同时开几个窗口时：每个窗口只改自己那条待办，只提交自己改的内容（别的窗口还没提交的改动不带进自己的提交）。提交前先看 `git diff --cached --stat`（别的窗口可能已经 `git add` 了文件）和要提交的每个文件的 diff（同一个文件里可能有别的窗口改的几行），用 `git commit -- 文件` 只提交自己的文件。**例外**：一个文件里既有自己的改动、又有别的窗口的（常见的是 `claude/todo.md`），只暂存了自己那几行（`git apply --cached`）时，不能用 `git commit -- 文件`（它不管暂存区，会把整个文件连别人的几行一起提交），要用不带文件名的 `git commit`，提交完看一眼 `git diff HEAD~1 HEAD -- 文件`
   - 不只开 Claude 的窗口：Antigravity 等别的工具的窗口也可能在同一个文件夹里改东西（2026-11-26 起），上面这几条对它们一样适用
-  - 都在主文件夹里干活（`E:\Evo`、`E:\paiquan-miniprogram`；2026-11-15 用户决定不用 worktree）：worktree 里没有不进 git 的文件（`miniprogram/`、`site/`、`cloud_sync.py`、`docs/小程序.md`、截图、数据），也看不到别的窗口还没提交的改动。一个 worktree 都不开（用户说"直接不用 worktree 就好"）。Evo 一直在 `main` 上；派圈照它的 `AGENTS.md`（小改动直接提交到 `main`，bug 修复、大功能走 `fix/`、`feat/` 分支）：分支就在主文件夹里切，切之前给同一个文件夹里干活的窗口说一声、工作区干净时才切，做完合回 `main` 马上切回来
+  - 都在主文件夹里干活（`E:\Evo-Apex\Evo`、`E:\Evo-Apex\paiquan-miniprogram`；2026-11-15 用户决定不用 worktree）：worktree 里没有不进 git 的文件（`miniprogram/`、`cloud_sync.py`、`docs/小程序.md`、截图、数据），也看不到别的窗口还没提交的改动。一个 worktree 都不开（用户说"直接不用 worktree 就好"）。Evo 一直在 `main` 上；派圈照它的 `AGENTS.md`（小改动直接提交到 `main`，bug 修复、大功能走 `fix/`、`feat/` 分支）：分支就在主文件夹里切，切之前给同一个文件夹里干活的窗口说一声、工作区干净时才切，做完合回 `main` 马上切回来
   - **窗口之间互相说话**（2026-11-15 用户定的：用户喜欢几个窗口互相交流）：发版、推送、部署云函数、合进 `main`，或者要改别的窗口也在用的东西（同一个文件、云函数、上传的格式、发版的先后）之前，先给开着的相关窗口说一声：说要做什么、问有没有冲突或要等的。做完一件会影响别人的事也说一声：改了什么、对方要注意什么（比如"下一版 Evo 会传武器，发版前要先部署 `evo_pc`"）。收到别的窗口的消息照常回答，要用户拍板的事转给用户，不替用户答应。小事不用广播。Claude 的窗口之间怎么发消息见 CLAUDE.md；别的工具（如 Antigravity）的窗口发不了、也收不到这些消息：动手前先 `git status`、`git diff` 看有没有别的窗口还没提交的改动，要和别的窗口商量的事请用户转告
 - **和学弟 wzxlll33 一起开发**（2026-11-07 用户定的；学计算机，GitHub 上的协作者）：需求和所有决定由用户定，他做用户提的需求；他自己的想法先开 Issue，用户同意了才做。`main` 有保护：只能经 PR 合并，要用户批准（`.github/CODEOWNERS` 写的代码负责人），批准以后再推新提交要重新批准；用户是拥有者，照旧可以直接推。用户是最高执行人，只有 wzxlll33 和其他贡献者的改动需要用户审核（2026-11-09 用户定的：GitHub 上关掉了"最后一次推送要别人批准"，用户往贡献者的 PR 分支上推修改以后，自己批准就算数）。
   - **测试版走 `beta` 分支**（2026-11-07 用户定的）：他在功能分支上做，做好直接合进 `beta`（可以直接推，不用 PR；`beta` 不许强推、删除），测试版（如 0.5.5b）都从 `beta` 打包，不进一键更新；测好以后**整个 `beta` 提一个 PR 合进 `main`**，用户批准（某个功能没准备好，先从 `beta` 上撤掉再合）。合并用"Create a merge commit"，保留他的提交（署名）。每次打测试版前先把 `main` 合进 `beta`；**改表结构（`SCHEMA_VERSION`）只在 `beta` 上做**，`main` 不单独改，免得编号撞上（用户的真实数据库已经被 0.5.5b 升到 10）
-  - 用户让审他的 PR 时：用大白话讲改了什么、有没有违背项目原则、跑了哪些测试（他那里没有截图，改模型、`storage.py` 的 PR 要在本机跑全部）。只在本机的东西（截图、小程序代码、官网、密钥）先都不给，他要的时候用户再定。不另写给他的上手说明（用户决定不加 CONTRIBUTING.md）
+  - 用户让审他的 PR 时：用大白话讲改了什么、有没有违背项目原则、跑了哪些测试（他那里没有截图，改模型、`storage.py` 的 PR 要在本机跑全部）。只在本机的东西（截图、小程序代码、官网、密钥）先都不给，他要的时候用户再定。不另写专门给他的上手说明。给外部贡献者看的说明在根目录 CONTRIBUTING.md（2026-12-03 用户同意加的，随 PR #37：PR 标题推荐「模块：说明」，英文 `type(scope): 说明` 也收，CI 只提示不拦；GitHub 标签先只用 `bug`、`enhancement`、`waiting-screenshots`，Issue 多了再细分）
 - 推送前先 `git fetch`：GitHub 上有合进来的 PR，先合并到本机 `main` 再推
-- 推送：先把要推的提交列给用户，用户同意了再推。只推 `main`（`git push origin main`），不用 `git push --all`；本机的 `local/` 分支（`local/site-history`、`local/miniprogram-history`）永远不推，也不 `git add -f site`
+- 推送：先把要推的提交列给用户，用户同意了再推。只推 `main`（`git push origin main`），不用 `git push --all`；本机的 `local/` 分支（`local/site-history`、`local/miniprogram-history`）永远不推；官网仓库 `E:\Evo-Apex\site` 推到私有仓库 `Evo-Apex/site`（`git push origin main`），推之前同样先列给用户
 - 发版照 `docs/底座.md`「发布」做：这一版的更新内容（`release/更新内容.txt`，每条一句短话，只写玩家能看到的新东西）先原样贴给用户看，用户点头了才发
 - 写给玩家看的文字（界面、更新内容、官网、宣传图）不强调"不联网、数据只在本机"这类卖点（2026-10-24 用户说的）；隐私政策里该写清楚的照实写
 - 改动前先说明计划，改动后说明如何验证
 - 新增依赖前先说明理由和对内存 / 体积的影响
 - 不要删除或覆盖我的截图样本
-- 不提交到仓库：`captures/`（测试截图）、`data/`、数据库文件、`site/`；小程序的 AppSecret、云开发的密钥（也不写进 Evo）；别的玩家的名字和 ID（队友的测试答案只在本机：`tests/replay_20261016_teammates.csv`、`tests/in_match_teammates.json`）
+- 不提交到仓库：`captures/`（测试截图）、`data/`、数据库文件；小程序的 AppSecret、云开发的密钥（也不写进 Evo）；别的玩家的名字和 ID（队友的测试答案只在本机：`tests/replay_20261016_teammates.csv`、`tests/in_match_teammates.json`）
 - **小程序和 Evo 里的云同步代码放在哪**（2026-10-24 用户决定小程序不上传 Evo 的 GitHub；2026-12-01 用户改了：派圈助手的仓库已经公开，代码签名又要在 GitHub 上从源码打包）：
   - 小程序「派圈助手」（页面、云函数）在公开仓库 `Evo-Apex/paiquan-miniprogram` 里，集成 Evo 的小程序代码放那里
   - Evo 里打进安装包的云同步代码**在 Evo 仓库里、照常提交**：绑定、上传战绩的 `code/cloud_sync.py`、`code/panel_cloud.py`、`panel/templates/_cloud.html`，国内备用线路 `code/cloud_relay.py`，和测试 `tests/test_cloud_sync.py`、`tests/test_cloud_relay.py`（以前只在本机，之前的提交在本机分支 `local/miniprogram-history`，那个分支照旧不推送）
-  - 还是只在本机、不进 Evo 仓库的：`miniprogram/`（本机的副本、预览工具 `paiquan-preview`、项目配置）、`docs/小程序.md`、`tools/cloud_ping.py`（都写在 `.gitignore` 里）。推送前先查 `git log origin/main..main -- miniprogram docs/小程序.md tools/cloud_ping.py` 为空
+  - 还是只在本机、不进 Evo 仓库的：`miniprogram/`（只剩派圈助手的预览工具 `paiquan-preview`；以前独立小程序的副本 2026-12-03 删了）、`docs/小程序.md`、`tools/cloud_ping.py`（都写在 `.gitignore` 里）。推送前先查 `git log origin/main..main -- miniprogram docs/小程序.md tools/cloud_ping.py` 为空
   - 小程序的 AppSecret、云开发的密钥照旧不进任何仓库（见上一条）

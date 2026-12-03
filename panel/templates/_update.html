@@ -4,7 +4,8 @@
    failed / ready 已下载好（blocked = 现在不能安装的原因）/ installing。
    job.channel：这次用的渠道（cn 国内 Mirror酱 / global 国际）；job.global_ok：能不能改用国际渠道一键更新。
    国内渠道没下成时只写原因，"这次改用国际渠道下载"由玩家自己点（2026-11-04 用户决定：不替玩家换渠道）。
-   下载、解压时页面每半秒问一次进度（base.html 里的脚本，看 data-update-poll），阶段变了就重新打开页面。 #}
+   下载、解压时页面每半秒问一次进度（base.html 里的脚本，看 data-update-poll），阶段变了就重新打开页面；
+   已下载好但因为 Apex 开着暂时不能装时（ready + blocked），每 2 秒及窗口重新聚焦时问一次，游戏关掉后自动刷新解锁按钮。 #}
 
 {% macro hidden(next) -%}
 <input type="hidden" name="token" value="{{ token }}">
@@ -57,7 +58,7 @@
 {% macro banner(offer, job) -%}
 {% set next = request.full_path %}
 <div class="banner-info update-banner" role="{{ 'alert' if job.phase == 'failed' else 'status' }}"
-     {% if job.phase in ('downloading', 'extracting') %}data-update-poll="{{ job.phase }}" data-update-version="{{ job.version }}"{% endif %}>
+     {% if job.phase in ('downloading', 'extracting') %}data-update-poll="{{ job.phase }}" data-update-version="{{ job.version }}"{% elif job.phase == 'ready' and job.blocked %}data-update-poll="ready" data-update-version="{{ job.version }}" data-update-blocked="1"{% endif %}>
   <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"></circle><path d="M12 16 V8"></path><path d="M8.5 11.5 L12 8 L15.5 11.5"></path></svg>
   {% if job.phase == 'manual' %}
   {# 不能在 Evo 里更新（用源码运行、旧格式的版本信息）：和以前一样，去官网下载 #}
@@ -112,7 +113,7 @@
 {% elif job and job.phase == 'failed' %}
 <div class="update-status update-error" role="alert">没下载成功：{{ job.error }}</div>
 {% elif job and job.phase == 'ready' %}
-<div class="update-status">
+<div class="update-status"{% if job.blocked %} data-update-poll="ready" data-update-version="{{ job.version }}" data-update-blocked="1"{% endif %}>
   <div class="setting-desc">已下载好，点"安装并重新启动"：Evo 会关闭几秒钟，装好后自动重新打开。战绩数据不受影响</div>
   {% if job.blocked %}<div class="update-hint" id="update-blocked-settings">{{ job.blocked }}</div>{% endif %}
 </div>

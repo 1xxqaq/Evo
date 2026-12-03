@@ -1,16 +1,16 @@
-"""发收支公示：把本机的 finance/收支.csv 检查一遍，转成 finance.json 上传到 R2，Evo 设置页的「收支公示」卡片读它
+"""发收支公示：把本机的收支表（仓库旁边的 运营/finance/收支.csv）检查一遍，转成 finance.json 上传到 R2，Evo 设置页的「收支公示」卡片读它
 （格式和 Evo 怎么读见 code/finance_data.py）。
 
     python tools/finance.py               检查表 → 打印预览（合计、每一笔）→ 输入 y 才上传 → 下载回来核对
     python tools/finance.py --check       只检查表、打印预览，不上传
     python tools/finance.py --out 文件    只生成 json 写到这个文件，不上传（示例行也放过）。在本机看效果：
-        python tools/finance.py --out finance/preview.json
-        $env:EVO_FINANCE_URL = "file:///E:/Evo/finance/preview.json"（PowerShell，只对这个窗口有效）
+        python tools/finance.py --out dist/finance-preview.json
+        $env:EVO_FINANCE_URL = "file:///E:/Evo-Apex/Evo/dist/finance-preview.json"（PowerShell，只对这个窗口有效）
         python code/evo_app.py   → 设置页右下角的卡片读这份文件（安装版的 Evo 要先关掉）
     python tools/finance.py --show        看线上现在是什么
-    python tools/finance.py --init        finance/ 里还没有表时，建一张示例表
+    python tools/finance.py --init        运营/finance/ 里还没有表时，建一张示例表
 
-表（finance/收支.csv，只在本机、不进 git）四列：类型,名称,金额,备注
+表（E:\\Evo-Apex\\运营\\finance\\收支.csv，Evo 仓库旁边的「运营」文件夹，只在本机、不进 git）四列：类型,名称,金额,备注
   - 类型：收入 或 支出
   - 名称：最多 40 个字，比如"Mirror酱 分成""Cloudflare Workers 付费版"
   - 金额：人民币元，最多两位小数（可以带 ¥ 和千位逗号），不能是负数。美元等外币自己换算好，原价写在备注里
@@ -37,7 +37,7 @@ import code_path  # noqa: F401  先把 code/ 加进搜索路径，下面才能 i
 import finance_data
 from release import DIST, Stop
 
-TABLE = code_path.ROOT / "finance" / "收支.csv"
+TABLE = code_path.ROOT.parent / "运营" / "finance" / "收支.csv"  # 2026-12-03 起在仓库旁边的「运营」文件夹
 COLUMNS = ["类型", "名称", "金额", "备注"]
 KIND_KEYS = {text: key for key, text in finance_data.KINDS.items()}  # {"收入": "in", "支出": "out"}
 NAME = "finance.json"
@@ -187,7 +187,7 @@ def main():
     parser.add_argument("--out", help="只生成 json 写到这个文件，不上传")
     parser.add_argument("--show", action="store_true", help="看线上现在是什么")
     parser.add_argument("--init", action="store_true", help="建一张示例表")
-    parser.add_argument("--file", default=str(TABLE), help="表在哪（默认 finance/收支.csv）")
+    parser.add_argument("--file", default=str(TABLE), help="表在哪（默认 ../运营/finance/收支.csv）")
     parser.add_argument("--yes", action="store_true", help="不再问确认")
     args = parser.parse_args()
     path = Path(args.file)

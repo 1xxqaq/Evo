@@ -30,6 +30,7 @@ import live_collect  # noqa: E402
 import panel_app  # noqa: E402
 import screenshots  # noqa: E402
 import storage  # noqa: E402
+import paths  # noqa: E402
 from paths import CAPTURES_DIR, data_absolute, data_relative  # noqa: E402
 from test_replay import NIGHT, night_frames, picture, shot_time  # noqa: E402
 
@@ -284,7 +285,29 @@ def panel_checks():
         "总结页截图：删除这一局时一起删，删除确认框里也写了": not summary_del[1].exists() and row(summary_del) is None
         and "它的截图也会一起删除" in summary_page and "和它的截图" in summary_deleted,
         "总结页截图转成的 JPG：战绩页能打开（image/jpeg）": jpg_served(client, conn, summary_ok),
+        "识别截图：数据库里的截图位置指到截图文件夹外面（这里是数据库本身）时不发，回 404": outside_refused(client, conn, folder),
     }
+
+
+def outside_refused(client, conn, folder):
+    """截图位置被改成截图文件夹外面的文件：战绩页的"识别截图"不发它。"""
+    match_id = storage.insert_match(conn, {"ended_at": "2026-10-17 12:02:00", "evidence_path": str(folder / "panel.db")})
+    return (folder / "panel.db").is_file() and client.get(f"/evidence/{match_id}").status_code == 404
+
+
+def captures_root_checks():
+    """源码运行时 CAPTURES_DIR 是项目里的 captures/，用安装版打的局截图在数据文件夹里：两边的截图都算在截图文件夹里。"""
+    old = paths.CAPTURES_DIR
+    project = Path(tempfile.mkdtemp(prefix="evo-project-captures-", dir=storage.DB_PATH.parent.parent))
+    paths.CAPTURES_DIR = project
+    try:
+        data_shot = paths.DATA_DIR / "captures" / "live" / "20261017_120000" / "01.png"
+        return {"截图文件夹：项目里的 captures/ 和数据文件夹里的 captures 都算，数据库、绕出去的路径不算":
+                paths.in_captures(data_shot) and paths.in_captures(project / "live" / "01.png")
+                and not paths.in_captures(storage.DB_PATH)
+                and not paths.in_captures(paths.DATA_DIR / "captures" / ".." / "data" / "evo.db")}
+    finally:
+        paths.CAPTURES_DIR = old
 
 
 def jpg_served(client, conn, match):
@@ -413,6 +436,7 @@ def main():
     print("截图留不留")
     checks = jpg_checks()
     checks.update(panel_checks())
+    checks.update(captures_root_checks())
     checks.update(settings_checks())
     checks.update(organize_checks())
     checks.update(rule_checks())

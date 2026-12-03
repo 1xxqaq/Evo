@@ -67,24 +67,25 @@ from datetime import date
 from pathlib import Path
 
 import code_path  # noqa: F401  先把 code/ 加进搜索路径，下面才能 import 程序代码（见 code_path.py）
+import changelog
 import cos
 import mirrorchyan
 import release
 import release_card
 import update_check
+from changelog import NOTE_GROUPS, changelog_groups
 from release import DIST, README_NAME, Stop, git, sha256
 from storage import APP_VERSION
 
 ROOT = Path(__file__).resolve().parent.parent  # 项目文件夹（本文件在 tools/ 里）
-INDEX = ROOT / "site" / "index.html"
-CHANGELOG = ROOT / "site" / "changelog.html"
+SITE = ROOT.parent / "site"  # 官网仓库：Evo 仓库旁边的 site（E:\Evo-Apex\site，2026-12-03 起从 Evo 里拆出来，只在开发电脑上）
+INDEX = SITE / "index.html"
+CHANGELOG = SITE / "changelog.html"
 BUCKET = "evotracker"         # R2 存储桶，公开地址是 dl.evotracker.cn
 PAGES_PROJECT = "evotracker"  # Cloudflare Pages 项目，网址是 evotracker.cn
 DL = "https://dl.evotracker.cn"
 SITE_URL = "https://evotracker.cn/"
 CHANGELOG_URL = f"{SITE_URL}changelog"
-# 更新日志页按每条开头的"新增：""改进：""修复："分组（按这个顺序），别的开头都归到"其他"；后面是网页上小标签的样式
-NOTE_GROUPS = (("新增", "chg-new"), ("改进", "chg-better"), ("修复", "chg-fix"), ("其他", ""))
 ZIP_NAME = f"Evo-{APP_VERSION}-win64.zip"
 ZIP = DIST / ZIP_NAME
 ZIP_URL = f"{DL}/{ZIP_NAME}"
@@ -124,11 +125,11 @@ def md5(path):
     return digest.hexdigest()
 
 
-def wrangler(*args):
+def wrangler(*args, cwd=ROOT):
     exe = shutil.which("wrangler")
     if not exe:
         raise Stop("找不到 wrangler：先装 Node.js 和 Wrangler（npm install -g wrangler），再运行 wrangler login")
-    subprocess.run([exe, *args], cwd=ROOT, check=True)
+    subprocess.run([exe, *args], cwd=cwd, check=True)
 
 
 # ---------- 读线上的文件（地址后面加时间参数，绕过 CDN 缓存，读到的一定是刚传上去的） ----------
@@ -272,9 +273,18 @@ def prepare():
     release.check_clean(False)
     head = git("rev-parse", "--short", "HEAD")
     if ready(head):
+        if not update_check.is_test_version(APP_VERSION):
+            if changelog.NOTES_FILE.is_file():
+                for w in changelog.note_warnings(changelog.parse_notes_file()):
+                    print(f"    ⚠ {w}")
+            for w in changelog.date_warnings():
+                print(f"    ⚠ {w}")
+            problems = changelog.check_all(strict_version=True)
+            if problems:
+                raise Stop("更新日志校验未通过：\n      - " + "\n      - ".join(problems))
         print(f"    dist 里已经有提交 {head} 打的 {ZIP_NAME}，不用重新打包")
     else:
-        print("    运行 release.py（检查提交、测试、打包、自检、压缩、做补丁包，要几分钟）", flush=True)
+        print("    运行 release.py（同步贡献者与更新日志、检查提交、测试、打包、自检、压缩、做补丁包，要几分钟）", flush=True)
         if subprocess.run([sys.executable, "tools/release.py"], cwd=ROOT).returncode != 0:
             raise Stop("release.py 没有做完（原因见上面）")
         if not ready(head):
@@ -385,18 +395,7 @@ def update_site(digest, size, setup_sha, dry_run):
 
 
 # ---------- 更新日志页（site/changelog.html） ----------
-
-def changelog_groups(notes):
-    """更新内容按开头的"新增：""改进：""修复：""其他："分组、去掉开头（别的开头原样归到"其他"）。
-    返回 [(组名, 样式, [条目…])…]，空的组不要。0.4.0 时"其他："没去掉，页面上成了"其他"下面一条"其他：……"。"""
-    groups = {name: [] for name, _ in NOTE_GROUPS}
-    for note in notes:
-        name, sep, rest = note.partition("：")
-        if sep and name in groups and rest.strip():
-            groups[name].append(rest.strip())
-        else:
-            groups["其他"].append(note)
-    return [(name, css, groups[name]) for name, css in NOTE_GROUPS if groups[name]]
+# 分组规则 NOTE_GROUPS 与 changelog_groups 由 tools/changelog.py 统一提供（顶部已导入）
 
 
 def changelog_entry(latest):
@@ -546,9 +545,11 @@ def publish(dry_run, changelog_ok):
     if site_is_new(digest):
         print("    线上的官网已经是新版本，跳过")
     elif dry_run:
-        print(f"    （试运行）会运行 wrangler pages deploy site --project-name {PAGES_PROJECT} --branch main")
+        print(f"    （试运行）会在 {SITE} 里运行 wrangler pages deploy . --project-name {PAGES_PROJECT} --branch main")
     else:
-        wrangler("pages", "deploy", "site", "--project-name", PAGES_PROJECT, "--branch", "main", "--commit-dirty=true")
+        # 在官网仓库里传：Cloudflare 上记下的是官网仓库的提交（刚改的下载区、更新日志还没提交，所以带 --commit-dirty）
+        wrangler("pages", "deploy", ".", "--project-name", PAGES_PROJECT, "--branch", "main", "--commit-dirty=true", cwd=SITE)
+        print(f"    传好了。官网仓库（{SITE}）里刚改的下载区、更新日志还没提交：发完版在那里提交一次")
 
     step(8, "确认官网已经是新版本")
     if dry_run:

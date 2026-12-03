@@ -29,6 +29,8 @@
 //
 // 部署见 wrangler.toml 开头；测试：node server/account/test.mjs（不用 wrangler、不联网）
 
+import { clientIp } from "../relay/client_ip.js";
+
 export const CODE_MINUTES = 10;
 export const MAX_TRIES = 5;
 export const RESEND_SECONDS = 60;
@@ -122,11 +124,12 @@ export function cleanText(value, max) {
 }
 
 const codeHash = (email, purpose, code) => sha256(`${email}|${purpose}|${code}`);
-const ipOf = (request) => request.headers.get("CF-Connecting-IP") || "unknown";
+// 玩家的 IP：经香港备用线路来的认它带来的真实 IP（口令对上才认，server/relay/client_ip.js）
+const ipOf = (request, env) => clientIp(request, env);
 
-async function limited(limiter, request) {
+async function limited(limiter, request, env) {
   if (!limiter) return false;  // 测试、本机运行时没有限速绑定
-  const { success } = await limiter.limit({ key: ipOf(request) });
+  const { success } = await limiter.limit({ key: ipOf(request, env) });
   return !success;
 }
 
@@ -305,7 +308,7 @@ async function deliver(env, email, code, purpose) {
 // 发一个验证码：先查限速，再发信，发出去了才存验证码（发信失败的也记一次发信记录，算进 1 小时的次数；
 // 换腾讯云重发不再记一次，免得一次请求吃掉两次名额）
 async function sendCode(env, request, email, purpose, accountId = null) {
-  if (await limited(env.CODE_LIMITER, request)) return fail("too_often", 429, { wait: RESEND_SECONDS });
+  if (await limited(env.CODE_LIMITER, request, env)) return fail("too_often", 429, { wait: RESEND_SECONDS });
   const now = Date.now();
   const last = await env.DB.prepare("SELECT sent_at FROM codes WHERE email = ? AND purpose = ?").bind(email, purpose).first();
   if (last && now - last.sent_at < RESEND_SECONDS * 1000) {
@@ -351,7 +354,7 @@ async function checkCode(env, email, purpose, code, accountId = null) {
 // ---------- 登录 ----------
 
 async function login(env, request) {
-  if (await limited(env.LOGIN_LIMITER, request)) return fail("too_often", 429, { wait: 60 });
+  if (await limited(env.LOGIN_LIMITER, request, env)) return fail("too_often", 429, { wait: 60 });
   const body = await readJson(request);
   const email = cleanEmail(body?.email);
   if (!email) return fail("bad_email");
@@ -577,7 +580,7 @@ export default {
     };
     const route = routes[`${method} ${pathname}`];
     if (!route) return fail("not_found", 404);
-    if (await limited(env.API_LIMITER, request)) return fail("too_often", 429, { wait: 60 });
+    if (await limited(env.API_LIMITER, request, env)) return fail("too_often", 429, { wait: 60 });
     const me = await signedIn(env, request);
     if (!me) return fail("signed_out", 401);
     return route(me);

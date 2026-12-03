@@ -28,8 +28,9 @@ W, H = 1262, 988  # 和官网首页 <img> 上写的宽高一样，换图时页�
 RADIUS = 8  # Windows 11 窗口的圆角
 PAGES = {"overview": "/", "matches": "/matches", "settings": "/settings"}
 README_DIR = ROOT / "docs" / "images"
-SITE_IMG = ROOT / "site" / "img"
-INDEX = ROOT / "site" / "index.html"
+SITE = ROOT.parent / "site"  # 官网仓库：Evo 仓库旁边的 site（E:\Evo-Apex\site，2026-12-03 起从 Evo 里拆出来，只在开发电脑上）
+SITE_IMG = SITE / "img"
+INDEX = SITE / "index.html"
 NO_ANIMATION = "<style>*,*::before,*::after{animation:none!important;transition:none!important}</style>"
 
 
@@ -57,7 +58,7 @@ def update_site(files):
         if n != 1:
             sys.exit(f"site/index.html 里 img/{name}….webp 应该有 1 处，找到 {n} 处：网页的写法可能变了，请手动改")
     INDEX.write_bytes(html.encode("utf-8"))
-    used = "".join(p.read_bytes().decode("utf-8") for p in (ROOT / "site").glob("*.html"))
+    used = "".join(p.read_bytes().decode("utf-8") for p in SITE.glob("*.html"))
     for old in SITE_IMG.glob("*.webp"):
         if re.fullmatch(rf"({'|'.join(PAGES)})(-.*)?\.webp", old.name) and f"img/{old.name}" not in used:
             old.unlink()
@@ -112,7 +113,7 @@ def main():
         update_site(site_files)
         print("site/index.html 已改好；上传官网才生效")
     else:
-        print("没有 site/ 文件夹，或者官网首页没用这几张截图：跳过官网的截图")
+        print(f"没有官网仓库（{SITE}），或者官网首页没用这几张截图：跳过官网的截图")
 
 
 if __name__ == "__main__":

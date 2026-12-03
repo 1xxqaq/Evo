@@ -22,6 +22,7 @@
 运行：python tests/test_updater.py
 """
 
+import ctypes
 import hashlib
 import http.server
 import io
@@ -40,6 +41,7 @@ from unittest import mock
 from fake_game import report  # 要在项目代码之前导入（设置临时数据文件夹）
 
 import app_settings
+import game_detect
 import mirrorchyan
 import panel_app
 import storage
@@ -786,11 +788,22 @@ def panel_checks(base):
 
         app.game = True
         page = client.get("/").get_data(as_text=True)
+        settings_page = client.get("/settings").get_data(as_text=True)
         out["Apex 开着：按钮变灰，旁边写原因"] = (
             'disabled aria-describedby="update-blocked-top"' in page and "Apex 正在运行" in page)
+        out["Apex 开着且已下载好：提示条和设置页带上轮询标记，游戏关掉后能自动解锁按钮"] = (
+            'data-update-poll="ready" data-update-version="9.9.9" data-update-blocked="1"' in page
+            and '<div class="update-status" data-update-poll="ready" data-update-version="9.9.9" data-update-blocked="1">' in settings_page
+            and bool(client.get("/update/progress").get_json().get("blocked")))
         blocked = client.post("/update/install", data={"token": token, "next": "/"}, follow_redirects=True)
         out["Apex 开着时点安装：不装，说原因"] = "Apex 正在运行" in blocked.get_data(as_text=True) and not app.quit_called.is_set()
         app.game = False
+        unblocked_progress = client.get("/update/progress").get_json()
+        unblocked_page = client.get("/").get_data(as_text=True)
+        out["关掉 Apex 后：进度接口不再拦住，页面去掉轮询标记、按钮恢复可点"] = (
+            unblocked_progress.get("phase") == "ready" and not unblocked_progress.get("blocked")
+            and 'data-update-blocked="1"' not in unblocked_page
+            and 'disabled aria-describedby="update-blocked-top"' not in unblocked_page)
 
         with mock.patch.object(updater, "_launch_installer", lambda _v: None):
             done = client.post("/update/install", data={"token": token, "next": "/"}, follow_redirects=True)
@@ -1070,6 +1083,47 @@ def switch_checks(base):
     return out
 
 
+def zombie_process_checks():
+    """game_detect.processes：Windows 快照里残留的 0 线程僵尸进程（已退出但句柄未释）不算在运行。"""
+    out = {}
+
+    def run_with(entries):
+        idx = {"i": 0}
+
+        class FakeK32:
+            def CreateToolhelp32Snapshot(self, _flags, _pid):
+                idx["i"] = 0
+                return 1234
+
+            def _fill(self, _snap, ptr):
+                if idx["i"] >= len(entries):
+                    return 0
+                pid, threads, name = entries[idx["i"]]
+                idx["i"] += 1
+                entry = ctypes.cast(ptr, ctypes.POINTER(game_detect.PROCESSENTRY32W)).contents
+                entry.th32ProcessID = pid
+                entry.cntThreads = threads
+                entry.szExeFile = name
+                return 1
+
+            Process32FirstW = _fill
+            Process32NextW = _fill
+
+            def CloseHandle(self, _h):
+                return 1
+
+        with mock.patch.object(game_detect, "_kernel32", FakeK32()):
+            return game_detect.processes(), game_detect.game_running()
+
+    procs, running = run_with([(100, 12, "explorer.exe"), (4321, 0, "r5apex_dx12.exe")])
+    out["残留的 0 线程 Apex 僵尸进程：不算在运行（不拦住更新）"] = (
+        not running and procs == [(100, "explorer.exe")])
+    procs2, running2 = run_with([(100, 12, "explorer.exe"), (4321, 48, "r5apex_dx12.exe")])
+    out["正常运行的 Apex 进程（线程数 > 0）：正常识别为正在运行"] = (
+        running2 and (4321, "r5apex_dx12.exe") in procs2)
+    return out
+
+
 def main():
     print("一键更新：下载、核对、安装、恢复、面板")
     server, base = start_server()
@@ -1087,6 +1141,7 @@ def main():
         checks.update(replace_checks())
         checks.update(after_checks())
         checks.update(panel_checks(base))
+        checks.update(zombie_process_checks())
     finally:
         server.shutdown()
     return report(checks)

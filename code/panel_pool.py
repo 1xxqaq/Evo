@@ -8,9 +8,10 @@
 - 关掉：浮层里的开关；关了不再传，已经传上去的在素材池网站上删（网站还没做）
 """
 
+import secrets
 from datetime import datetime, timedelta
 
-from flask import Blueprint, current_app, jsonify, request
+from flask import Blueprint, abort, current_app, jsonify, request
 
 import account
 import app_settings
@@ -57,6 +58,8 @@ def _fresh(me):
 @bp.route("/pool/status")
 def status():
     """浮层打开时问：本机传过几份、还有几份没传；开着时顺便问服务器我的份数、名次（10 分钟内问过就用上次的）。"""
+    if not secrets.compare_digest(str(request.args.get("t") or "").encode(), current_app.config["TOKEN"].encode()):
+        abort(403)
     info = card()
     if info["state"] != "on":
         return jsonify({"ok": True, **info})
