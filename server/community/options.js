@@ -50,6 +50,13 @@ export const OPTIONS = [
     "fields": []
   },
   {
+    "id": "reflex",
+    "set": null,
+    "label": "N 卡低延迟（Reflex）",
+    "args": "+gfx_nvnUseLowLatency 1",
+    "fields": []
+  },
+  {
     "id": "fullscreen",
     "set": "window",
     "label": "全屏",

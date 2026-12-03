@@ -32,6 +32,8 @@ GROUPS = (
         {"id": "showpos", "label": "显示速度和位置", "args": "+cl_showpos 1", "note": "左上角显示移动速度、位置和视角"},
         {"id": "input_thread", "label": "画面不占输入的核心", "args": "-no_render_on_input_thread",
          "note": "官方给的：6 核以上的 CPU 可能更顺，核心少的可能反而更卡"},
+        {"id": "reflex", "label": "N 卡低延迟（Reflex）", "args": "+gfx_nvnUseLowLatency 1",
+         "note": "打开 NVIDIA Reflex 低延迟，只对 N 卡有用；和游戏设置里打开 NVIDIA Reflex 一样"},
     )},
     {"id": "display", "title": "画面和窗口", "sets": (
         {"id": "window", "title": "窗口模式", "options": (
@@ -41,7 +43,7 @@ GROUPS = (
         )},
     ), "items": (
         {"id": "res", "label": "分辨率", "args": "-w {w} -h {h}",
-         "note": "游戏画面用这个分辨率；4:3 拉伸常见 1440×1080、1920×1440、2560×1920",
+         "note": "游戏画面用这个分辨率；4:3 拉伸常见 1440×1080、1920×1440、2560×1920，16:10 常见 1920×1200、2560×1600",
          "fields": ({"key": "w", "label": "宽", "unit": "", "default": 1920, "min": 640, "max": 7680},
                     {"key": "h", "label": "高", "unit": "", "default": 1080, "min": 480, "max": 4320})},
         {"id": "letterbox", "label": "去黑边", "args": "+mat_letterbox_aspect_goal 0 +mat_letterbox_aspect_threshold 0",
