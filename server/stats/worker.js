@@ -86,7 +86,7 @@ const STRATEGY = /^[a-z]{1,16}$/;
 const DAY_SECONDS = [0, 86400];
 const PROFILE_COLUMNS = ["gpu", "cpu", "ram_gb", "refresh", "laptop", "lang", "tz", "recording", "rec_strategy", "paiquan",
                          "autostart", "source"];
-const ACTIVITY_COLUMNS = ["pages", "live", "jump", "hours", "promo"];  // promo 2026-12-03 加的（server/stats/add_promo.sql）
+const ACTIVITY_COLUMNS = ["pages", "live", "jump", "hours", "promo"];  // promo 2026-12-03 加的（线上的表当天加了这一列）
 
 class Bad extends Error {}
 

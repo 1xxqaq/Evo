@@ -158,12 +158,12 @@ def main():
     table(f"从哪儿知道 Evo 的（{n} 人答了；跳过的不算）", ("来源", "人数", "占比"), out)
 
     # ---------- 赞助位（2026-12-03，code/promo_data.py）：每一条的展示、点击、关掉，给赞助商看的数 ----------
-    try:  # 服务器还没运行 server/stats/add_promo.sql 时没有 promo 这一列，单独查、查不到不影响上面的
+    try:  # promo 列 2026-12-03 才加（本机 wrangler dev 的老数据库可能还没有），单独查、查不到不影响上面的
         (promos,) = query([
             "SELECT a.key AS name, " + ", ".join(f"SUM(json_extract(a.value, '$[{i}]')) AS c{i}" for i in range(5))
             + f", COUNT(DISTINCT d.id) AS people {each('promo', 'a')} GROUP BY a.key ORDER BY a.key"], args.local)
     except SystemExit:
-        print("\n== 赞助位\n  读不到（服务器的 daily 表还没有 promo 这一列：先运行 server/stats/add_promo.sql）")
+        print("\n== 赞助位\n  读不到（这个数据库的 daily 表没有 promo 这一列：ALTER TABLE daily ADD COLUMN promo TEXT）")
     else:
         table("赞助位：每一条的展示和点击（只算开了匿名统计的玩家；展示 = 打开页面时看得见，侧边栏收起时不算）",
               ("编号", "侧边栏展示", "点击", "点击率", "总览页展示", "点击", "点击率", "关掉", "人数"),
