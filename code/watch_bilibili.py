@@ -39,6 +39,7 @@ CONFIG = bili_login.CONFIG
 TIMEOUT = live_status.CONFIG["timeout"]
 BEST = 10000        # 没选过清晰度时要这一档（原画）
 REUSE_SECONDS = 20  # 刚取过的地址这么久以内直接用（页面先问有哪些清晰度，紧接着就要开播）
+RECENT_LIMIT = 8    # 多屏同看时最多缓存这么多个（房间, 清晰度）刚取过的地址
 MAX_SEGMENT = 64 * 1024 * 1024  # HLS 的一段最多读这么多（原画 3 秒一段约 3 MB）
 FLV_WAIT = 5        # 连 FLV 的一个服务器最多等这么久（后面还有别的服务器和 HLS 可以试）
 _recent = {}
@@ -64,9 +65,10 @@ def _urls(codec):
     return sorted(urls, key=lambda url: "mcdn" in urllib.parse.urlsplit(url).netloc)
 
 
-def parse(body):
+def parse(body, wanted=None):
     """getRoomPlayInfo 的回包 → {"hls": [播放列表地址], "flv": [FLV 地址], "kind": 先接哪一种（"flv" / "mpegts"；只是告诉页面一声，
-    播放器自己认得出格式），"rate", "qualities", "ttl"}。只看 H.264 的。没开播、两种地址都没有抛 BiliPlayError。"""
+    播放器自己认得出格式），"rate", "qualities", "ttl"}。只看 H.264 的。没开播、两种地址都没有抛 BiliPlayError。
+    wanted：玩家要的清晰度编号；FLV 和 HLS 都有时，若只有 HLS 给到了这一档就优先用 HLS，否则照旧先 FLV。"""
     if not isinstance(body, dict) or body.get("code") != 0:
         raise BiliPlayError(f"B站的取流接口回了 code={body.get('code') if isinstance(body, dict) else body}"
                             f"（{body.get('message') if isinstance(body, dict) else ''}）")
@@ -84,15 +86,19 @@ def parse(body):
                     found[key] = codec
     if not found:
         raise BiliPlayError("B站没给 H.264 的视频地址")
-    chosen = found.get("flv") or found["hls"]  # 清晰度看先接的那一种
+    chosen_kind = "flv" if "flv" in found else "hls"
+    if wanted is not None and "flv" in found and "hls" in found:
+        if _number(found["hls"].get("current_qn")) == wanted and _number(found["flv"].get("current_qn")) != wanted:
+            chosen_kind = "hls"
+    chosen = found[chosen_kind]
     accept = [qn for qn in map(_number, chosen.get("accept_qn") or []) if qn is not None]
     return {"hls": _urls(found["hls"]) if "hls" in found else [], "flv": _urls(found["flv"]) if "flv" in found else [],
-            "kind": "flv" if "flv" in found else "mpegts", "rate": str(_number(chosen.get("current_qn"))), "ttl": None,
+            "kind": "flv" if chosen_kind == "flv" else "mpegts", "rate": str(_number(chosen.get("current_qn"))), "ttl": None,
             "qualities": [{"id": str(qn), "name": names.get(qn) or str(qn)} for qn in dict.fromkeys(accept)]}
 
 
 def resolve(room, rate=None, ask=None, cookie=None, reuse=False, now=None):
-    """取地址。rate：清晰度编号（None = 要原画）。返回 parse() 的结果（"rate" 是实际给的那一档）。
+    """取地址。rate：清晰度编号（None = 要原画）。返回 parse() 的结果（"rate" 是实际给的那一档，"logged" 是有没有带着登录）。
     reuse：REUSE_SECONDS 秒以内 remember() 过同一个（房间, 清晰度）就直接用（只用一次）。"""
     wanted = _number(rate)
     wanted = wanted if wanted and wanted > 0 else BEST
@@ -103,18 +109,28 @@ def resolve(room, rate=None, ask=None, cookie=None, reuse=False, now=None):
         if saved and 0 <= moment - saved[0] < REUSE_SECONDS:
             return saved[1]
     url = CONFIG["play_api"] + f"&room_id={urllib.parse.quote(str(room))}&qn={wanted}"
+    used_cookie = bili_login.cookie() if cookie is None else cookie
     try:
-        body, _ = (ask or bili_login.request)(url, bili_login.cookie() if cookie is None else cookie)
+        body, _ = (ask or bili_login.request)(url, used_cookie)
     except bili_login.BiliError as e:
         raise BiliPlayError(str(e)) from e
-    return parse(body)
+    result = parse(body, wanted=wanted)
+    result["logged"] = bool(used_cookie)
+    return result
 
 
 def remember(room, rate, found, now=None):
-    """页面刚问过清晰度：把取到的地址留着，紧接着开播时直接用。"""
+    """页面刚问过清晰度：把取到的地址留着，紧接着开播时直接用（保留多屏同看时其他房间刚取的缓存）。"""
+    moment = time.time() if now is None else now
+    key = (str(room), _number(rate) or BEST)
     with _lock:
-        _recent.clear()  # 一次只播一路，只留最近的一个
-        _recent[(str(room), _number(rate) or BEST)] = (time.time() if now is None else now, found)
+        for old_key, (ts, _) in list(_recent.items()):
+            if not (0 <= moment - ts < REUSE_SECONDS):
+                _recent.pop(old_key, None)
+        _recent[key] = (moment, found)
+        while len(_recent) > RECENT_LIMIT:
+            oldest = min(_recent, key=lambda k: _recent[k][0])
+            _recent.pop(oldest, None)
 
 
 def _request(url):
@@ -205,7 +221,8 @@ def open_relay(room, rate=None, on_event=None):
     def hls():
         return hls_relay.HlsRelay(lambda: again("hls")["hls"], fetch, on_event=on_event)
 
-    makers = [(name, make) for name, make in (("FLV", flv), ("HLS", hls)) if first[name.lower()]]
+    order = (("HLS", hls), ("FLV", flv)) if first.get("kind") == "mpegts" else (("FLV", flv), ("HLS", hls))
+    makers = [(name, make) for name, make in order if first[name.lower()]]
     return Either(makers, on_event)
 
 
