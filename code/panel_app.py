@@ -130,9 +130,13 @@ CHART_W, CHART_H = 600, 200  # 走势图的坐标范围（网页上会按卡片�
 
 
 def choose_range(args):
-    """网址里的范围 → 范围的键；没写、不认识、配置里没有上赛季时用默认（本赛季）。"""
+    """网址里的范围 → 范围的键；没写、不认识、配置里没有上赛季时用默认（本赛季）。
+    自选日期写成 range=2026-11-01~2026-12-03（见 custom_dates）；日期框提交上来的 from / to 也认。"""
     key = args.get("range")
-    return key if key in ranges_now() else DEFAULT_RANGE
+    if key in ranges_now():
+        return key
+    picked = custom_dates(key) or custom_dates(f"{args.get('from', '')}{CUSTOM_SEP}{args.get('to', '')}")
+    return custom_key(*picked) if picked else DEFAULT_RANGE
 
 
 def range_season(range_key):
@@ -145,8 +149,8 @@ def ranges_now():
     return {k: v for k, v in RANGES.items() if k != "last" or seasons.previous() is not None}
 
 
-def range_titles():
-    """范围按钮悬停时的说明：本赛季、上赛季是第几赛季、从哪天起。"""
+def range_titles(range_key=None):
+    """范围按钮悬停时的说明：本赛季、上赛季是第几赛季、从哪天起；选了自选日期时也写上是哪几天。"""
     out = {}
     for key in ("season", "last"):
         number = range_season(key)
@@ -154,17 +158,102 @@ def range_titles():
             start, end = seasons.bounds(number)
             out[key] = f"{seasons.label(number)}：{start[5:10].replace('-', '/')} 起" + (
                 f"，到 {end[5:10].replace('-', '/')}" if end else "")
+    picked = custom_dates(range_key)
+    if picked:
+        first, last = (f"{d:%Y/%m/%d}" for d in picked)
+        out[range_key] = f"自选日期：{first}" + (f" 到 {last}" if last != first else "")
     return out
+
+
+# ---- 自选日期（任选一段时间看 RP 走势和统计；总览页、数据页"我的"）----
+# 范围键写成 起始日期~结束日期（都含），放进网址的 range 里，和别的范围一样一路带着走（翻到完整表格、六维图……）。
+# 每天和"今日"一样从早上 5 点算起（DAY_START_HOUR）：打到凌晨的局仍算前一天。
+CUSTOM_SEP = "~"
+# 认的年份：超出的当作日期写错了（手改网址写成 9999-12-31 时，结束那天再加一天会超出 Python 能表示的日期，页面报错）
+CUSTOM_YEARS = (2000, 2099)
+
+
+def custom_dates(range_key):
+    """自选日期的范围键 → (起始日期, 结束日期)；不是自选日期、日期写错了（含年份不在 CUSTOM_YEARS 里）返回 None。
+    前后写反了照样认。"""
+    if not range_key or range_key.count(CUSTOM_SEP) != 1:
+        return None
+    try:
+        first, last = (date.fromisoformat(part.strip()) for part in range_key.split(CUSTOM_SEP))
+    except ValueError:
+        return None
+    if not all(CUSTOM_YEARS[0] <= d.year <= CUSTOM_YEARS[1] for d in (first, last)):
+        return None
+    return (first, last) if first <= last else (last, first)
+
+
+def custom_key(first, last):
+    return f"{first:%Y-%m-%d}{CUSTOM_SEP}{last:%Y-%m-%d}"
+
+
+def custom_bounds(first, last):
+    """自选日期 → 时间段 [起, 止)，和数据库里 ended_at、read_at 一样的写法（起始那天早上 5 点到结束第二天早上 5 点）。"""
+    start = datetime(first.year, first.month, first.day, DAY_START_HOUR)
+    end = datetime(last.year, last.month, last.day, DAY_START_HOUR) + timedelta(days=1)
+    return f"{start:%Y-%m-%d %H:%M:%S}", f"{end:%Y-%m-%d %H:%M:%S}"
+
+
+def game_day(stamp):
+    """一局（一次大厅读数）算哪一天：早上 5 点以前的算前一天。没有时间返回 None。"""
+    if not stamp:
+        return None
+    return (datetime.strptime(stamp, "%Y-%m-%d %H:%M:%S") - timedelta(hours=DAY_START_HOUR)).date()
+
+
+def range_label(range_key):
+    """范围在页面上的名字（卡片标题"传奇表现 · 本赛季"、"本赛季 RP"……）。自选日期写成 11/01–12/03，
+    不是今年的带上年份，只选了一天的写一天。"""
+    picked = custom_dates(range_key)
+    if not picked:
+        return RANGES.get(range_key, RANGES[DEFAULT_RANGE])
+    first, last = picked
+    fmt = "%m/%d" if first.year == last.year == date.today().year else "%Y/%m/%d"
+    return f"{first:{fmt}}" if first == last else f"{first:{fmt}}–{last:{fmt}}"
+
+
+def ranges_shown(range_key):
+    """模板里的 ranges：能选的范围，选了自选日期时再加上它（模板用 ranges[range_key] 写标题；按钮那一排跳过它）。"""
+    out = ranges_now()
+    if custom_dates(range_key):
+        out[range_key] = range_label(range_key)
+    return out
+
+
+def range_pick(range_key, rows):
+    """范围按钮旁边"自选日期"的两个日期框：现在填的（没选时是最近 7 天）、能选的最早一天（第一局那天）和最晚一天（今天）。"""
+    today = day_start(datetime.now()).date()
+    first_day = next((d for d in (game_day(r["ended_at"]) for r in rows) if d), None)
+    picked = custom_dates(range_key)
+    first, last = picked if picked else (max(today - timedelta(days=6), first_day or today), today)
+    return {"on": picked is not None, "from": f"{first:%Y-%m-%d}", "to": f"{last:%Y-%m-%d}",
+            "min": f"{min(first_day or today, first):%Y-%m-%d}", "max": f"{max(today, last):%Y-%m-%d}"}
+
+
+def range_ended(range_key):
+    """自选日期整段都已经过去了（结束那天早于今天）：走势图上不画现在的猎杀线，和上赛季一样。"""
+    picked = custom_dates(range_key)
+    return picked is not None and picked[1] < day_start(datetime.now()).date()
 
 
 def range_scope(rows, lobby, range_key):
     """一个范围里的局，和段位卡片、走势图、六维图分段用的局和大厅读数：
-    赛季（本赛季 / 上赛季）只用这个赛季的（上赛季的段位卡片就是上赛季结束时的段位）；近 30 局、全部用全部的。
+    赛季（本赛季 / 上赛季）只用这个赛季的（上赛季的段位卡片就是上赛季结束时的段位）；近 30 局、全部用全部的；
+    自选日期只用这几天的（段位卡片是这段时间最后读到的段位）。
     返回 (范围里的局, 段位用的局, 段位用的大厅读数)。"""
     if range_key == "30":
         return rows[-30:], rows, lobby
     if range_key == "all":
         return rows, rows, lobby
+    picked = custom_dates(range_key)
+    if picked:
+        start, end = custom_bounds(*picked)
+        in_range = [r for r in rows if r["ended_at"] and start <= r["ended_at"] < end]
+        return in_range, in_range, [r for r in lobby if r["read_at"] and start <= r["read_at"] < end]
     number = range_season(range_key)
     in_season = seasons.pick(rows, number)
     return in_season, in_season, seasons.pick(lobby, number, key="read_at")
@@ -1241,14 +1330,29 @@ def radar_fragment():
     names = account_view()["names"]
     in_range, rank_rows, rank_lobby = range_scope(storage.all_matches(db(), names), storage.lobby_readings(db(), names),
                                                   range_key)
-    return render_template("radar_fragment.html", size=size, range_label=RANGES[range_key],
+    return render_template("radar_fragment.html", size=size, range_label=range_label(range_key),
                            radar=radar_card(rank_rows, in_range, rank_lobby))
 
 
 # ---------- 页面 ----------
 
+def picked_dates_redirect(endpoint, **path_args):
+    """"自选日期"的日期框提交上来的是 ?from=…&to=…：换成 ?range=起~止 再打开一次（见 custom_dates），
+    网址和别的范围一样，六维图、换模式、打开完整表格的链接都只认 range。不是日期框提交的返回 None。"""
+    if "from" not in request.args and "to" not in request.args:
+        return None
+    args = {k: v for k, v in request.args.items() if k not in ("from", "to", "range")}
+    key = choose_range(request.args)
+    if key != DEFAULT_RANGE:
+        args["range"] = key
+    return redirect(url_for(endpoint, **path_args, **args))
+
+
 @app.route("/")
 def overview():
+    moved = picked_dates_redirect("overview")
+    if moved:
+        return moved
     range_key = choose_range(request.args)
     names = account_view()["names"]
     rows = storage.all_matches(db(), names)
@@ -1269,16 +1373,24 @@ def overview():
             {**share_options("overview", range=share_range), "label": f"{RANGES[share_range]}概况",
              "review": sum(1 for r in shared if r["needs_review"])},
         ]}
+    custom = custom_dates(range_key) is not None
+    # 上赛季（自选日期整段都过去了）的走势图不画现在的猎杀线
+    chart = rp_chart(in_range, rank_lobby,
+                     None if range_key == "last" or range_ended(range_key) else predator_line.chart_line(predator))
+    if chart and custom:  # 自选日期：图下面两头写第一局、最后一局是什么时候打的（不写"N 局前"）
+        scored = [r for r in in_range if rank_score(r) is not None]
+        chart.update(first_at=time_text(scored[0]["ended_at"]), last_at=time_text(scored[-1]["ended_at"]))
 
     return render_template(
         "overview.html",
         range_key=range_key,
-        ranges=ranges_now(),
-        range_titles=range_titles(),
+        ranges=ranges_shown(range_key),
+        range_titles=range_titles(range_key),
+        range_pick=range_pick(range_key, rows),  # 范围按钮旁边的"自选日期"
+        custom=custom,
         season_label=seasons.label(range_season(range_key)) if range_season(range_key) else None,
         rank=rank_card(rank_rows, rank_lobby),
-        # 上赛季的走势图不画现在的猎杀线
-        chart=rp_chart(in_range, rank_lobby, None if range_key == "last" else predator_line.chart_line(predator)),
+        chart=chart,
         range_rp=rp_sum(in_range),
         today_rp=rp_sum(today),
         today_games=sum(1 for r in today if in_stats(r)),  # 开局就退出的局不算局数（2026-12-02）
@@ -1467,6 +1579,9 @@ def stats(part=None):
         return stats_everyone(part)
     if part is not None and part not in STATS_PARTS:
         abort(404)
+    moved = picked_dates_redirect("stats", part=part)
+    if moved:
+        return moved
     range_key = choose_range(request.args)
     mode_key = choose_mode(request.args)
     names = account_view()["names"]
@@ -1488,8 +1603,9 @@ def stats(part=None):
         part=part,
         peek=PEEK_ROWS,
         range_key=range_key,
-        ranges=ranges_now(),
-        range_titles=range_titles(),
+        ranges=ranges_shown(range_key),
+        range_titles=range_titles(range_key),
+        range_pick=range_pick(range_key, rows),  # 范围按钮旁边的"自选日期"
         mode_key=mode_key,
         modes=MODES,
         mode_titles=MODE_TITLES,
