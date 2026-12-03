@@ -27,7 +27,7 @@ Evo：一个轻量、开源的 Apex Legends 战绩记录器，面向 PC 玩家�
 - 一个窗口做一件事（2026-10-28 用户说的工作方式），东西按主题放、不按时间放：
   - 用户定下来、以后都适用的规矩：写进对应的 `docs/` 文档（或本文件）；只和某条待办有关的决定：写在 todo.md 那一条里；分析过程、实测数据：写进对应的 `docs/`
   - 做完一项：从 todo.md 删掉，提交说明里写清改了什么、为什么、怎么验证的（不另记里程碑）；发版、重新安装时在 progress.md 记一笔
-  - 官网在自己的仓库 `E:\Evo-Apex\site` 里提交（2026-12-03 起，提交说明写清改了什么、为什么），和 Evo 有关的（隐私页、下载区等）照旧在 `docs/底座.md` 写一笔；小程序的文件 git 不记录：改了要在 `docs/小程序.md` 里写一笔
+  - 官网在自己的仓库 `E:\Evo-Apex\site` 里提交（2026-12-03 起，提交说明写清改了什么、为什么；推到 GitHub 私有仓库 `Evo-Apex/site`，推之前照样先列给用户），和 Evo 有关的（隐私页、下载区等）照旧在 `docs/底座.md` 写一笔；小程序的文件 git 不记录：改了要在 `docs/小程序.md` 里写一笔
   - 不要把待办写进本文件
 - 改了模型：流程图、对局全流程图.md 要跟着改，三者（代码、流程图、记录）以最新讨论为准
 
@@ -39,7 +39,7 @@ Evo：一个轻量、开源的 Apex Legends 战绩记录器，面向 PC 玩家�
 | 引擎 | OCR 本身（RapidOCR + PP-OCRv6 模型文件），模型用到的一个工具 |
 | 页面 | Evo 窗口里的面板（`panel/`、`panel_app.py`） |
 | 底座 | 托盘、进程、数据库、文件位置、检查更新、打包安装。用户不太关心细节，但**改动也要先问**：问的时候写短一些（改什么、为什么、对用户有什么影响、我的建议），原理不展开 |
-| 网站 | 官网和下载。官网是单独的仓库 `E:\Evo-Apex\site`（2026-12-03 从 Evo 里拆出来；只在本机、不推到 GitHub）；文档里写的 `site/…` 都指它 |
+| 网站 | 官网和下载。官网是单独的仓库 `E:\Evo-Apex\site`（2026-12-03 从 Evo 里拆出来；备份在 GitHub 私有仓库 `Evo-Apex/site`，Cloudflare 上照旧是直接上传）；文档里写的 `site/…` 都指它 |
 | 小程序 | 微信小程序「派圈助手」（仓库 `E:\Evo-Apex\paiquan-miniprogram`）和它的云端（微信云开发的云函数、云数据库；和 Evo 有关的云函数是 `evo_pc`、`evo_mp`、`evo_qrpool`），Evo 里上传战绩的那部分也算 |
 
 ## 关于我（开发者）
@@ -71,7 +71,7 @@ Evo：一个轻量、开源的 Apex Legends 战绩记录器，面向 PC 玩家�
 - 文件布局：程序代码在 `code/`（互相 import 时直接写模块名，如 `import storage`）；只在开发时用的脚本（打包、安装、发布、伪数据、探测工具、`evo.spec`）在 `tools/`（先 `import code_path` 才能 import 程序代码）；测试在 `tests/`；根目录只放文档和文件夹；素材放 `assets/`。运行命令都带上文件夹，如 `python code/evo_app.py`、`python tools/build.py`
 - 截屏：默认截整个主显示器 `dxcam`（备选 `mss`）；设置页"截屏方式"可以改成只抓 Apex 的窗口（Windows Graphics Capture，comtypes 直接调，不加包，`code/wgc_capture.py`；2026-11-30 起是默认，2026-12-02 用户改成可选：一些全屏、高刷新率的电脑上它让游戏卡）；图像 `opencv-python-headless` + `numpy`（不要装 `opencv-python`，会冲突）；引擎 RapidOCR + onnxruntime（模型内置、单线程）；存储 SQLite；面板 Flask + 纯 HTML/CSS；窗口 `pywebview` + WebView2；托盘 `pystray`；打包 PyInstaller（一个文件夹）。细节见 docs/底座.md
 - 小程序：微信原生写法（JavaScript + WXML / WXSS）+ 微信云开发（云函数用 Node.js），用微信开发者工具调试。细节见 docs/小程序.md
-- 本机文件夹（2026-12-03 用户定的）：`E:\Evo-Apex`（和 GitHub 组织同名）下面每个仓库一个文件夹，用 GitHub 上的仓库名：本体 `E:\Evo-Apex\Evo`、派圈助手 `E:\Evo-Apex\paiquan-miniprogram`；上一层不是仓库，总说明在 `E:\Evo-Apex\AGENTS.md`。官网 `site\`（本机仓库，不推）；不是仓库的：`运营\`（电竞名单 `esports\`、收支表 `finance\`，`tools/esports.py`、`tools/finance.py` 读这里）、`ref\`（参考的别人的项目，只读）。新项目（Evo doc、安卓、iOS 等）也放在这一层
+- 本机文件夹（2026-12-03 用户定的）：`E:\Evo-Apex`（和 GitHub 组织同名）下面每个仓库一个文件夹，用 GitHub 上的仓库名：本体 `E:\Evo-Apex\Evo`、派圈助手 `E:\Evo-Apex\paiquan-miniprogram`；上一层不是仓库，总说明在 `E:\Evo-Apex\AGENTS.md`。官网 `site\`（GitHub 私有仓库 `Evo-Apex/site`）；不是仓库的：`运营\`（电竞名单 `esports\`、收支表 `finance\`，`tools/esports.py`、`tools/finance.py` 读这里）、`ref\`（参考的别人的项目，只读）。新项目（Evo doc、安卓、iOS 等）也放在这一层
 - 打游戏用安装好的 Evo：程序在 `E:\Evo Tracker`，数据在 `E:\Evo Tracker Data`。用源码运行 `python code/evo_app.py` 时战绩也记进这个数据文件夹，所以源码版和安装版不能同时开；Evo 开着时不能重新安装
 - 下载和一键更新（2026-10-24 用户决定）：**一键更新只下载变了的文件**（增量更新：和玩家现在的版本比，只下变了的那些，0.3.7 → 0.3.8 是 11 MB，完整包是 112 MB），以后每次发布都这样；补丁包只做上一个版本的一个（2026-10-29 用户决定：多做几个上传太久），落后两个版本以上、第一次安装的下完整压缩包。**国内玩家多，默认走腾讯云 COS（上海）**（2026-10-28 用户决定）：官网下载区「国内下载」（COS）和「海外下载」（dl.evotracker.cn）两个一样大的按钮并排，首屏的下载按钮是国内下载；一键更新（0.4.3 起）先走 COS，太慢或出错再换 dl.evotracker.cn，检查更新也先读 COS 上的 latest.json。gh-proxy 用户决定暂时不用。**2026-10-31 起 COS 被封，2026-11-04 起国内下载改用 Mirror酱**（付费：玩家自己买 CDK，开发者有分成；设置页让玩家自己选国际 / 国内渠道，一键更新只走选的那个，见 docs/底座.md"一键更新"）。细节见 docs/底座.md，剩下没做的见 todo.md
 - **香港备用线路**（2026-12-03 用户定的，域名和服务器还没买）：有的国内网络按域名拦 evotracker.cn，所以 Evo 连 evotracker.cn 的功能都要有一条备用线路：经阿里云香港的服务器、用一个和 evotracker.cn 无关的新域名转发到 Cloudflare。**只有下载安装包不走**（一键更新的压缩包、补丁包）。先连 Cloudflare，连不上才走香港；留一个远程开关，能整体改成先走香港。**以后新加连 evotracker.cn 的功能也要加上香港备用**。细节见 docs/底座.md「香港备用线路」
@@ -119,7 +119,7 @@ RP：游戏里没有单一的"总 RP"，只有"段位 + 段内进度"。**总分
   - **测试版走 `beta` 分支**（2026-11-07 用户定的）：他在功能分支上做，做好直接合进 `beta`（可以直接推，不用 PR；`beta` 不许强推、删除），测试版（如 0.5.5b）都从 `beta` 打包，不进一键更新；测好以后**整个 `beta` 提一个 PR 合进 `main`**，用户批准（某个功能没准备好，先从 `beta` 上撤掉再合）。合并用"Create a merge commit"，保留他的提交（署名）。每次打测试版前先把 `main` 合进 `beta`；**改表结构（`SCHEMA_VERSION`）只在 `beta` 上做**，`main` 不单独改，免得编号撞上（用户的真实数据库已经被 0.5.5b 升到 10）
   - 用户让审他的 PR 时：用大白话讲改了什么、有没有违背项目原则、跑了哪些测试（他那里没有截图，改模型、`storage.py` 的 PR 要在本机跑全部）。只在本机的东西（截图、小程序代码、官网、密钥）先都不给，他要的时候用户再定。不另写给他的上手说明（用户决定不加 CONTRIBUTING.md）
 - 推送前先 `git fetch`：GitHub 上有合进来的 PR，先合并到本机 `main` 再推
-- 推送：先把要推的提交列给用户，用户同意了再推。只推 `main`（`git push origin main`），不用 `git push --all`；本机的 `local/` 分支（`local/site-history`、`local/miniprogram-history`）永远不推；官网仓库 `E:\Evo-Apex\site` 没有远程仓库，不推到任何地方
+- 推送：先把要推的提交列给用户，用户同意了再推。只推 `main`（`git push origin main`），不用 `git push --all`；本机的 `local/` 分支（`local/site-history`、`local/miniprogram-history`）永远不推；官网仓库 `E:\Evo-Apex\site` 推到私有仓库 `Evo-Apex/site`（`git push origin main`），推之前同样先列给用户
 - 发版照 `docs/底座.md`「发布」做：这一版的更新内容（`release/更新内容.txt`，每条一句短话，只写玩家能看到的新东西）先原样贴给用户看，用户点头了才发
 - 写给玩家看的文字（界面、更新内容、官网、宣传图）不强调"不联网、数据只在本机"这类卖点（2026-10-24 用户说的）；隐私政策里该写清楚的照实写
 - 改动前先说明计划，改动后说明如何验证
