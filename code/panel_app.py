@@ -659,6 +659,7 @@ def view(row):
 def mate_view(mate):
     """队友表的一行（见 storage.MATE_COLUMNS），整理成战绩页展开后显示的文字。"""
     return {
+        "slot": mate["slot"],
         "name": mate["name"],
         "player_id": mate["player_id"],
         "legend": mate["legend"] or "—",  # 对局中左下角认的（0.3.0 以前的局没有）
@@ -1621,6 +1622,29 @@ def update(match_id):
             continue
         fields[name] = value
 
+    # 身份字段只改当前这一局，避免一次修正误改历史账号或队友统计。
+    if "player_name" in request.form:
+        player_name = " ".join(request.form.get("player_name", "").split()) or None
+        if player_name and len(storage.name_key(player_name)) > 64:
+            errors.append("本人游戏名最多 64 个字符")
+        else:
+            fields["player_name"] = player_name
+
+    mate_updates = []
+    for number, mate in enumerate(storage.teammates_of(db(), match_id), 1):  # number：表单上写的"队友 1 / 2"，顺序和页面一样
+        slot = mate["slot"]
+        name_key, id_key = f"mate_name_{slot}", f"mate_id_{slot}"
+        if name_key not in request.form and id_key not in request.form:
+            continue
+        name = " ".join(request.form.get(name_key, "").split()) or None
+        player_id = request.form.get(id_key, "").strip() or None
+        if name and len(storage.name_key(name)) > 64:
+            errors.append(f"队友 {number} 的游戏名最多 64 个字符")
+        # 只认半角 0–9：isdigit() 也认全角数字（中文输入法全角时打的"０１６"），存进去和识别读到的"016"对不上，同一个人会被拆成两个
+        if player_id and not (player_id.isascii() and player_id.isdigit() and len(player_id) <= 32):
+            errors.append(f"队友 {number} 的 ID 只能填 0–9 的数字（半角，最多 32 位）")
+        mate_updates.append((slot, {"name": name, "player_id": player_id}))
+
     if errors:
         flash("没有保存：" + "；".join(errors), "error")
         return back_to_list(open=match_id)
@@ -1628,11 +1652,13 @@ def update(match_id):
     if row is not None:  # 记下改过哪几项（只记改了哪项，不记原来的值；匿名统计的"识别情况"用，见 telemetry.py）
         edited = {f for f in (row["edited"] or "").split(",") if f} | {
             k for k in EDITABLE if fields[k] != row[k]
-        } | {k for k in ("mode", "map") if k in fields and fields[k] != row[k]}
+        } | {k for k in ("mode", "map", "player_name") if k in fields and fields[k] != row[k]}
         if edited:
             fields["edited"] = ",".join(sorted(edited))
     fields["needs_review"] = 0  # 人工确认过了，不再标记待确认（review_note 保留，记录当初为什么待确认）
     deleted = screenshots.discard(db(), row)  # 确认过了，截图不再需要（原则 2）；总结页截图留着
+    for slot, mate_fields in mate_updates:
+        storage.update_teammate(db(), match_id, slot, mate_fields)
     if deleted:
         fields["evidence_path"] = None
     storage.update_match(db(), match_id, fields)
