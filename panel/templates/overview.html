@@ -76,6 +76,7 @@
 <div class="card empty-card">
   Evo 当前还没有任何对局记录。
 </div>
+{% include "_season_countdown.html" %}
 {% if maps %}{% with error=None %}{% include "_maps.html" %}{% endwith %}{% endif %}
 {% if predator %}{% with error=None %}{% include "_predator.html" %}{% endwith %}{% endif %}
 {{ follow_card() }}
@@ -169,9 +170,10 @@
 </div>
 
 <div class="ov-bottom">
-  {# 左边一列：地图轮换（还没问过时只问一句；不要了就没有）、最近对局、猎杀线（钻石以上的账号默认出现、先问一句；predator_line.py；
-     2026-12-01 用户要的：放在"最近对局"和下面放链接的"关注我"中间）、关注我 #}
+  {# 左边一列：赛季倒计时（2026-12-03 从侧边栏挪过来，给侧边栏的赞助位腾地方）、地图轮换（还没问过时只问一句；不要了就没有）、最近对局、
+     猎杀线（钻石以上的账号默认出现、先问一句；predator_line.py；2026-12-01 用户要的：放在"最近对局"和下面放链接的"关注我"中间）、关注我 #}
   <div class="ov-main">
+  {% include "_season_countdown.html" %}
   {% if maps %}{% with error=None %}{% include "_maps.html" %}{% endwith %}{% endif %}
 
   <section class="card list-card" aria-label="最近对局">

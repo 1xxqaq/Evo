@@ -1275,47 +1275,15 @@ table.stats-table { width: 100%; border-collapse: collapse; }
   .predator-row { grid-template-columns: 1fr; }
 }
 
-/* ---------- 侧边栏下面：赛季倒计时（_season_countdown.html，2026-11-26 用户要求放到侧边栏）----------
-   在「Evo 占用」正上方，离线读 config/seasons.json。展开显示 Split 1/2 和本赛季两个紧凑倒计时 + 细进度条；
-   收起时只剩图标和上下两个短数字（"18天""74天"，文字留给读屏软件）。点了在侧边栏右边展开详情浮层（fixed，不被侧边栏裁掉） */
-.season-cd-top { position: relative; }
-.season-cd-btn { display: flex; flex-direction: column; align-items: stretch; gap: 6px; width: 100%; padding: 10px 12px;
-  border: 1px solid var(--border); border-radius: 8px; background: var(--card); color: var(--text); font: inherit; font-size: 13px;
-  text-align: left; cursor: pointer; transition: border-color 0.15s; }
-.season-cd-btn:hover, .season-cd-btn[aria-expanded="true"] { border-color: var(--muted); }
-.season-cd-btn:focus-visible { outline: 2px solid var(--p3-bg); outline-offset: 2px; }
-.season-cd-btn-head { display: flex; align-items: center; gap: 6px; color: var(--muted); }
-.season-cd-btn-icon { flex: none; }
-.season-cd-btn-rows { display: flex; flex-direction: column; gap: 6px; }
-.season-cd-btn-item { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
-.season-cd-btn-line { display: flex; align-items: baseline; justify-content: space-between; gap: 6px; line-height: 1.3; }
-.season-cd-btn-key { color: var(--muted); font-size: 12px; white-space: nowrap; }
-.season-cd-btn-val { font-size: 13px; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
-.season-cd-btn-tiny { display: none; font-variant-numeric: tabular-nums; white-space: nowrap; }
-.season-cd-btn-item.is-urgent .season-cd-btn-val,
-.season-cd-btn-item.is-urgent .season-cd-btn-tiny { color: var(--accent); }
-.season-cd-btn-item.is-ended .season-cd-btn-val,
-.season-cd-btn-item.is-ended .season-cd-btn-tiny { color: var(--muted); }
-.season-cd-mini-track { display: block; height: 3px; border-radius: 999px; background: var(--row-border); overflow: hidden; }
-.season-cd-mini-fill { display: block; height: 100%; border-radius: 999px; background: var(--p3-bg); transition: width 0.3s ease; }
-.season-cd-btn-item.is-ended .season-cd-mini-fill, .season-cd-slot.is-ended .season-cd-fill { background: var(--muted); opacity: 0.45; }
-/* 收起（70px）：图标在上，上下两个极简天数（"18天""74天"）；标题和标签只留给读屏软件，隐藏迷你进度条 */
-.side-collapsed .season-cd-btn { align-items: center; gap: 2px; padding: 8px 2px; font-size: 12px; line-height: 1.3; text-align: center; }
-.side-collapsed .season-cd-btn-rows { align-items: center; gap: 0; }
-.side-collapsed .season-cd-btn-item { align-items: center; gap: 0; }
-.side-collapsed .season-cd-btn-line { justify-content: center; gap: 0; }
-.side-collapsed .season-cd-btn-label, .side-collapsed .season-cd-btn-key, .side-collapsed .season-cd-btn-val {
-  position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-.side-collapsed .season-cd-btn-tiny { display: inline; font-size: 12px; font-weight: 600; }
-.side-collapsed .season-cd-mini-track { display: none; }
-/* 右侧详情浮层：和 .usage-panel 保持同一套位置、圆角、阴影与宽度 */
-.season-cd-panel { position: fixed; left: calc(var(--side-w) + 8px); bottom: 12px; z-index: 30; display: flex; flex-direction: column; gap: 10px;
-  width: min(360px, calc(100vw - var(--side-w) - 24px)); padding: 16px; border: 1px solid var(--border); border-radius: 8px;
-  background: var(--card); box-shadow: 0 16px 48px rgb(0 0 0 / 0.45); }
-[data-theme="light"] .season-cd-panel { box-shadow: 0 16px 40px rgb(0 0 0 / 0.12); }
-.season-cd-panel[hidden] { display: none; }
-.season-cd-panel-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
-.season-cd-panel-head h2 { margin: 0; font-size: 15px; font-weight: 600; }
+/* ---------- 总览页：赛季倒计时（_season_countdown.html；2026-11-26 放到侧边栏，2026-12-03 挪回总览页左列最上面）----------
+   离线读 config/seasons.json。一张卡片，两格并排（排位 Split 1/2、赛季结束），每格和原来侧边栏的详情浮层一样；
+   内容区窄时两格竖着排（和猎杀线一样按内容区自己的宽度算） */
+.season-cd-card { padding: 24px; }
+.season-cd-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+@container page (max-width: 680px) {
+  .season-cd-row { grid-template-columns: 1fr; }
+}
+.season-cd-slot.is-ended .season-cd-fill { background: var(--muted); opacity: 0.45; }
 .season-cd-slot { display: flex; flex-direction: column; gap: 8px; padding: 12px 14px; min-width: 0;
   border: 1px solid var(--row-border); border-radius: 6px; background: var(--inset); }
 .season-cd-row-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
@@ -1338,7 +1306,7 @@ table.stats-table { width: 100%; border-collapse: collapse; }
 .season-cd-meta time { font-variant-numeric: tabular-nums; }
 .season-cd-note { color: var(--thanks); font-size: 11px; }
 @media (prefers-reduced-motion: reduce) {
-  .season-cd-mini-fill, .season-cd-fill { transition: none; }
+  .season-cd-fill { transition: none; }
 }
 
 /* ---------- 侧边栏下面：Evo 占用（_usage.html，2026-11-15 用户要求；2026-11-19 从顶部那一行挪到侧边栏）----------

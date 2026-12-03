@@ -186,7 +186,7 @@ def panel_checks():
 
 def countdown_checks():
     """总览页"赛季倒计时"（seasons.countdown_card、panel/templates/_season_countdown.html）：
-    Split 1 / Split 2 切换、最后 24 小时精确到秒、已结束不出现负数、缺省配置隐藏、总览页有/无对局均渲染在当前地图上方。"""
+    Split 1 / Split 2 切换、最后 24 小时精确到秒、已结束不出现负数、缺省配置隐藏、总览页左列最上面（2026-12-03 从侧边栏挪回来）。"""
     out = {}
     meta = seasons.load_meta()
     out["配置：第 31 赛季带有 split2_start、end、end_estimated，第 30 赛季没有"] = (
@@ -228,15 +228,17 @@ def countdown_checks():
     t_s30 = datetime(2026, 10, 20, 18, 0, tzinfo=timezone.utc)
     out["未配置结束时间的赛季不显示倒计时卡片"] = seasons.countdown_card(t_s30, seasons=SEASONS, meta=meta) is None
 
-    # 侧边栏渲染：每一页（总览 / 战绩 / 赛季等）都在侧边栏「Evo 占用」正上方显示赛季倒计时按钮与右侧详情浮层
+    # 2026-12-03 从侧边栏挪到总览页左列最上面（「当前地图」上面，给侧边栏的赞助位腾地方）：别的页面、侧边栏里都没有了
     client = make_db()
     home = client.get("/").get_data(as_text=True)
     matches = client.get("/matches").get_data(as_text=True)
-    out["侧边栏（每一页）：显示赛季倒计时卡片和右侧详情浮层，位于「Evo 占用」上方"] = (
-        all('id="season-cd-top"' in p and 'id="season-cd-open"' in p and 'id="season-cd-panel"' in p
-            and "排位 · Split 1" in p and "第 31 赛季结束" in p
-            and p.index('id="season-cd-top"') < p.index('id="usage-top"')
-            for p in (home, matches)))
+    card = seasons.countdown_card()
+    main = home[home.index('class="ov-main"'):] if 'class="ov-main"' in home else ""
+    out["总览页左列最上面：赛季倒计时卡片（两格并排），在最近对局上面；侧边栏和别的页面没有"] = (
+        card is not None and main.count('id="season-cd"') == 1
+        and all(slot["name"] in main for slot in card["slots"]) and main.count('class="season-cd-slot') == len(card["slots"])
+        and main.index('id="season-cd"') < main.index('aria-label="最近对局"')
+        and "season-cd" not in matches and 'id="season-cd-open"' not in home)
     return out
 
 
