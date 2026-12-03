@@ -40,7 +40,7 @@ Evo：一个轻量、开源的 Apex Legends 战绩记录器，面向 PC 玩家�
 | 页面 | Evo 窗口里的面板（`panel/`、`panel_app.py`） |
 | 底座 | 托盘、进程、数据库、文件位置、检查更新、打包安装。用户不太关心细节，但**改动也要先问**：问的时候写短一些（改什么、为什么、对用户有什么影响、我的建议），原理不展开 |
 | 网站 | 官网和下载（`site/`，只在本机，不进 git） |
-| 小程序 | 微信小程序（`miniprogram/app/`）和它的云端（微信云开发的云函数、云数据库，`miniprogram/cloud/`），Evo 里上传战绩的那部分也算 |
+| 小程序 | 微信小程序「派圈助手」（仓库 `E:\paiquan-miniprogram`）和它的云端（微信云开发的云函数、云数据库；和 Evo 有关的云函数是 `evo_pc`、`evo_mp`、`evo_qrpool`），Evo 里上传战绩的那部分也算 |
 
 ## 关于我（开发者）
 
@@ -127,5 +127,5 @@ RP：游戏里没有单一的"总 RP"，只有"段位 + 段内进度"。**总分
 - **小程序和 Evo 里的云同步代码放在哪**（2026-10-24 用户决定小程序不上传 Evo 的 GitHub；2026-12-01 用户改了：派圈助手的仓库已经公开，代码签名又要在 GitHub 上从源码打包）：
   - 小程序「派圈助手」（页面、云函数）在公开仓库 `Evo-Apex/paiquan-miniprogram` 里，集成 Evo 的小程序代码放那里
   - Evo 里打进安装包的云同步代码**在 Evo 仓库里、照常提交**：绑定、上传战绩的 `code/cloud_sync.py`、`code/panel_cloud.py`、`panel/templates/_cloud.html`，国内备用线路 `code/cloud_relay.py`，和测试 `tests/test_cloud_sync.py`、`tests/test_cloud_relay.py`（以前只在本机，之前的提交在本机分支 `local/miniprogram-history`，那个分支照旧不推送）
-  - 还是只在本机、不进 Evo 仓库的：`miniprogram/`（本机的副本、预览工具 `paiquan-preview`、项目配置）、`docs/小程序.md`、`tools/cloud_ping.py`（都写在 `.gitignore` 里）。推送前先查 `git log origin/main..main -- miniprogram docs/小程序.md tools/cloud_ping.py` 为空
+  - 还是只在本机、不进 Evo 仓库的：`miniprogram/`（只剩派圈助手的预览工具 `paiquan-preview`；以前独立小程序的副本 2026-12-03 删了）、`docs/小程序.md`、`tools/cloud_ping.py`（都写在 `.gitignore` 里）。推送前先查 `git log origin/main..main -- miniprogram docs/小程序.md tools/cloud_ping.py` 为空
   - 小程序的 AppSecret、云开发的密钥照旧不进任何仓库（见上一条）
