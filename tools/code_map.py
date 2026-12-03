@@ -140,7 +140,8 @@ SECTIONS = [
         ("README.md", "GitHub 上的介绍"), ("PRIVACY.md", "隐私说明"), ("LICENSE", "AGPL-3.0 许可证"),
         (".github/CODEOWNERS", "代码负责人：所有 PR 要 AugustHuangMX 批准才能合并进 main"),
         ("AGENTS.md", "项目说明（给 Claude、Antigravity 等 AI 编程助手的）"),
-        ("CLAUDE.md", "Claude 的入口：引用 AGENTS.md，再加几条只有 Claude 用得上的"), (".gitignore", "不进 git 的文件（每一项为什么不进写在旁边）")]),
+        ("CLAUDE.md", "Claude 的入口：引用 AGENTS.md，再加几条只有 Claude 用得上的"), (".gitignore", "不进 git 的文件（每一项为什么不进写在旁边）"),
+        (".gitattributes", "换行符规则：传到 Linux 服务器上的 server/relay/ 一直用 LF（这台电脑 core.autocrlf=true，检出时会换成 CRLF）")]),
 ]
 
 HEADER = """# 代码地图
