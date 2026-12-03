@@ -4,7 +4,7 @@
 - 清单格式：编号、图片名、SHA-256、https 链接、赞助商、标签、日期、版本、权重不对的那一条去掉；文字截短、只当纯文字
 - 和"自动检查新版本"共用开关：关着时不联网，存着的也不显示；请求只带"Evo/<版本号>"；FRESH 秒内不重读
 - 图片核对 SHA-256 才存（文件名就是 SHA-256）；对不上的不存、这一条不显示；清单里没有了的图删掉；清单 404 全部删掉
-- 挑哪一条：位置、日期范围、版本、关掉 7 天、图片下好了才显示；几条时按权重随机
+- 挑哪一条：位置、日期范围、版本、关掉（今天不显示，第二天早上 5 点起照常）、图片下好了才显示；几条时按权重随机
 - 页面：清单空着时侧边栏、总览页都没有赞助位（看不出埋了位置）；有了：侧边栏「Evo 占用」下面的小卡（每一页），
   总览页右列「六维图」上面的卡片；标签、×、前往哪个网站；链接在浏览器里打开；读清单的脚本只在开关开着时有
 - 接口：图片只发存下来的（SHA-256 文件名）；关掉、读清单要口令
@@ -159,9 +159,16 @@ def pick_checks():
         sum(promo.pick("side", rng=random.Random(i))["id"] == "heavy" for i in range(50)) >= 45)
     now = time.time()
     promo.close("heavy", now=now)
-    out["关掉一条：7 天里两个位置都不显示，过了 7 天又显示"] = (
+    until = promo.next_day(now)
+    out["关掉一条：今天两个位置都不显示，第二天（早上 5 点）起又显示"] = (
         "heavy" not in ids("side") and "heavy" not in ids("card")
-        and "heavy" in [i["id"] for i in promo.candidates("side", now=now + promo.CLOSE_DAYS * 86400 + 1)])
+        and "heavy" not in [i["id"] for i in promo.candidates("side", now=until - 1)]
+        and "heavy" in [i["id"] for i in promo.candidates("side", now=until + 1)])
+    at = lambda h, m=0: datetime(2026, 12, 3, h, m).timestamp()  # noqa: E731
+    out["\"第二天\"从早上 5 点算：晚上 23:50 关的到明天 5 点，凌晨 2 点关的到今天 5 点，5 点整关的到明天 5 点"] = (
+        promo.next_day(at(23, 50)) == datetime(2026, 12, 4, 5).timestamp()
+        and promo.next_day(at(2)) == datetime(2026, 12, 3, 5).timestamp()
+        and promo.next_day(at(5)) == datetime(2026, 12, 4, 5).timestamp())
     out["关掉时编号不像样：不记"] = promo.close("../x") is False and promo.close(None) is False
     app_settings.set_value("update_auto", False)
     out["开关关着：存着的也不显示"] = promo.candidates("side") == [] and promo.pick("card") is None

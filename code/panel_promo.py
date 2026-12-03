@@ -3,7 +3,7 @@
 
 - 模板里用 promo_pick("side" / "card") 取这一次显示哪一条（没有就不画，也不占位置：清单空着时玩家看不出这里埋了位置）
 - 页面打开以后脚本 POST /promo/refresh（带口令；开关关着时 promo_data.refresh 不联网），读到的新内容下次打开页面才显示
-- POST /promo/close：玩家点了 ×，这一条 CLOSE_DAYS 天里不再显示
+- POST /promo/close：玩家点了 ×，这一条今天不再显示，第二天（早上 5 点起）照常显示
 - GET /promo/image/<文件名>：只发存在数据文件夹 promo/ 里、核对过 SHA-256 的图片
 """
 

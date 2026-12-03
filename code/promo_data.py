@@ -10,7 +10,7 @@
 - 图片下载到数据文件夹的 promo/ 里，按 SHA-256 核对过才存（文件名就是 SHA-256），**下好了下一次打开页面才显示**：
   不在页面打开以后再插进去（不让页面跳，docs/面板.md"显示规则"）。线上撤掉的图删掉；清单 404 时全部删掉
 - 显示：同一个位置有几条时按 weight 随机挑一条；只显示在日期范围（from–until，电脑上的日期）里、版本对得上（versions，
-  写法同公告）、玩家没关掉的。卡片上标"广告"（或"赞助""推荐"，清单里写），右上角 × 关掉这一条 CLOSE_DAYS 天
+  写法同公告）、玩家没关掉的。卡片上标"广告"（或"赞助""推荐"，清单里写），右上角 × 关掉这一条到第二天（早上 5 点，用户定的）
 - 链接只认 https，在系统浏览器里打开（pywebview 把 target=_blank 交给浏览器），卡片上写着要去的网站。
   图片只从我们自己的服务器读（不加载广告商的图片、脚本），服务器回来的文字都只当纯文字显示
 - 计数：每条的展示、点击、关掉次数按天累加进匿名统计的使用情况（telemetry.add_activity 的 promo），跟日活一起发；
@@ -38,7 +38,7 @@ import threading
 import time
 import urllib.error
 import urllib.request
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from urllib.parse import urljoin, urlparse
 
@@ -58,7 +58,7 @@ FORMAT = 1
 MAX_LIST = 64 * 1024
 MAX_IMAGE = 512 * 1024
 MAX_ITEMS = 10
-CLOSE_DAYS = 7
+DAY_START_HOUR = 5  # 点 × 关到"第二天"：从早上 5 点算起（和总览页"今日"一样，打到凌晨关掉的，天亮前不会又冒出来）
 SLOTS = ("side", "card")
 TAGS = ("广告", "赞助", "推荐")
 TITLE_MAX, TEXT_MAX, SPONSOR_MAX, LINK_MAX = 20, 40, 30, 500
@@ -264,13 +264,20 @@ def _closed(now):
     return {k: v for k, v in value.items() if isinstance(k, str) and isinstance(v, (int, float)) and v > now}
 
 
+def next_day(now):
+    """"第二天"开始的时刻（秒）：下一个早上 5 点。凌晨 5 点前关掉的，到今天早上 5 点；5 点以后关掉的，到明天早上 5 点。"""
+    moment = datetime.fromtimestamp(now)
+    start = moment.replace(hour=DAY_START_HOUR, minute=0, second=0, microsecond=0)
+    return (start if moment < start else start + timedelta(days=1)).timestamp()
+
+
 def close(pid, now=None):
-    """玩家点了 ×：这一条 CLOSE_DAYS 天里两个位置都不再显示。id 不像样返回 False。"""
+    """玩家点了 ×：这一条今天两个位置都不再显示，第二天（早上 5 点起）照常显示（用户 12-03 定的）。id 不像样返回 False。"""
     if not (isinstance(pid, str) and ID_RE.fullmatch(pid)):
         return False
     now = time.time() if now is None else now
     closed = _closed(now)
-    closed[pid] = now + CLOSE_DAYS * 86400
+    closed[pid] = next_day(now)
     app_settings.set_value(CLOSED_KEY, dict(sorted(closed.items(), key=lambda kv: kv[1])[-50:]))
     return True
 
