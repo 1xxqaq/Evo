@@ -114,7 +114,7 @@ SECTIONS = [
     ("小程序", "只在本机", "小程序本身在公开仓库 Evo-Apex/paiquan-miniprogram。这里只在本机、不进 git（见 docs/小程序.md）："
                        "`miniprogram/`（本机的副本、预览工具）、`docs/小程序.md`、`tools/cloud_ping.py`"),
     ("开发用的脚本（tools/）", "打包、安装、发布", [
-        "tools/build.py", "tools/evo.spec", "tools/build_ffmpeg.py", "tools/obs_lite.py", "tools/obs_stub.c", "tools/obs_evo_control.c", "tools/install.py", "tools/release.py", "tools/publish.py",
+        "tools/build.py", "tools/evo.spec", "tools/build_ffmpeg.py", "tools/obs_lite.py", "tools/obs_stub.c", "tools/obs_evo_control.c", "tools/install.py", "tools/release.py", "tools/publish.py", "tools/changelog.py",
         "tools/installer.py", "tools/evo.iss", "tools/contributors.py",
         "tools/cos.py", "tools/notice.py", "tools/esports.py", "tools/finance.py", "tools/team.py", "tools/team_logos.py", "tools/build_tester.py", "tools/tester.spec", "tools/code_path.py", "tools/mpegts_patch.py",
         (".github/workflows/", "GitHub Actions（Mirror酱 提的 PR #4）：发 GitHub Release 时把压缩包和更新日志传给 Mirror酱"
@@ -138,7 +138,8 @@ SECTIONS = [
         ("release/", "发版用：更新内容.txt、使用说明.txt（随安装包）、做图流程.md + 宣传图.json（新功能配图）"),
         ("docs/", "说明文档（什么时候读哪一份见 AGENTS.md），images/ 是 README 的截图"),
         ("claude/", "进度和待办：progress.md、todo.md、progress_archive.md"),
-        ("README.md", "GitHub 上的介绍"), ("CONTRIBUTING.md", "外部贡献者指南（分支规范、PR 标题、红线原则与本地测试）"),
+        ("README.md", "GitHub 上的介绍"), ("CHANGELOG.md", "各正式版本的玩家向更新记录（tools/changelog.py 同步）"),
+        ("CONTRIBUTING.md", "外部贡献者指南（分支规范、PR 标题、红线原则与本地测试）"),
         ("SECURITY.md", "安全政策与私密漏洞上报渠道"), ("PRIVACY.md", "隐私说明"), ("LICENSE", "AGPL-3.0 许可证"),
         (".github/CODEOWNERS", "代码负责人：所有 PR 要 AugustHuangMX 批准才能合并进 main"),
         (".github/ISSUE_TEMPLATE/", "GitHub Issue 表单模板（Bug 反馈、OCR 适配、功能建议与分流配置）"),

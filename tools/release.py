@@ -44,6 +44,7 @@ from datetime import date
 from pathlib import Path
 
 import code_path  # noqa: F401  先把 code/ 加进搜索路径，下面才能 import 程序代码（见 code_path.py）
+import changelog
 import contributors  # tools/contributors.py：设置页鸣谢卡片的贡献者名单
 import installer  # tools/installer.py：exe 安装程序和登记用的小安装程序
 import update_check
@@ -56,6 +57,7 @@ APP = DIST / "Evo"
 README = ROOT / "release" / "使用说明.txt"
 README_NAME = "使用说明（先看这个）.txt"
 NOTES = ROOT / "release" / "更新内容.txt"
+CHANGELOG = ROOT / "CHANGELOG.md"
 DOWNLOAD_PAGE = "https://evotracker.cn/#download"
 DOWNLOAD_BASE = "https://dl.evotracker.cn"  # 压缩包传到 R2 后的地址（publish.py 也是这个）
 DELTA_SINCE = "0.4.0"  # 从这个版本起 Evo 会用补丁包，更早的版本不做补丁包（它们只会下完整的）
@@ -97,20 +99,51 @@ def step(n, text):
 
 
 def update_contributors(allow_dirty):
-    """重新数贡献者名单。变了：试流程（--allow-dirty）时只提醒，正式发布时停下、提交了再来。"""
+    """重新数贡献者名单。有变化时返回变更文件列表（由调用方统一提示提交）。"""
     try:
         rows, changed = contributors.update()
     except contributors.CountError as e:
         print(f"    ⚠ 贡献者名单这次没重新数（{e}），安装包里用现在的名单")
-        return
+        return []
     names = "、".join(f"{r['login']}（{r['merged']}）" for r in rows)
     if not changed:
         print(f"    贡献者名单和头像都没变：{names}")
-        return
+        return []
     files = "、".join(changed)
-    if not allow_dirty:
-        raise Stop(f"贡献者名单或头像变了：{names}。已经改好 {files}，提交以后再运行：\n{contributors.commit_hint()}")
-    print(f"    ⚠ 贡献者名单或头像变了：{names}（已经改好 {files}，正式发布前要提交）")
+    if allow_dirty:
+        print(f"    ⚠ 贡献者名单或头像变了：{names}（已经改好 {files}，正式发布前要提交）")
+    else:
+        print(f"    贡献者名单或头像已更新：{names}（{files}）")
+    return list(changed)
+
+
+def sync_release_changelog(allow_dirty, testing):
+    """正式版打包前自动将 release/更新内容.txt 同步到 CHANGELOG.md。有改动时返回 ['CHANGELOG.md']。"""
+    if testing:
+        print(f"    ⏭ 跳过：{APP_VERSION} 是测试版，不检查也不同步 CHANGELOG.md")
+        return []
+    if not NOTES.is_file():
+        raise Stop(f"找不到 {NOTES.name}：请先写好这一版的更新内容")
+    notes = changelog.parse_notes_file(NOTES)
+    problems = changelog.validate_notes(notes)
+    if problems:
+        raise Stop("更新内容校验未通过：\n      - " + "\n      - ".join(problems))
+    for w in changelog.note_warnings(notes):
+        print(f"    ⚠ {w}")
+    try:
+        status, _ = changelog.sync_changelog(version=APP_VERSION, notes_path=NOTES, changelog_path=CHANGELOG)
+    except (changelog.ChangelogError, ValueError) as e:
+        raise Stop(f"自动同步 CHANGELOG.md 失败：{e}") from None
+    for w in changelog.date_warnings(version=APP_VERSION, changelog_path=CHANGELOG):
+        print(f"    ⚠ {w}")
+    if status == "updated":
+        if allow_dirty:
+            print(f"    ⚠ CHANGELOG.md 已按 {NOTES.name} 自动同步 {APP_VERSION}（正式发布前要提交）")
+        else:
+            print(f"    CHANGELOG.md 已按 {NOTES.name} 自动同步 {APP_VERSION}")
+        return ["CHANGELOG.md"]
+    print(f"    CHANGELOG.md 已与 {APP_VERSION} 同步")
+    return []
 
 
 def check_clean(allow_dirty):
@@ -239,11 +272,30 @@ def main():
     args = parser.parse_args()
 
     try:
-        step(1, "重新数贡献者名单，检查代码是否都已提交")
-        update_contributors(args.allow_dirty)
+        step(1, "更新贡献者名单和 CHANGELOG.md，检查代码是否都已提交")
+        testing = update_check.is_test_version(APP_VERSION)
+        contrib_changed = update_contributors(args.allow_dirty)
+        changelog_changed = sync_release_changelog(args.allow_dirty, testing)
+        auto_changed = contrib_changed + changelog_changed
+        if auto_changed and not args.allow_dirty:
+            if contrib_changed and changelog_changed:
+                hint = (
+                    "    git add panel/static/contributors.json panel/static/avatars CHANGELOG.md\n"
+                    f'    git commit -m "发版准备：更新贡献者名单和 {APP_VERSION} 更新日志"'
+                )
+            elif contrib_changed:
+                hint = contributors.commit_hint()
+            else:
+                hint = f'    git add CHANGELOG.md\n    git commit -m "更新日志：同步 {APP_VERSION}"'
+            raise Stop(
+                f"已自动更新 {'、'.join(auto_changed)}，提交以后再运行：\n{hint}"
+            )
         dirty = check_clean(args.allow_dirty)
         commit = git("rev-parse", "--short", "HEAD") + ("+改动" if dirty else "")
-        testing = update_check.is_test_version(APP_VERSION)
+        if not testing:
+            problems = changelog.check_all(notes_path=NOTES, changelog_path=CHANGELOG, version=APP_VERSION, strict_version=not dirty)
+            if problems:
+                raise Stop("更新日志校验未通过：\n      - " + "\n      - ".join(problems))
         with_installer = installer.find_iscc() is not None  # 做 exe 安装程序要 Inno Setup 7（只在开发电脑上）
         if not with_installer:
             if not (dirty or testing):
