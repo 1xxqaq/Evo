@@ -24,10 +24,12 @@ import subprocess
 import sys
 import time
 from datetime import datetime
+from unittest import mock
 
 from fake_game import _TEMP, report  # 要在项目代码之前导入（设置临时数据文件夹）
 
 import numpy as np  # noqa: E402
+import cv2  # noqa: E402
 
 import app_settings  # noqa: E402
 import capture  # noqa: E402
@@ -511,10 +513,43 @@ def real_checks():
         and all(abs(a - b) <= 2 for a, b in zip(color, [204, 102, 51])))}
 
 
+def collect_threads_checks():
+    """从真正的采集入口启动：截屏对象建立前就限制线程，重开记录也生效。"""
+    checks = {}
+    previous = cv2.getNumThreads()
+
+    class StopBeforeCapture(Exception):
+        pass
+
+    def open_camera(log):
+        checks[f"从 {start_threads} 个线程启动记录，建截屏对象前 OpenCV 已限制为单线程"] = cv2.getNumThreads() == 1
+        raise StopBeforeCapture
+
+    try:
+        for start_threads in (4, 2):
+            cv2.setNumThreads(start_threads)
+            with mock.patch.object(wgc_capture, "GameCamera", side_effect=open_camera):
+                try:
+                    live_collect.collect(log=lambda text: None)
+                except StopBeforeCapture:
+                    pass
+        # 和玩家同尺寸的帧：线程数变化不能改变交给识别的像素。
+        bgra = np.random.default_rng(67).integers(0, 256, (1600, 2560, 4), dtype=np.uint8)
+        cv2.setNumThreads(4)
+        parallel = cv2.cvtColor(bgra, cv2.COLOR_BGRA2BGR)
+        cv2.setNumThreads(1)
+        serial = cv2.cvtColor(bgra, cv2.COLOR_BGRA2BGR)
+        checks["2560×1600 的截图转色，单线程和多线程逐像素一致"] = np.array_equal(parallel, serial)
+    finally:
+        cv2.setNumThreads(previous)
+    return checks
+
+
 def main():
     print("截屏方式（wgc_capture.py）：默认截整个屏幕、可选只抓窗口；只抓窗口什么时候退回；很久没看到游戏时重建截屏对象")
     checks = {**rules_checks(), **choice_checks(), **panel_checks(), **camera_checks(), **no_game_checks(),
-              **slow_frame_checks(), **dxcam_log_checks(), **real_checks()}
+              **slow_frame_checks(), **dxcam_log_checks(),
+              **collect_threads_checks(), **real_checks()}
     return report(checks)
 
 

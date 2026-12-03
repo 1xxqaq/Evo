@@ -147,3 +147,15 @@ def data_absolute(path):
     """从数据库读出的截图路径：相对路径按数据文件夹找。"""
     path = Path(path)
     return path if path.is_absolute() else DATA_DIR / path
+
+
+def in_captures(path):
+    """显示、上传识别截图前查：这个文件在不在截图文件夹里（数据库里的路径被改成别的文件，也不会被发出去）。
+    两个地方都算：CAPTURES_DIR 和数据文件夹里的 captures（源码运行时 CAPTURES_DIR 是项目里的 captures/，
+    用安装版打的那些局，截图在数据文件夹里）。"""
+    try:
+        resolved = Path(path).resolve()
+        roots = {CAPTURES_DIR.resolve(), (DATA_DIR / "captures").resolve()}
+    except OSError:
+        return False
+    return any(root in resolved.parents for root in roots)

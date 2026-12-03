@@ -39,6 +39,7 @@
 import json
 import logging
 import re
+import secrets
 import threading
 import time
 from datetime import datetime
@@ -489,6 +490,10 @@ def _slot():
     return wanted if wanted in SLOTS else SLOTS[0]
 
 
+def _valid_token():
+    return secrets.compare_digest(str(request.args.get("t") or "").encode(), current_app.config["TOKEN"].encode())
+
+
 def _rate():
     """网址里的 q（清晰度的编号或档名）；没写、写得不对是 None（没选过：由取地址的模块定要哪一档）。"""
     wanted = request.args.get("q", "")
@@ -501,6 +506,8 @@ def play(player_id):
     "kind": 播放器按哪种放（"flv" / "mpegts"）, "logged": 这次是不是带着玩家在这个平台的登录要到的（斗鱼）}；
     取不到是 {"ok": False, "reason": "upstream", "detail": 原因}；Twitch 连不上（在国内要能访问国外网站）是
     {"ok": False, "reason": "unreachable", "detail": 原因}。不能在窗口里播的选手回 404。"""
+    if not _valid_token():
+        abort(403)
     player = _player(player_id)
     if player is None:
         return jsonify(ok=False, reason="unsupported"), 404
@@ -542,7 +549,7 @@ def danmaku_info(player_id):
 def danmaku_feed(player_id):
     """抖音的弹幕（douyin_chat.py）：Evo 的后台连抖音的弹幕服务器，把弹幕一条条转给页面（text/event-stream，每条是 {"text": 内容}）。
     要带面板的口令（别的网页不能让 Evo 去连平台）；每一格一次只转一路。页面断开就跟着断开抖音。连不上回 502 和原因。"""
-    if request.args.get("t") != current_app.config["TOKEN"]:
+    if not _valid_token():
         abort(403)
     player = _player(player_id)
     if player is None or player["platform"] != "douyin" or not danmaku.supported("douyin"):
@@ -594,7 +601,7 @@ def stream(player_id):
     没有 HLS 才是 FLV）。要带面板的口令（别的网页不能让 Evo 去连平台）。
     每一格（网址里的 s，多屏同看最多 4 格）一次只播一路：这一格开新的一路就停掉它上一路，别的格子不动。
     取不到地址、连不上、不是 H.264 回 502 和原因，页面显示退路。"""
-    if request.args.get("t") != current_app.config["TOKEN"]:
+    if not _valid_token():
         abort(403)
     player = _player(player_id)
     if player is None or getattr(PLAYERS[player["platform"]], "DIRECT", False):

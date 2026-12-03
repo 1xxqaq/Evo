@@ -12,8 +12,9 @@
 """
 
 import json
+import secrets
 
-from flask import Blueprint, jsonify, render_template, request, url_for
+from flask import Blueprint, abort, current_app, jsonify, render_template, request, url_for
 
 import account
 import community
@@ -52,8 +53,11 @@ def _fail(e):
 
 @bp.route("/tools/launch-options/presets")
 def presets():
+    force = request.args.get("force") == "1"
+    if force and not secrets.compare_digest(str(request.args.get("t") or "").encode(), current_app.config["TOKEN"].encode()):
+        abort(403)
     try:
-        items = community.presets(request.args.get("sort", "hot"), force=request.args.get("force") == "1")
+        items = community.presets(request.args.get("sort", "hot"), force=force)
     except community.CommunityError as e:
         return _fail(e)
     me, me_error = None, ""

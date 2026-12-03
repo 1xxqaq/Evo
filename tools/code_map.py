@@ -98,7 +98,11 @@ SECTIONS = [
         ("server/community/", "启动项方案分享的服务器 community.evotracker.cn（Cloudflare Worker + D1，2026-12-02 写的，还没部署）：community.js 分享、"
                               "列表、赞踩、我的、注销时全删、后台用的函数，worker.js 外壳和只能经 service binding 调的 AccountHooks，"
                               "options.js 白名单（tools/community_options.py 从 launch_options.py 生成），schema.sql 建表，"
-                              "test.mjs 测试（node server/community/test.mjs），wrangler.toml 部署配置")]),
+                              "test.mjs 测试（node server/community/test.mjs），wrangler.toml 部署配置"),
+        ("server/relay/", "香港备用线路（阿里云香港轻量服务器上的 Caddy，2026-12-04 上线）：Caddyfile 把 *.cnevo.cn 的几个子域名转给 "
+                          "evotracker.cn 上对应的服务器（带上玩家的真实 IP 和口令，dl 只转几个小文件），relay.conf 让 systemd 读进口令，"
+                          "README.md 服务器、部署、查看、换口令；client_ip.js 给各个 Worker 用的「玩家的 IP」（口令对上才认香港带来的真实 IP，"
+                          "账户、素材池、方案分享、统计服务器 import 它），test.mjs 它的测试（node server/relay/test.mjs）")]),
     ("录像", None, ["code/recorder.py", "code/match_recording.py", "code/highlights.py",
                   "code/obs_control.py", "code/obs_engine.py", "code/panel_recordings.py"]),
     ("测试工具（给玩家的 Evo测试工具.exe）", None, [
@@ -110,8 +114,8 @@ SECTIONS = [
     ("小程序", "只在本机", "小程序本身在公开仓库 Evo-Apex/paiquan-miniprogram。这里只在本机、不进 git（见 docs/小程序.md）："
                        "`miniprogram/`（本机的副本、预览工具）、`docs/小程序.md`、`tools/cloud_ping.py`"),
     ("开发用的脚本（tools/）", "打包、安装、发布", [
-        "tools/build.py", "tools/evo.spec", "tools/build_ffmpeg.py", "tools/obs_lite.py", "tools/obs_stub.c", "tools/obs_evo_control.c", "tools/install.py", "tools/release.py", "tools/publish.py",
-        "tools/installer.py", "tools/evo.iss",
+        "tools/build.py", "tools/evo.spec", "tools/build_ffmpeg.py", "tools/obs_lite.py", "tools/obs_stub.c", "tools/obs_evo_control.c", "tools/install.py", "tools/release.py", "tools/publish.py", "tools/changelog.py",
+        "tools/installer.py", "tools/evo.iss", "tools/contributors.py",
         "tools/cos.py", "tools/notice.py", "tools/esports.py", "tools/finance.py", "tools/team.py", "tools/team_logos.py", "tools/build_tester.py", "tools/tester.spec", "tools/code_path.py", "tools/mpegts_patch.py",
         (".github/workflows/", "GitHub Actions（Mirror酱 提的 PR #4）：发 GitHub Release 时把压缩包和更新日志传给 Mirror酱"
                                "（国内渠道）；读的是 tag 指向的那个提交里的这两个文件")]),
@@ -134,10 +138,16 @@ SECTIONS = [
         ("release/", "发版用：更新内容.txt、使用说明.txt（随安装包）、做图流程.md + 宣传图.json（新功能配图）"),
         ("docs/", "说明文档（什么时候读哪一份见 AGENTS.md），images/ 是 README 的截图"),
         ("claude/", "进度和待办：progress.md、todo.md、progress_archive.md"),
-        ("README.md", "GitHub 上的介绍"), ("PRIVACY.md", "隐私说明"), ("LICENSE", "AGPL-3.0 许可证"),
+        ("README.md", "GitHub 上的介绍"), ("CHANGELOG.md", "各正式版本的玩家向更新记录（tools/changelog.py 同步）"),
+        ("CONTRIBUTING.md", "外部贡献者指南（分支规范、PR 标题、红线原则与本地测试）"),
+        ("SECURITY.md", "安全政策与私密漏洞上报渠道"), ("PRIVACY.md", "隐私说明"), ("LICENSE", "AGPL-3.0 许可证"),
         (".github/CODEOWNERS", "代码负责人：所有 PR 要 AugustHuangMX 批准才能合并进 main"),
+        (".github/ISSUE_TEMPLATE/", "GitHub Issue 表单模板（Bug 反馈、OCR 适配、功能建议与分流配置）"),
+        (".github/PULL_REQUEST_TEMPLATE.md", "GitHub PR 模板（标题规范、关联 Issue、原则红线与验证自检清单）"),
+        (".github/labels.yml", "GitHub 标签清单：Issue 表单用到的 bug、enhancement 和等截图用的 waiting-screenshots"),
         ("AGENTS.md", "项目说明（给 Claude、Antigravity 等 AI 编程助手的）"),
-        ("CLAUDE.md", "Claude 的入口：引用 AGENTS.md，再加几条只有 Claude 用得上的"), (".gitignore", "不进 git 的文件（每一项为什么不进写在旁边）")]),
+        ("CLAUDE.md", "Claude 的入口：引用 AGENTS.md，再加几条只有 Claude 用得上的"), (".gitignore", "不进 git 的文件（每一项为什么不进写在旁边）"),
+        (".gitattributes", "换行符规则：传到 Linux 服务器上的 server/relay/ 一直用 LF（这台电脑 core.autocrlf=true，检出时会换成 CRLF）")]),
 ]
 
 HEADER = """# 代码地图

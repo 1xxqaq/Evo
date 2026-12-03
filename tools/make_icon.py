@@ -18,7 +18,7 @@ from PIL import Image, ImageDraw
 
 ROOT = Path(__file__).resolve().parent.parent  # 项目文件夹（本文件在 tools/ 里）
 ICON_DIR = ROOT / "assets" / "icon"
-SITE = ROOT / "site"
+SITE = ROOT.parent / "site"  # 官网仓库：Evo 仓库旁边的 site（E:\Evo-Apex\site，2026-12-03 起从 Evo 里拆出来，只在开发电脑上）
 
 GRID = 1024
 RADIUS = 224  # 方块的圆角
@@ -70,7 +70,7 @@ def main():
     save(ICON_DIR / "evo.svg", svg().encode())
     save(ICON_DIR / "evo.png", png(render(GRID)))
     if not SITE.is_dir():
-        print("没有 site/ 文件夹，跳过官网的图标")
+        print(f"没有官网仓库（{SITE}），跳过官网的图标")
         return
     save(SITE / "img" / "evo-e.png", png(render(256)))
     save(SITE / "img" / "favicon-e-32.png", png(render(32)))

@@ -95,7 +95,7 @@ def _call(method, path, body=None, signed=False):
         head["Authorization"] = f"Bearer {key}"
     request = urllib.request.Request(URL + path, data=data, method=method, headers=head)
     try:
-        with urllib.request.urlopen(request, timeout=TIMEOUT) as response:
+        with net_route.urlopen(request, timeout=TIMEOUT) as response:
             reply = json.loads(response.read(MAX_REPLY).decode("utf-8"))
     except urllib.error.HTTPError as e:
         try:

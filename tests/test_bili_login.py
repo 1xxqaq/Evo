@@ -396,11 +396,12 @@ def panel_checks(out):
         out["问扫了没有：回给页面的只有状态和昵称"] = (
             waiting == {"state": "waiting", "name": ""} and done == {"state": "ok", "name": "示例用户"})
 
-        guest = client.get("/esports/play/bilibili-6")
+        out["取播放地址要带面板的口令（别的网页不能让 Evo 去连平台）"] = client.get("/esports/play/bilibili-6").status_code == 403
+        guest = client.get(f"/esports/play/bilibili-6?t={token}")
         out["没登录：不给 B站的播放地址，也不去问 B站（页面用 B站官方播放器）"] = guest.status_code == 404 and player.asked == []
         login.state = {"logged_in": True, "name": "示例用户"}
-        info = client.get("/esports/play/bilibili-6").get_json()
-        chosen = client.get("/esports/play/bilibili-6?q=250").get_json()
+        info = client.get(f"/esports/play/bilibili-6?t={token}").get_json()
+        chosen = client.get(f"/esports/play/bilibili-6?q=250&t={token}").get_json()
         out["登录了：给清晰度和本机中转的地址（带口令、带实际那一档），告诉页面按 TS 流放；没选过要原画，选了按选的要"] = (
             info == {"ok": True, "applied": "10000", "kind": "mpegts", "logged": False,
                      "stream": f"/esports/stream/bilibili-6?q=10000&s=0&t={token}",
@@ -428,7 +429,7 @@ def panel_checks(out):
         out["登录以后看直播页知道登录着、叫什么"] = data["accounts"]["bilibili"] == {"logged_in": True, "name": "示例用户"}
         left = client.post("/esports/login/bilibili/logout", data={"token": token}).get_json()
         out["退出登录：回到没登录，又不给 B站的播放地址了"] = (
-            left == {"ok": True} and login.calls[-1] == "logout" and client.get("/esports/play/bilibili-6").status_code == 404)
+            left == {"ok": True} and login.calls[-1] == "logout" and client.get(f"/esports/play/bilibili-6?t={token}").status_code == 404)
     finally:
         panel_esports.LOGINS, panel_esports.PLAYERS = real_logins, real_players
 

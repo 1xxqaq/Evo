@@ -442,6 +442,9 @@ table.matches { width: 100%; min-width: 900px; border-collapse: collapse; }
 .field { display: flex; flex-direction: column; gap: 6px; }
 .field input, .field select { background: var(--inset); padding: 8px 10px; width: 100%; }
 .field input.warn { border: 2px solid var(--warn-btn); }
+.identity-field { grid-column: 1 / -1; }
+.identity-group { grid-column: 1 / -1; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px; align-items: end; }
+.identity-group > .label { grid-column: 1 / -1; }
 .actions { display: flex; gap: 8px; justify-content: flex-end; margin-top: auto; }
 .actions form { margin: 0; }
 .action-hint { margin: 0; color: var(--muted); font-size: 12px; text-align: right; }
@@ -750,14 +753,80 @@ table.stats-table { width: 100%; border-collapse: collapse; }
 .credit + .credit { border-top: 1px solid var(--row-border); }
 .credit h3 { margin: 0 0 10px; font-size: 14px; }
 .credit .setting-desc { margin: 0; }
-.dev-list { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 8px 16px; }
+/* 开发者、贡献者（2026-12-03 用户从三种里选的"排行榜"，参考 React Bits 的 Spotlight Card、Animated List，代码自己写的）：
+   开发者一行大头像 + 名字 + "作者 · GitHub ↗"；贡献者一人一行 名次、头像、名字、PR 数，前三名金银铜，第一名那行淡金底。
+   鼠标在哪行，哪行亮一圈光（settings.html 的脚本改 --mx、--my）；打开时一行行冒出来。系统设了减少动态效果就都不动 */
+.credits-card { --medal-1: #F2C94C; --medal-2: #C3CCD8; --medal-3: #E3A06A; --medal-1-bg: rgba(242, 201, 76, 0.12); }
+[data-theme="light"] .credits-card { --medal-1: #8A6400; --medal-2: #6B7480; --medal-3: #9A5B26; --medal-1-bg: rgba(232, 182, 40, 0.16); }
+.credit h3.credit-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }  /* 压过后面 .setting-name 的 display: block */
+.credit-head small { font-weight: 400; font-size: 12px; color: var(--muted); }
+.credit-spot { position: relative; isolation: isolate; overflow: hidden; }
+.credit-spot::before { content: ""; position: absolute; inset: 0; z-index: -1; opacity: 0; transition: opacity 0.25s;
+  background: radial-gradient(140px circle at var(--mx, 50%) var(--my, 50%), rgba(var(--water-rgb), 0.16), transparent 70%); }
+.credit-spot:hover::before, .credit-spot:focus-visible::before { opacity: 1; }
+.credit-av { display: inline-grid; place-items: center; flex: none; border-radius: 50%; object-fit: cover; background: var(--nav-on-bg); }
+.credit-av-letter { color: var(--muted); font-weight: 600; text-transform: uppercase; }
+.credit-dev { display: flex; align-items: center; gap: 12px; margin: 0 -8px; padding: 8px; border-radius: 10px; }
+.credit-dev:focus-visible { outline: 2px solid var(--p3-bg); outline-offset: 0; }
+.credit-dev-av { width: 44px; height: 44px; font-size: 18px; box-shadow: 0 0 0 2px var(--card), 0 0 0 3.5px rgba(var(--water-rgb), 0.55); }
+.credit-dev-text { min-width: 0; }
+.credit-dev-name { display: block; font-size: 16px; font-weight: 600; overflow-wrap: anywhere; }
+.credit-dev-sub { display: block; font-size: 12px; color: var(--muted); }
+.credit-dev-link { color: var(--p3-bg); }
+.contrib-board { list-style: none; margin: 0 -8px; padding: 0; display: grid; gap: 2px; }
+.contrib-row { display: grid; grid-template-columns: 16px 28px minmax(0, 1fr) auto; align-items: center; gap: 8px;
+  min-height: 40px; padding: 6px 8px 6px 6px; border-radius: 8px; }  /* 列最窄 260 时 MirrorChyanDesu 也放得下；再长的名字末尾变"…" */
+.contrib-row:hover, .contrib-row:focus-visible { background-color: var(--nav-on-bg); }
+.contrib-row:focus-visible { outline: 2px solid var(--p3-bg); outline-offset: 0; }
+.contrib-rank { font-family: "Chakra Petch", "Microsoft YaHei UI", sans-serif; font-weight: 700; font-size: 15px; color: var(--muted); text-align: center; }
+.contrib-av { width: 28px; height: 28px; font-size: 13px; }
+.contrib-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
+.contrib-row:hover .contrib-name, .contrib-row:focus-visible .contrib-name { color: var(--p3-bg); }
+.contrib-count { font-size: 13px; color: var(--muted); white-space: nowrap; }
+.contrib-count .num { font-size: 15px; color: var(--text); margin-right: 3px; }
+.contrib-top1 { background-image: linear-gradient(90deg, var(--medal-1-bg), transparent 75%); }
+.contrib-top1 .contrib-rank { color: var(--medal-1); } .contrib-top1 .contrib-av { box-shadow: 0 0 0 2px var(--medal-1); }
+.contrib-top2 .contrib-rank { color: var(--medal-2); } .contrib-top2 .contrib-av { box-shadow: 0 0 0 2px var(--medal-2); }
+.contrib-top3 .contrib-rank { color: var(--medal-3); } .contrib-top3 .contrib-av { box-shadow: 0 0 0 2px var(--medal-3); }
+.contrib-board li { animation: contrib-rise 0.45s cubic-bezier(0.2, 0.7, 0.2, 1) 80ms backwards; }
+.contrib-board li:nth-child(2) { animation-delay: 140ms; } .contrib-board li:nth-child(3) { animation-delay: 200ms; }
+.contrib-board li:nth-child(4) { animation-delay: 260ms; } .contrib-board li:nth-child(5) { animation-delay: 320ms; }
+@keyframes contrib-rise { from { opacity: 0; transform: translateY(6px); } }
+/* 查看全部贡献者（2026-12-04 用户要的）：排行榜下面一行灰字按钮（details 自带键盘、读屏的展开收起），点了展开一排 34px 头像，
+   顺序接着排行榜；名字在鼠标放上去或 Tab 选中时头像上方的小提示里（深浅主题都是反色，对比度高），第一个头像的提示靠左免得伸出卡片 */
+.contrib-more { margin: 4px -8px 0; }
+.contrib-more-btn { display: flex; align-items: center; justify-content: center; gap: 4px; min-height: 36px; padding: 6px 8px;
+  border-radius: 8px; color: var(--muted); font-size: 13px; cursor: pointer; list-style: none; user-select: none; }
+.contrib-more-btn::-webkit-details-marker { display: none; }
+.contrib-more-btn:hover, .contrib-more-btn:focus-visible { color: var(--p3-bg); background: var(--nav-on-bg); }
+.contrib-more-btn:focus-visible { outline: 2px solid var(--p3-bg); outline-offset: 0; }
+.contrib-more-hide, .contrib-more[open] .contrib-more-show { display: none; }
+.contrib-more[open] .contrib-more-hide { display: inline; }
+.contrib-more-chev { flex: none; transition: transform 0.2s; }
+.contrib-more[open] .contrib-more-chev { transform: rotate(180deg); }
+.contrib-wall { list-style: none; margin: 2px 0; padding: 6px 8px 4px; display: flex; flex-wrap: wrap; gap: 10px; }
+.contrib-more[open] .contrib-wall { animation: contrib-rise 0.3s cubic-bezier(0.2, 0.7, 0.2, 1); }
+.contrib-wall-item { position: relative; display: block; border-radius: 50%; }
+.contrib-wall-item:focus-visible { outline: none; }  /* 选中时的标记是下面头像外的蓝圈 */
+.contrib-wall-av { width: 34px; height: 34px; font-size: 14px; transition: box-shadow 0.2s, transform 0.2s; }
+.contrib-wall-item:hover .contrib-wall-av, .contrib-wall-item:focus-visible .contrib-wall-av {
+  box-shadow: 0 0 0 2px var(--card), 0 0 0 4px var(--p3-bg); transform: translateY(-2px); }
+.contrib-wall-item::after { content: attr(data-tip); position: absolute; left: 50%; bottom: calc(100% + 8px); z-index: 2;
+  padding: 3px 8px; border-radius: 6px; background: var(--text); color: var(--card); font-size: 12px; line-height: 1.5; white-space: nowrap;
+  opacity: 0; pointer-events: none; transform: translate(-50%, 4px); transition: opacity 0.15s, transform 0.15s; }
+.contrib-wall li:first-child .contrib-wall-item::after { left: 0; transform: translateY(4px); }
+.contrib-wall-item:hover::after, .contrib-wall-item:focus-visible::after { opacity: 1; transform: translate(-50%, 0); }
+.contrib-wall li:first-child .contrib-wall-item:hover::after, .contrib-wall li:first-child .contrib-wall-item:focus-visible::after { transform: none; }
+@media (prefers-reduced-motion: reduce) {
+  .contrib-board li, .contrib-more[open] .contrib-wall { animation: none; }
+  .credit-spot::before, .contrib-more-chev, .contrib-wall-av, .contrib-wall-item::after { transition: none; }
+  .contrib-wall-item:hover .contrib-wall-av, .contrib-wall-item:focus-visible .contrib-wall-av { transform: none; }
+}
 /* 特别鸣谢（用户 2026-11-07 定的）：浅灰字，名字一样大（试过大小不一，用户改回一样大）。字体用户选的：英文 Georgia 斜体、
    中文楷体，全部斜过来（中文字体没有斜体，由浏览器斜过来）。都是 Windows 自带的，不加字体文件；没装楷体的英文版 Windows 换成普通字体 */
 .thanks-list { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 4px 14px;
   color: var(--thanks); font-size: 15px; line-height: 1.4; font-family: Georgia, "KaiTi", "楷体", "STKaiti", serif; font-style: italic; }
 .thanks-list li { overflow-wrap: anywhere; }
-.dev-list a { display: inline-block; padding: 2px 0; }
-.dev-list a:focus-visible { outline: 2px solid var(--p3-bg); outline-offset: 2px; border-radius: 2px; }
 .settings-card h2, .about-card h2 { margin: 0 0 16px; font-size: 16px; font-weight: 600; }
 .setting { display: flex; align-items: center; justify-content: space-between; gap: 20px; padding: 14px 0; }
 .setting + .setting { border-top: 1px solid var(--row-border); }
@@ -2785,3 +2854,21 @@ button.watch-mate:focus-visible { outline: 2px solid var(--p3-bg); outline-offse
 .lo-share-err { margin: 0; color: var(--bad); font-size: 13px; }
 .lo-share-err:empty { display: none; }
 @media (prefers-reduced-motion: reduce) { .lo-tabs button, .lo-vote { transition: none; } }
+/* 范围按钮后面的"自选日期"（_range.html 的 range_seg：总览页"RP 走势"卡片右上角、数据页"我的"的统计范围）：
+   样子和范围按钮一样，选中时同样的底色、写着是哪几天；点开是一个小浮层：两个日期框和"查看" */
+.range-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.range-pick { position: relative; }
+.range-pick > summary { display: inline-flex; align-items: center; gap: 6px; padding: 8px 14px; border: 1px solid var(--border); border-radius: 4px;
+  background: var(--card); color: var(--muted); white-space: nowrap; cursor: pointer; list-style: none; }
+.range-pick > summary::-webkit-details-marker { display: none; }
+.range-pick > summary:hover { color: var(--text); }
+.range-pick > summary.on, .range-pick[open] > summary { background: var(--nav-on-bg); color: var(--nav-on-text); }
+.range-pick > summary:focus-visible { outline: 2px solid var(--p3-bg); outline-offset: 2px; }
+.range-pick-pop { position: absolute; z-index: 20; top: calc(100% + 6px); right: 0; display: flex; flex-direction: column; gap: 12px;
+  width: max-content; padding: 16px; border: 1px solid var(--border); border-radius: 8px; background: var(--card); box-shadow: 0 12px 32px rgb(0 0 0 / 0.3); }
+.range-pick-fields { display: flex; gap: 12px; }
+.range-pick input[type="date"] { font: inherit; color: var(--text); background: var(--select-bg); padding: 6px 10px; min-height: 38px;
+  border-radius: 4px; border: 1px solid var(--input-border); }
+.range-pick input[type="date"]:focus-visible { outline: 2px solid var(--p3-bg); outline-offset: 1px; }
+.range-pick-note { margin: 0; color: var(--muted); font-size: 12px; }
+.range-pick-pop .btn { align-self: flex-end; }

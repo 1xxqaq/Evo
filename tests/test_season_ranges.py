@@ -184,6 +184,72 @@ def panel_checks():
     return out
 
 
+def custom_range_checks():
+    """自选日期（任选一段日期看 RP 走势和统计）：panel_app.custom_dates，总览页、数据页"我的"范围按钮后面的"自选日期"。
+    网址里写成 range=起~止（都含），每天从早上 5 点算起；日期框提交的 from / to 换成 range 再打开。"""
+    out = {}
+    d = lambda text: datetime.strptime(text, "%Y-%m-%d").date()  # noqa: E731
+    out["范围键：起~止，前后写反了照样认，日期写错了、不是自选日期的不认"] = (
+        panel_app.custom_dates("2026-10-20~2026-10-24") == (d("2026-10-20"), d("2026-10-24"))
+        and panel_app.custom_dates("2026-10-24~2026-10-20") == (d("2026-10-20"), d("2026-10-24"))
+        and panel_app.custom_dates("2026-13-01~2026-10-20") is None and panel_app.custom_dates("season") is None
+        and panel_app.custom_dates("2026-10-20") is None and panel_app.custom_dates(None) is None)
+    out["每天从早上 5 点算起：10-20~10-24 是 10-20 05:00 到 10-25 05:00"] = (
+        panel_app.custom_bounds(d("2026-10-20"), d("2026-10-24")) == ("2026-10-20 05:00:00", "2026-10-25 05:00:00"))
+    label = panel_app.range_label("2026-10-20~2026-10-24")
+    out[f"名字写成哪几天（{label}），只选一天的写一天（{panel_app.range_label('2026-10-26~2026-10-26')}）"] = (
+        "10/20" in label and "10/24" in label and "–" in label
+        and panel_app.range_label("2026-10-26~2026-10-26").endswith("10/26")
+        and "–" not in panel_app.range_label("2026-10-26~2026-10-26"))
+
+    client = make_db()
+    get = lambda url: client.get(url).get_data(as_text=True)  # noqa: E731
+    home = get("/")
+    out["总览页：范围按钮后面有\"自选日期\"，日期框最早能选第一局那天、最晚到今天"] = (
+        "<span>自选日期</span>" in home and 'name="from"' in home and 'name="to"' in home
+        and 'min="2026-10-20"' in home and on(home) == ["本赛季"])
+    week = get("/?range=2026-10-20~2026-10-24")
+    out[f"10-20~10-24：只算这几天的 2 局（{stat(week, '统计局数')}），RP 合计 +40，段位是这段时间最后读到的钻石 II"] = (
+        stat(week, "统计局数") == "2" and recent_count(week) == 2 and f"{label} RP" in week and "+40" in week
+        and "这段时间最后的段位" in week and "钻石 II" in week and "<polyline" in week)
+    out["选中时\"自选日期\"标成选中、写着是哪几天，别的范围按钮都不选中；日期框里填着选的日期"] = (
+        on(week) == [] and 'class="on" aria-current="true"' in week and f"<span>{label}</span>" in week
+        and 'value="2026-10-20"' in week and 'value="2026-10-24"' in week)
+    out["走势图下面写第一局、最后一局的时间（不写\"N 局前\"）；\"查看全部\"去战绩页的全部赛季"] = (
+        "10-20 21:00" in week and "10-24 22:00" in week and "局前" not in week
+        and 'href="/matches?range=all">查看全部' in week)
+    night = get("/?range=2026-10-26~2026-10-26")
+    out[f"打到凌晨的局算前一天：10-26 这一天有 10-27 00:20 那局（{stat(night, '统计局数')}），段位是那天晚上大厅读到的钻石 I"] = (
+        stat(night, "统计局数") == "1" and ">钻石 I<" in night and "-60" in night.replace("−", "-"))
+    empty = get("/?range=2026-09-01~2026-09-02")
+    out["这段时间没有对局：写明没有对局、没有读到段位，给出去别的范围的链接"] = (
+        "还没有对局" in empty and "没有读到段位" in empty and stat(empty, "统计局数") == "0")
+    out["日期写错了：当作默认的本赛季"] = on(get("/?range=2026-13-01~2026-10-01")) == ["本赛季"]
+    # 手改网址写成很远的年份：以前结束那天再加一天超出 Python 的日期范围，总览页、数据页、六维图都报 500
+    far = [client.get(url) for url in ("/?range=2026-01-01~9999-12-31", "/stats?range=0001-01-01~2026-10-24",
+                                       "/radar?range=2026-01-01~9999-12-31")]
+    out[f"年份太早、太晚（9999-12-31、0001-01-01）：当作写错了、回到本赛季，不报错（{[r.status_code for r in far]}）"] = (
+        all(r.status_code == 200 for r in far) and panel_app.custom_dates("2026-01-01~9999-12-31") is None
+        and panel_app.custom_dates("0001-01-01~2026-10-24") is None and on(far[0].get_data(as_text=True)) == ["本赛季"])
+
+    moved = client.get("/?from=2026-11-04&to=2026-11-03")
+    moved_stats = client.get("/stats/legends?from=2026-11-03&to=2026-11-04&mode=ranked")
+    out[f"日期框提交的 from / to：换成 range=起~止 再打开（{moved.status_code} {moved.headers.get('Location')}）"] = (
+        moved.status_code == 302 and moved.headers["Location"].endswith("/?range=2026-11-03~2026-11-04")
+        and moved_stats.status_code == 302
+        and moved_stats.headers["Location"].endswith("/stats/legends?mode=ranked&range=2026-11-03~2026-11-04"))
+    stats = get("/stats?range=2026-11-03~2026-11-04")
+    s31 = panel_app.range_label("2026-11-03~2026-11-04")
+    out["数据页\"我的\"：也有自选日期，卡片标题写着哪几天，打开完整表格、换模式的链接带着这段日期"] = (
+        f"传奇表现 · {s31}" in stats and "<span>自选日期</span>" not in stats and f"<span>{s31}</span>" in stats
+        and 'href="/stats/legends?range=2026-11-03~2026-11-04"' in stats
+        and 'href="/stats?range=2026-11-03~2026-11-04&amp;mode=ranked"' in stats)
+    radar = client.get("/radar?size=big&range=2026-11-03~2026-11-04")
+    out["六维图（后台换卡片）：认得自选日期，标题写着哪几天"] = radar.status_code == 200 and s31 in radar.get_data(as_text=True)
+    out["战绩页没有\"自选日期\"（它有自己的赛季筛选）"] = "range-pick" not in get("/matches")
+    return out
+
+
 def countdown_checks():
     """总览页"赛季倒计时"（seasons.countdown_card、panel/templates/_season_countdown.html）：
     Split 1 / Split 2 切换、最后 24 小时精确到秒、已结束不出现负数、缺省配置隐藏、总览页有/无对局均渲染在当前地图上方。"""
@@ -244,7 +310,8 @@ def main():
     print("按赛季看（本赛季 / 上赛季，总览页、数据页、战绩页）")
     seasons.SEASONS[:] = SEASONS
     try:
-        checks = {**module_checks(), **calibration_checks(), **panel_checks(), **countdown_checks()}
+        checks = {**module_checks(), **calibration_checks(), **panel_checks(), **custom_range_checks(),
+                  **countdown_checks()}
     finally:
         seasons.SEASONS[:] = TEST_SEASONS
     return report(checks)

@@ -45,7 +45,7 @@ MATCH_KEYS = {"match_id", "started_at", "ended_at", "player_name", "player_key",
 
 
 class Cloud:
-    """冒充的云端：匿名登录 + 云函数 pc（和 miniprogram/cloud/pc/index.js 一样回答）。"""
+    """冒充的云端：匿名登录 + 云函数 pc（和派圈助手仓库的 cloudfunctions/evo_pc 一样回答）。"""
     bound = False
     codes = []
     matches, lobby, accounts, deleted = {}, {}, None, []

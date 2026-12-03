@@ -34,6 +34,7 @@
 //
 // 测试：node server/pool/test.mjs（不用 wrangler、不联网）
 
+import { clientIp } from "../relay/client_ip.js";
 import { blocked, cleanText } from "../stats/feedback.js";
 
 export const MB = 1024 * 1024;
@@ -138,7 +139,8 @@ async function readJson(request) {
   }
 }
 
-const ipOf = (request) => request.headers.get("CF-Connecting-IP") || "";
+// 玩家的 IP：经香港备用线路来的认它带来的真实 IP（口令对上才认，server/relay/client_ip.js）
+const ipOf = (request, env) => clientIp(request, env, "");
 
 function cookieOf(request) {
   for (const part of (request.headers.get("Cookie") || "").split(";")) {
@@ -162,7 +164,7 @@ export function nameBlock(nickname, email) {
 // 问账户服务器这把钥匙是谁。把玩家的 IP 原样带过去（账户服务器按 IP 限速）
 async function accountMe(env, request, token) {
   const res = await env.ACCOUNT.fetch(new Request(`${ACCOUNT_URL}/v1/me`, {
-    headers: { Authorization: `Bearer ${token}`, "CF-Connecting-IP": ipOf(request) },
+    headers: { Authorization: `Bearer ${token}`, "CF-Connecting-IP": ipOf(request, env) },
   }));
   if (res.status === 401) return { error: "signed_out", status: 401 };
   if (!res.ok) return { error: "account_unavailable", status: 503 };
@@ -697,7 +699,7 @@ async function verifyTurnstile(env, token, ip) {
 
 // 转给账户服务器，原样回它的话
 async function toAccount(env, request, path, body, token = null) {
-  const headers = { "Content-Type": "application/json", "CF-Connecting-IP": ipOf(request) };
+  const headers = { "Content-Type": "application/json", "CF-Connecting-IP": ipOf(request, env) };
   if (token) headers.Authorization = `Bearer ${token}`;
   return env.ACCOUNT.fetch(new Request(`${ACCOUNT_URL}${path}`, { method: "POST", headers, body: JSON.stringify(body) }));
 }
@@ -711,7 +713,7 @@ async function passThrough(res) {
 async function webCode(env, request) {
   const body = await readJson(request);
   if (!body || typeof body.email !== "string") return fail("bad_request");
-  if (!(await verifyTurnstile(env, body.turnstile, ipOf(request)))) return fail("turnstile", 403);
+  if (!(await verifyTurnstile(env, body.turnstile, ipOf(request, env)))) return fail("turnstile", 403);
   return passThrough(await toAccount(env, request, "/v1/code", { email: body.email }));
 }
 

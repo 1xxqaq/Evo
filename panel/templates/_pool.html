@@ -125,11 +125,20 @@
       el.hidden = !text;
     }
     function loadPoolStatus() {  // 不叫 refresh：数据页的测试看页面里有没有调用 refresh 来判断要不要自动下载（2026-12-02 记录中断小组发现的）
-      fetch("{{ url_for('pool.status') }}").then(function (r) { return r.json(); }).then(function (r) {
+      fetch("{{ url_for('pool.status') }}?t=" + encodeURIComponent(token)).then(function (r) { return r.json(); }).then(function (r) {
         if (!r.ok || r.state !== "on") return;
         box.querySelectorAll('[data-pool="sent"]').forEach(function (el) { el.textContent = r.sent; });
         var rank = box.querySelector('[data-pool="rank"]');
-        if (rank) rank.innerHTML = r.rank ? "第 " + r.rank + "<small>名</small>" : "<small>在网站上传以后才有名次</small>";
+        if (rank) {
+          var small = document.createElement("small");
+          if (r.rank) {
+            small.textContent = "名";
+            rank.replaceChildren(document.createTextNode("第 " + r.rank), small);
+          } else {
+            small.textContent = "在网站上传以后才有名次";
+            rank.replaceChildren(small);
+          }
+        }
         say("foot", r.pending ? "还有 " + r.pending + " 份没传，关了游戏以后接着传。Evo 自动传的不算进贡献榜。"
                               : "Evo 自动传的不算进贡献榜；关了游戏以后才传。");
         say("error", r.error ? "没问到最新的份数：" + r.error : "");

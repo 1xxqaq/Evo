@@ -10,7 +10,9 @@
 联网和本机记的东西见 feedback.py。规则见 docs/面板.md"反馈页"。
 """
 
-from flask import Blueprint, jsonify, render_template, request
+import secrets
+
+from flask import Blueprint, abort, current_app, jsonify, render_template, request
 
 import feedback
 
@@ -33,7 +35,10 @@ def page():
 
 @bp.route("/feedback/list")
 def posts():
-    return jsonify(feedback.view(force=request.args.get("force") == "1"))
+    force = request.args.get("force") == "1"
+    if force and not secrets.compare_digest(str(request.args.get("t") or "").encode(), current_app.config["TOKEN"].encode()):
+        abort(403)
+    return jsonify(feedback.view(force=force))
 
 
 @bp.route("/feedback/post", methods=["POST"])

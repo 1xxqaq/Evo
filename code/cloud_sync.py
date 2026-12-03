@@ -2,7 +2,7 @@
 没绑定时一个请求都不发，和以前完全一样。
 
 - 身份：云开发的匿名登录。第一次绑定时随机生成一个设备编号（存在设置里），同一个编号永远是同一个匿名用户，
-  云端按它认电脑（云函数 miniprogram/cloud/pc）。Evo 里不放任何密钥
+  云端按它认电脑（云函数 evo_pc，在派圈助手仓库）。Evo 里不放任何密钥
 - 绑定：账户页点"绑定微信"→ 云端给一个绑定码（5 分钟内有效）→ Evo 画成二维码（qr.py）→ 小程序里"扫码绑定"。
   账户页每 2 秒问一次绑定好了没有（check_bind）；绑好后问一次绑定前记录的局要不要也传（choose_old，用户决定要问）
 - 上传：托盘程序启动 1 分钟（开机自启 3 分钟）后一次，之后每 2 分钟看一次（start）；只传没传过、或传过以后又变了的
@@ -30,6 +30,7 @@
 import hashlib
 import json
 import os
+import re
 import secrets
 import threading
 import time
@@ -298,7 +299,8 @@ def start_bind():
     call("hello")
     reply = call("bind_code")
     url = BIND_URL.format(code=reply["code"])
-    image = reply.get("image") if isinstance(reply.get("image"), str) and reply.get("image") else None
+    raw_image = reply.get("image")
+    image = raw_image if isinstance(raw_image, str) and re.fullmatch(r"[A-Za-z0-9+/=]+", raw_image) else None
     svg = None
     if image is None:
         import qr  # 只有码池空了才用得到

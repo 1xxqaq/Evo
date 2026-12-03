@@ -163,6 +163,21 @@
             <form method="post" action="{{ url_for('update', match_id=r.id) }}" id="upd-{{ r.id }}" class="form-grid">
               <input type="hidden" name="token" value="{{ token }}">
               <input type="hidden" name="next" value="{{ request.full_path }}">
+              <label class="field identity-field">
+                <span class="label">本人游戏名</span>
+                <input type="text" name="player_name" value="{{ '' if r.player_name == '—' else r.player_name }}" maxlength="64">
+              </label>
+              {% for mate in r.mates %}
+              <div class="identity-group">
+                <span class="label">队友 {{ loop.index }} 身份</span>
+                <label class="field"><span class="sr-only">队友 {{ loop.index }} 游戏名</span>
+                  <input type="text" name="mate_name_{{ mate.slot }}" value="{{ mate.name or '' }}" maxlength="64" placeholder="游戏名">
+                </label>
+                <label class="field"><span class="sr-only">队友 {{ loop.index }} ID</span>
+                  <input type="text" name="mate_id_{{ mate.slot }}" value="{{ mate.player_id or '' }}" maxlength="32" inputmode="numeric" placeholder="数字 ID">
+                </label>
+              </div>
+              {% endfor %}
               {% for name, (label, low, high) in editable.items() %}
               <label class="field">
                 <span class="label">{{ label }}</span>

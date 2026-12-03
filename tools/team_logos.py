@@ -5,7 +5,7 @@
     python tools/team_logos.py --upload   上传到线上的 evo-team（logo-library/），要 wrangler（已经 wrangler login）
     加 --local：传到 wrangler dev 用的本机数据（cd server/team && wrangler dev 时试用）
 
-图：E:\\Evo\\assets\\队标\\v1（851 个 PNG，最长边 192 像素，派圈的 tools/build_pro_logos.py 做的，不进 git）；
+图：E:\\Evo-Apex\\Evo\\assets\\队标\\v1（851 个 PNG，最长边 192 像素，派圈的 tools/build_pro_logos.py 做的，不进 git）；
 对照表：派圈仓库的 cloudfunctions/apex/pro_logos.json（Liquipedia 战队页面名 → 文件名）。
 存成 logo-library/<图片内容 sha256 的前 16 位>.png，外加 logo-library/index.json：
     {"version": 1, "items": [{"page": Liquipedia 页面名, "name": 队名, "file": "3fa9c1d2e4b5a6f7.png", "w", "h", "bytes"}]}
@@ -27,7 +27,7 @@ import code_path  # noqa: F401
 
 ROOT = code_path.ROOT
 LOGOS = ROOT / "assets" / "队标" / "v1"
-MAPPING = Path(r"E:\paiquan-miniprogram\cloudfunctions\apex\pro_logos.json")
+MAPPING = Path(r"E:\Evo-Apex\paiquan-miniprogram\cloudfunctions\apex\pro_logos.json")
 SERVER = ROOT / "server" / "team"
 BUCKET = "evo-team"
 PREFIX = "logo-library/"
