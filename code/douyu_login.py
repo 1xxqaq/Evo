@@ -35,6 +35,7 @@ import urllib.request
 
 import live_status
 import secret_store
+import watch_proxy
 from paths import DB_PATH
 
 CONFIG = live_status.PLATFORMS["douyu"]
@@ -174,7 +175,7 @@ def request(url, cookie):
                "origin": "https://www.douyu.com", "referer": "https://www.douyu.com/",
                "user-agent": CONFIG["user_agent"], "cookie": cookie}
     try:
-        with urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=TIMEOUT) as response:
+        with watch_proxy.urlopen("douyu", urllib.request.Request(url, headers=headers), timeout=TIMEOUT) as response:
             response.read(200_000)
             return response.headers.get_all("Set-Cookie") or []
     except urllib.error.HTTPError as e:

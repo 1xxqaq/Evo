@@ -807,6 +807,9 @@ table.stats-table { width: 100%; border-collapse: collapse; }
 .channel-form:has(input[name="channel"][value="cn"]:checked) .cdk-box { display: flex; }
 .cdk-row { display: flex; gap: 8px; }
 .cdk-row input { flex: 1 1 auto; min-width: 0; max-width: 360px; }
+.proxy-form { display: flex; flex-direction: column; gap: 8px; margin: 8px 0 0; max-width: 640px; }
+.proxy-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.proxy-row input { flex: 1 1 240px; min-width: 0; max-width: 360px; }
 .channel-actions { display: flex; gap: 8px; align-items: center; }
 .switch-track { position: relative; width: 40px; height: 22px; border-radius: 999px; border: 1px solid var(--dashed); background: var(--inset); }
 .switch-knob { position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: 50%; background: var(--muted); }

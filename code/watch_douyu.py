@@ -32,6 +32,7 @@ import urllib.request
 
 import douyu_login
 import live_status
+import watch_proxy
 
 CONFIG = live_status.PLATFORMS["douyu"]
 TIMEOUT = live_status.CONFIG["timeout"]
@@ -76,7 +77,7 @@ def fetch_json(url, room="", form=None):
     extra = {"content-type": "application/x-www-form-urlencoded"} if form is not None else {}
     request = urllib.request.Request(url, data=data, headers={**_headers(room), **extra})
     try:
-        with urllib.request.urlopen(request, timeout=TIMEOUT) as response:
+        with watch_proxy.urlopen("douyu", request, timeout=TIMEOUT) as response:
             return json.loads(response.read(2_000_000).decode("utf-8"))
     except urllib.error.HTTPError as e:
         raise DouyuError(f"斗鱼回了 HTTP {e.code}") from e
@@ -237,7 +238,7 @@ def open_stream(url, room):
         "User-Agent": CONFIG["user_agent"], "Accept": "video/x-flv,application/octet-stream,*/*",
         "Referer": CONFIG["room_url"].format(room=room)})
     try:
-        return urllib.request.urlopen(request, timeout=TIMEOUT)
+        return watch_proxy.urlopen("douyu", request, timeout=TIMEOUT)
     except urllib.error.HTTPError as e:
         raise DouyuError(f"斗鱼的视频服务器回了 HTTP {e.code}") from e
     except OSError as e:
