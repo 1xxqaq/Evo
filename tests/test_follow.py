@@ -107,30 +107,54 @@ def credits_checks(client):
         found = re.search(r'<section class="card credits-card".*?</section>', page, re.S)
         return page, found.group(0) if found else ""
 
-    people = ({"login": "KellyCaesar", "merged": 3, "url": "https://github.com/KellyCaesar"},
-              {"login": "wzxlll33", "merged": 1, "url": "https://github.com/wzxlll33"})
+    people = ({"login": "KellyCaesar", "merged": 3, "url": "https://github.com/KellyCaesar", "avatar": "avatars/KellyCaesar.png"},
+              {"login": "EvilScho1ar", "merged": 2, "url": "https://github.com/EvilScho1ar", "avatar": "avatars/EvilScho1ar.png"},
+              {"login": "CuteLittleSky", "merged": 2, "url": "https://github.com/CuteLittleSky", "avatar": "avatars/CuteLittleSky.png"},
+              {"login": "wzxlll33", "merged": 1, "url": "https://github.com/wzxlll33", "avatar": None})  # 没有头像图片
     page, credits = card(partner_qr=lambda: panel_app.PARTNER_QR, CONTRIBUTORS=people)
     _, no_partner = card(partner_qr=lambda: None)
     _, no_thanks = card(partner_qr=lambda: panel_app.PARTNER_QR, THANKS=())
     _, no_contributors = card(partner_qr=lambda: panel_app.PARTNER_QR, CONTRIBUTORS=())
-    link = r'<a class="source-link" href="([^"]+)" target="_blank" rel="noopener noreferrer">([^<]+) ↗</a>'
-    dev_block = re.search(r'<div class="credit credit-devs">.*?</div>', credits, re.S)
-    devs = re.findall(link, dev_block.group(0)) if dev_block else []
-    contrib_block = re.search(r'<div class="credit credit-contributors">.*?</div>', credits, re.S)
-    contribs = re.findall(link + r'\s*<span class="contrib-count">(\d+) 个 PR</span>',
-                          contrib_block.group(0)) if contrib_block else []
+    _, no_avatar = card(partner_qr=lambda: panel_app.PARTNER_QR, github_avatar=lambda login, folder=None: None)
+    blank = r'target="_blank" rel="noopener noreferrer"'
+    dev_block = re.search(r'<div class="credit credit-devs">.*?</a>\s*</div>', credits, re.S)
+    dev_block = dev_block.group(0) if dev_block else ""
+    devs = re.findall(r'<a class="credit-dev credit-spot" href="([^"]+)" ' + blank + r'\s+aria-label="([^"]+)">'
+                      r'.*?<span class="credit-dev-name">([^<]+)</span>', dev_block, re.S)
+    contrib_block = re.search(r'<div class="credit credit-contributors">.*?</ol>', credits, re.S)
+    contrib_block = contrib_block.group(0) if contrib_block else ""
+    rows = re.findall(r'<a class="contrib-row credit-spot( contrib-top\d)?" href="([^"]+)"\s+' + blank + r'\s+aria-label="([^"]+)">'
+                      r'\s*<span class="contrib-rank" aria-hidden="true">(\d)</span>\s*(<img [^>]+>|<span [^>]+>[^<]*</span>)'
+                      r'\s*<span class="contrib-name">([^<]+)</span>'
+                      r'\s*<span class="contrib-count" aria-hidden="true"><span class="num">(\d+)</span>PR</span>', contrib_block)
+    avatars = [re.search(r'src="([^"]+)"', av).group(1) if av.startswith("<img") else av for _, _, _, _, av, _, _ in rows]
     thanks = re.search(r'<ul class="thanks-list">(.*?)</ul>', credits, re.S)
     thanks = re.findall(r"<li>([^<]+)</li>", thanks.group(1)) if thanks else []
     return {
         "设置页右边一列：\"关于 Evo\"下面是鸣谢卡片": -1 < page.find('class="settings-side"') < page.find("about-card")
             < page.find("credits-card"),
         "顺序：开发者 → 贡献者 → 官方合作 → 特别鸣谢（放最下面）":
-            -1 < credits.find(">开发者<") < credits.find(">贡献者<") < credits.find(">官方合作<") < credits.find(">特别鸣谢<"),
-        "开发者：只有黄指导（2026-12-03），点了用浏览器打开 GitHub 主页": [(n, u) for u, n in devs]
-            == [(d["name"], d["url"]) for d in panel_app.DEVELOPERS] == [("黄指导", "https://github.com/AugustHuangMX")],
-        "贡献者：按名单的顺序，GitHub 用户名 + 合并了几个 PR，点了用浏览器打开 GitHub 主页":
-            contribs == [("https://github.com/KellyCaesar", "KellyCaesar", "3"), ("https://github.com/wzxlll33", "wzxlll33", "1")],
-        "贡献者名单空了不显示\"贡献者\"，开发者照样在": ">贡献者<" not in no_contributors and ">开发者<" in no_contributors,
+            -1 < credits.find(">开发者<") < credits.find(">贡献者 <small>") < credits.find(">官方合作<") < credits.find(">特别鸣谢<"),
+        "开发者：只有黄指导（2026-12-03），一行头像 + 名字 + \"作者 · GitHub ↗\"，点了用浏览器打开 GitHub 主页，读屏念得出是谁":
+            devs == [("https://github.com/AugustHuangMX", "黄指导（作者），用浏览器打开 GitHub 主页", "黄指导")]
+            and [d["url"] for d in panel_app.DEVELOPERS] == ["https://github.com/AugustHuangMX"]
+            and 'src="/static/avatars/AugustHuangMX.png"' in dev_block and "作者 · <span class=\"credit-dev-link\">GitHub ↗</span>" in dev_block,
+        "贡献者（排行榜样式，2026-12-03 用户选的）：按名单的顺序一人一行，名次、头像、GitHub 用户名、合并了几个 PR，点了用浏览器打开 GitHub 主页":
+            [(rank, url, name, n) for _, url, _, rank, _, name, n in rows] == [
+                ("1", "https://github.com/KellyCaesar", "KellyCaesar", "3"), ("2", "https://github.com/EvilScho1ar", "EvilScho1ar", "2"),
+                ("3", "https://github.com/CuteLittleSky", "CuteLittleSky", "2"), ("4", "https://github.com/wzxlll33", "wzxlll33", "1")],
+        "贡献者：前三名金银铜（contrib-top1~3），第四名起没有": [top.strip() for top, *_ in rows]
+            == ["contrib-top1", "contrib-top2", "contrib-top3", ""],
+        "贡献者：读屏念\"第几名 谁，合并了几个 PR\"（名次、数字本身读屏跳过，不单念一个数）":
+            [label for _, _, label, *_ in rows][0] == "第 1 名 KellyCaesar，合并了 3 个 PR，用浏览器打开 GitHub 主页",
+        "贡献者：有头像图片的显示头像（读屏跳过），没有的显示名字的第一个字":
+            avatars[:3] == ["/static/avatars/KellyCaesar.png", "/static/avatars/EvilScho1ar.png", "/static/avatars/CuteLittleSky.png"]
+            and avatars[3] == '<span class="credit-av credit-av-letter contrib-av" aria-hidden="true">w</span>'
+            and all('alt=""' in av for _, _, _, _, av, _, _ in rows[:3]),
+        "开发者没有头像图片时也显示名字的第一个字": '<span class="credit-av credit-av-letter credit-dev-av" aria-hidden="true">黄</span>' in no_avatar,
+        "鸣谢卡片里鼠标在哪行哪行亮一圈光（页面上有改 --mx、--my 的脚本）": "credit-spot" in page and 'setProperty("--mx"' in page,
+        "贡献者名单空了不显示\"贡献者\"，开发者照样在": ">贡献者 <" not in no_contributors and "contrib-board" not in no_contributors
+            and ">开发者<" in no_contributors,
         "官方合作：派圈助手按钮，点了弹出同一个小程序码": "data-partner-open" in credits and ">派圈助手<" in credits,
         "官方合作：派圈助手后面是 APEX DATA TOOLBOX · 薄荷佬，点了用浏览器打开他的网站（2026-12-02）":
             -1 < credits.find(">派圈助手<") < credits.find("partner-link")

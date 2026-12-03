@@ -750,17 +750,51 @@ table.stats-table { width: 100%; border-collapse: collapse; }
 .credit + .credit { border-top: 1px solid var(--row-border); }
 .credit h3 { margin: 0 0 10px; font-size: 14px; }
 .credit .setting-desc { margin: 0; }
-.dev-list { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 8px 16px; }
+/* 开发者、贡献者（2026-12-03 用户从三种里选的"排行榜"，参考 React Bits 的 Spotlight Card、Animated List，代码自己写的）：
+   开发者一行大头像 + 名字 + "作者 · GitHub ↗"；贡献者一人一行 名次、头像、名字、PR 数，前三名金银铜，第一名那行淡金底。
+   鼠标在哪行，哪行亮一圈光（settings.html 的脚本改 --mx、--my）；打开时一行行冒出来。系统设了减少动态效果就都不动 */
+.credits-card { --medal-1: #F2C94C; --medal-2: #C3CCD8; --medal-3: #E3A06A; --medal-1-bg: rgba(242, 201, 76, 0.12); }
+[data-theme="light"] .credits-card { --medal-1: #8A6400; --medal-2: #6B7480; --medal-3: #9A5B26; --medal-1-bg: rgba(232, 182, 40, 0.16); }
+.credit h3.credit-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }  /* 压过后面 .setting-name 的 display: block */
+.credit-head small { font-weight: 400; font-size: 12px; color: var(--muted); }
+.credit-spot { position: relative; isolation: isolate; overflow: hidden; }
+.credit-spot::before { content: ""; position: absolute; inset: 0; z-index: -1; opacity: 0; transition: opacity 0.25s;
+  background: radial-gradient(140px circle at var(--mx, 50%) var(--my, 50%), rgba(var(--water-rgb), 0.16), transparent 70%); }
+.credit-spot:hover::before, .credit-spot:focus-visible::before { opacity: 1; }
+.credit-av { display: inline-grid; place-items: center; flex: none; border-radius: 50%; object-fit: cover; background: var(--nav-on-bg); }
+.credit-av-letter { color: var(--muted); font-weight: 600; text-transform: uppercase; }
+.credit-dev { display: flex; align-items: center; gap: 12px; margin: 0 -8px; padding: 8px; border-radius: 10px; }
+.credit-dev:focus-visible { outline: 2px solid var(--p3-bg); outline-offset: 0; }
+.credit-dev-av { width: 44px; height: 44px; font-size: 18px; box-shadow: 0 0 0 2px var(--card), 0 0 0 3.5px rgba(var(--water-rgb), 0.55); }
+.credit-dev-text { min-width: 0; }
+.credit-dev-name { display: block; font-size: 16px; font-weight: 600; overflow-wrap: anywhere; }
+.credit-dev-sub { display: block; font-size: 12px; color: var(--muted); }
+.credit-dev-link { color: var(--p3-bg); }
+.contrib-board { list-style: none; margin: 0 -8px; padding: 0; display: grid; gap: 2px; }
+.contrib-row { display: grid; grid-template-columns: 16px 28px minmax(0, 1fr) auto; align-items: center; gap: 8px;
+  min-height: 40px; padding: 6px 8px 6px 6px; border-radius: 8px; }  /* 列最窄 260 时 MirrorChyanDesu 也放得下；再长的名字末尾变"…" */
+.contrib-row:hover, .contrib-row:focus-visible { background-color: var(--nav-on-bg); }
+.contrib-row:focus-visible { outline: 2px solid var(--p3-bg); outline-offset: 0; }
+.contrib-rank { font-family: "Chakra Petch", "Microsoft YaHei UI", sans-serif; font-weight: 700; font-size: 15px; color: var(--muted); text-align: center; }
+.contrib-av { width: 28px; height: 28px; font-size: 13px; }
+.contrib-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
+.contrib-row:hover .contrib-name, .contrib-row:focus-visible .contrib-name { color: var(--p3-bg); }
+.contrib-count { font-size: 13px; color: var(--muted); white-space: nowrap; }
+.contrib-count .num { font-size: 15px; color: var(--text); margin-right: 3px; }
+.contrib-top1 { background-image: linear-gradient(90deg, var(--medal-1-bg), transparent 75%); }
+.contrib-top1 .contrib-rank { color: var(--medal-1); } .contrib-top1 .contrib-av { box-shadow: 0 0 0 2px var(--medal-1); }
+.contrib-top2 .contrib-rank { color: var(--medal-2); } .contrib-top2 .contrib-av { box-shadow: 0 0 0 2px var(--medal-2); }
+.contrib-top3 .contrib-rank { color: var(--medal-3); } .contrib-top3 .contrib-av { box-shadow: 0 0 0 2px var(--medal-3); }
+.contrib-board li { animation: contrib-rise 0.45s cubic-bezier(0.2, 0.7, 0.2, 1) 80ms backwards; }
+.contrib-board li:nth-child(2) { animation-delay: 140ms; } .contrib-board li:nth-child(3) { animation-delay: 200ms; }
+.contrib-board li:nth-child(4) { animation-delay: 260ms; } .contrib-board li:nth-child(5) { animation-delay: 320ms; }
+@keyframes contrib-rise { from { opacity: 0; transform: translateY(6px); } }
+@media (prefers-reduced-motion: reduce) { .contrib-board li { animation: none; } .credit-spot::before { transition: none; } }
 /* 特别鸣谢（用户 2026-11-07 定的）：浅灰字，名字一样大（试过大小不一，用户改回一样大）。字体用户选的：英文 Georgia 斜体、
    中文楷体，全部斜过来（中文字体没有斜体，由浏览器斜过来）。都是 Windows 自带的，不加字体文件；没装楷体的英文版 Windows 换成普通字体 */
 .thanks-list { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 4px 14px;
   color: var(--thanks); font-size: 15px; line-height: 1.4; font-family: Georgia, "KaiTi", "楷体", "STKaiti", serif; font-style: italic; }
 .thanks-list li { overflow-wrap: anywhere; }
-.dev-list li { overflow-wrap: anywhere; }
-.dev-list a { display: inline-block; padding: 2px 0; }
-/* 贡献者名字后面"3 个 PR"（2026-12-03）：灰色小字，和链接隔开一点，不拆成两行（ui-ux-pro-max：数字要带上说明，不单放一个数） */
-.contrib-count { margin-left: 4px; color: var(--muted); font-size: 13px; white-space: nowrap; }
-.dev-list a:focus-visible { outline: 2px solid var(--p3-bg); outline-offset: 2px; border-radius: 2px; }
 .settings-card h2, .about-card h2 { margin: 0 0 16px; font-size: 16px; font-weight: 600; }
 .setting { display: flex; align-items: center; justify-content: space-between; gap: 20px; padding: 14px 0; }
 .setting + .setting { border-top: 1px solid var(--row-border); }

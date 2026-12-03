@@ -1,8 +1,8 @@
 """做发布用的压缩包：python tools/release.py  →  dist/Evo-<版本号>-win64.zip 和同名的 .sha256 文件
 
 按顺序做下面几件事，任何一步出问题就停下：
-1. 重新数设置页的贡献者名单（tools/contributors.py：GitHub 上合并 PR 最多的前五名，2026-12-03 用户要的），
-   名单变了就停下，提交了再来；数不了（没装 gh、没联网）只提醒，用现在的名单。
+1. 重新数设置页的贡献者名单、重新下载头像（tools/contributors.py：GitHub 上合并 PR 最多的前五名，2026-12-03 用户要的），
+   有变化就停下，提交了再来；数不了（没装 gh、没联网）只提醒，用现在的名单和头像。
    再检查代码都已提交：压缩包要对应一个确定的提交，没提交的改动不会被悄悄打进去
 2. 跑全部测试（tests/run_all.py）
 3. 打包（build.py），再编"只登记"的小安装程序放进 Evo\\_internal\\setup\\（tools/installer.py；2026-11-30 起：
@@ -105,13 +105,12 @@ def update_contributors(allow_dirty):
         return
     names = "、".join(f"{r['login']}（{r['merged']}）" for r in rows)
     if not changed:
-        print(f"    贡献者名单没变：{names}")
+        print(f"    贡献者名单和头像都没变：{names}")
         return
-    path = contributors.FILE.relative_to(ROOT).as_posix()
+    files = "、".join(changed)
     if not allow_dirty:
-        raise Stop(f"贡献者名单变了：{names}。已经改好 {path}，提交以后再运行：\n"
-                   f"    git commit -m \"贡献者名单：发版前重新数\" -- {path}")
-    print(f"    ⚠ 贡献者名单变了：{names}（已经改好 {path}，正式发布前要提交）")
+        raise Stop(f"贡献者名单或头像变了：{names}。已经改好 {files}，提交以后再运行：\n{contributors.commit_hint()}")
+    print(f"    ⚠ 贡献者名单或头像变了：{names}（已经改好 {files}，正式发布前要提交）")
 
 
 def check_clean(allow_dirty):

@@ -220,20 +220,27 @@ FEEDBACK_GROUP = "1128519951"
 THANKS = ("伯乐相马", "司渊", "素语落", "翻书风", "Halisonc", "sHadoow", "没有小猫le", "espaL",
           "Super_BR", "RBLSummer", "KIKF", "葱烧鸡", "Komaeda307", "喵喵喵喵喵喵磷")  # 打赏的人（显示的名字，用户给的），按时间先后
 DEVELOPERS = (  # 2026-12-03 用户定的：只留用户自己，学弟 wzx 和其他网友都按合并的 PR 数排进下面的贡献者
-    {"name": "黄指导", "url": "https://github.com/AugustHuangMX"},  # 用户
+    {"name": "黄指导", "role": "作者", "login": "AugustHuangMX", "url": "https://github.com/AugustHuangMX"},  # 用户
 )
 CONTRIBUTORS_FILE = PANEL_DIR / "static" / "contributors.json"
+AVATAR_DIR = PANEL_DIR / "static" / "avatars"  # 鸣谢卡片的 GitHub 头像，发版时 tools/contributors.py 下载好（96×96 的 PNG）
 
 
-def load_contributors(path=CONTRIBUTORS_FILE):
-    """鸣谢卡片的"贡献者"（2026-12-03 用户要的）：GitHub 上合并 PR 最多的前五名。名单是发版时 tools/contributors.py
-    数好、打进安装包的，这里只读文件、不联网。返回 ({"login", "merged", "url"}, ...)；没有文件、读不懂时是空的（不显示这一栏）。
-    用户名只认 GitHub 允许的字母、数字、减号，主页地址在这里拼，不用文件里的地址。"""
+def github_avatar(login, folder=AVATAR_DIR):
+    """鸣谢卡片上这个人的头像（static 下面的路径）；没有这张图时 None，页面上显示名字的第一个字。"""
+    return f"avatars/{login}.png" if (folder / f"{login}.png").is_file() else None
+
+
+def load_contributors(path=CONTRIBUTORS_FILE, avatars=AVATAR_DIR):
+    """鸣谢卡片的"贡献者"（2026-12-03 用户要的）：GitHub 上合并 PR 最多的前五名。名单和头像是发版时 tools/contributors.py
+    数好、打进安装包的，这里只读文件、不联网。返回 ({"login", "merged", "url", "avatar"}, ...)；没有文件、读不懂时是空的
+    （不显示这一栏）。用户名只认 GitHub 允许的字母、数字、减号，主页地址、头像路径在这里拼，不用文件里写的。"""
     def valid(login):
         return isinstance(login, str) and 0 < len(login) <= 39 and login.isascii() and all(c.isalnum() or c == "-" for c in login)
     try:
         rows = json.loads(path.read_text(encoding="utf-8"))["contributors"]
-        return tuple({"login": r["login"], "merged": int(r["merged"]), "url": f"https://github.com/{r['login']}"}
+        return tuple({"login": r["login"], "merged": int(r["merged"]), "url": f"https://github.com/{r['login']}",
+                      "avatar": github_avatar(r["login"], avatars)}
                      for r in rows if valid(r.get("login")))
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         return ()
@@ -1779,7 +1786,7 @@ def settings():
         feedback_url=FEEDBACK_URL,
         feedback_group=FEEDBACK_GROUP,
         thanks=THANKS,
-        developers=DEVELOPERS,
+        developers=[{**dev, "avatar": github_avatar(dev["login"])} for dev in DEVELOPERS],
         contributors=CONTRIBUTORS,
         data_partner=DATA_PARTNER,
         update_auto=app_settings.get("update_auto") is True,
