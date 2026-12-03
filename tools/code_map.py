@@ -98,7 +98,10 @@ SECTIONS = [
         ("server/community/", "启动项方案分享的服务器 community.evotracker.cn（Cloudflare Worker + D1，2026-12-02 写的，还没部署）：community.js 分享、"
                               "列表、赞踩、我的、注销时全删、后台用的函数，worker.js 外壳和只能经 service binding 调的 AccountHooks，"
                               "options.js 白名单（tools/community_options.py 从 launch_options.py 生成），schema.sql 建表，"
-                              "test.mjs 测试（node server/community/test.mjs），wrangler.toml 部署配置")]),
+                              "test.mjs 测试（node server/community/test.mjs），wrangler.toml 部署配置"),
+        ("server/relay/", "香港备用线路（阿里云香港轻量服务器上的 Caddy，2026-12-04 上线）：Caddyfile 把 *.cnevo.cn 的几个子域名转给 "
+                          "evotracker.cn 上对应的服务器（带上玩家的真实 IP 和口令，dl 只转几个小文件），relay.conf 让 systemd 读进口令，"
+                          "README.md 服务器、部署、查看、换口令")]),
     ("录像", None, ["code/recorder.py", "code/match_recording.py", "code/highlights.py",
                   "code/obs_control.py", "code/obs_engine.py", "code/panel_recordings.py"]),
     ("测试工具（给玩家的 Evo测试工具.exe）", None, [
