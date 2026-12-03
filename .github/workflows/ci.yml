@@ -1,0 +1,306 @@
+name: CI
+
+on:
+  pull_request:
+    branches: [main, beta]
+    types: [opened, edited, synchronize, reopened]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  server-tests:
+    name: Server Worker Tests (Node)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: "24"
+
+      - name: Run all server/*.mjs test suites
+        run: |
+          python3 - <<'PY'
+          import pathlib
+          import re
+          import subprocess
+          import sys
+
+          root = pathlib.Path(".")
+          entrypoints = sorted(
+              [
+                  *root.glob("server/account/test*.mjs"),
+                  *root.glob("server/community/test*.mjs"),
+                  *root.glob("server/pool/test*.mjs"),
+                  *root.glob("server/stats/test*.mjs"),
+                  *root.glob("server/team/test.mjs"),
+              ]
+          )
+          # Include any future server/<service>/test*.mjs entrypoints automatically
+          known_team_modules = {p.name for p in root.glob("server/team/test_*.mjs")}
+          team_runner = (root / "server/team/test.mjs").read_text(encoding="utf-8")
+          missing_imports = sorted(
+              m for m in known_team_modules
+              if not re.search(rf"""import\(\s*["']\./{re.escape(m)}["']\s*\)""", team_runner)
+          )
+          if missing_imports:
+              print("ERROR: server/team/test.mjs is missing imports for:", missing_imports, file=sys.stderr)
+              sys.exit(1)
+
+          other_tests = sorted(
+              p for p in root.glob("server/*/test*.mjs")
+              if p.parent.name not in ("account", "community", "pool", "stats", "team")
+          )
+          all_runners = entrypoints + other_tests
+          print(f"Running {len(all_runners)} server test entrypoints (covering all {len(list(root.glob('server/*/test*.mjs')))} server/*/test*.mjs files):")
+          for runner in all_runners:
+              rel = runner.as_posix()
+              print(f"\n==> node {rel}", flush=True)
+              proc = subprocess.run(["node", rel], check=False)
+              if proc.returncode != 0:
+                  print(f"FAILED: {rel} (exit {proc.returncode})", file=sys.stderr)
+                  sys.exit(proc.returncode)
+          print("\nAll server test suites passed.")
+          PY
+
+  repo-hygiene:
+    name: Repo Hygiene & Static Checks
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Python
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: "3.13"
+
+      - name: Install PyYAML
+        run: python -m pip install --no-cache-dir "pyyaml>=6,<7"
+
+      - name: Validate PR title format
+        if: github.event_name == 'pull_request'
+        env:
+          PR_TITLE: ${{ github.event.pull_request.title }}
+        run: |
+          python - <<'PY'
+          import os
+          import re
+          import sys
+
+          title = os.environ.get("PR_TITLE", "").strip()
+          structured_pattern = re.compile(
+              r"^(feat|fix|perf|refactor|test|docs|build|ci|chore)(\([a-z0-9/_-]+\))?: .+"
+          )
+          legacy_pattern = re.compile(r"^[^：:]{1,24}[：:]\s*\S+")
+          if not (structured_pattern.match(title) or legacy_pattern.match(title)):
+              print(
+                  f"::warning title=PR 标题格式建议::PR 标题建议使用 `<模块>：<说明>`（也可以用 `type(scope): <说明>`）格式（当前：{title!r}）。"
+                  "示例：战绩页：修复按赛季筛选时的空值处理 / fix(panel): 修复设置页按钮错位。只是提示，不影响合并。"
+              )
+              sys.exit(0)
+          print(f"OK: PR title matches convention: {title!r}")
+          PY
+
+      - name: Validate YAML workflows, labels, and GitHub Issue Forms
+        run: |
+          python - <<'PY'
+          import pathlib
+          import re
+          import sys
+          import yaml
+
+          root = pathlib.Path(".")
+          yaml_files = sorted(
+              list(root.glob(".github/workflows/*.yml"))
+              + list(root.glob(".github/workflows/*.yaml"))
+              + list(root.glob(".github/ISSUE_TEMPLATE/*.yml"))
+              + list(root.glob(".github/ISSUE_TEMPLATE/*.yaml"))
+              + ([root / ".github/labels.yml"] if (root / ".github/labels.yml").exists() else [])
+          )
+          if not yaml_files:
+              print("ERROR: No YAML files found under .github/", file=sys.stderr)
+              sys.exit(1)
+
+          valid_field_types = {"markdown", "textarea", "input", "dropdown", "checkboxes"}
+          defined_labels = set()
+          labels_path = root / ".github/labels.yml"
+          if labels_path.exists():
+              lbl_data = yaml.safe_load(labels_path.read_text(encoding="utf-8"))
+              if not isinstance(lbl_data, list) or not lbl_data:
+                  print(f"ERROR: {labels_path} must be a non-empty YAML list", file=sys.stderr)
+                  sys.exit(1)
+              for idx, lbl in enumerate(lbl_data):
+                  if not isinstance(lbl, dict) or not lbl.get("name") or not lbl.get("description"):
+                      print(f"ERROR: {labels_path}[{idx}] must define name and description", file=sys.stderr)
+                      sys.exit(1)
+                  if lbl["name"] in defined_labels:
+                      print(f"ERROR: {labels_path} duplicate label name: {lbl['name']!r}", file=sys.stderr)
+                      sys.exit(1)
+                  defined_labels.add(lbl["name"])
+                  if not re.fullmatch(r"[0-9a-fA-F]{6}", str(lbl.get("color", ""))):
+                      print(f"ERROR: {labels_path}[{idx}] color must be 6-digit hex: {lbl.get('color')!r}", file=sys.stderr)
+                      sys.exit(1)
+              print(f"OK: {labels_path.as_posix()} ({len(defined_labels)} labels)")
+
+          for path in yaml_files:
+              if path.name == "labels.yml":
+                  continue
+              data = yaml.safe_load(path.read_text(encoding="utf-8"))
+              if not isinstance(data, dict):
+                  print(f"ERROR: {path} did not parse to a YAML mapping", file=sys.stderr)
+                  sys.exit(1)
+
+              if path.parent.name == "ISSUE_TEMPLATE":
+                  if path.name == "config.yml":
+                      if not isinstance(data.get("blank_issues_enabled"), bool):
+                          print(f"ERROR: {path} must define boolean blank_issues_enabled", file=sys.stderr)
+                          sys.exit(1)
+                      links = data.get("contact_links")
+                      if links is not None:
+                          if not isinstance(links, list):
+                              print(f"ERROR: {path} contact_links must be a list", file=sys.stderr)
+                              sys.exit(1)
+                          for idx, link in enumerate(links):
+                              for key in ("name", "url", "about"):
+                                  if not isinstance(link, dict) or not link.get(key):
+                                      print(f"ERROR: {path} contact_links[{idx}] missing {key}", file=sys.stderr)
+                                      sys.exit(1)
+                  else:
+                      for key in ("name", "description"):
+                          if not isinstance(data.get(key), str) or not data[key].strip():
+                              print(f"ERROR: {path} missing non-empty {key}", file=sys.stderr)
+                              sys.exit(1)
+                      form_labels = data.get("labels", [])
+                      if defined_labels and form_labels:
+                          unknown = [l for l in form_labels if l not in defined_labels]
+                          if unknown:
+                              print(f"ERROR: {path} references undefined labels: {unknown}", file=sys.stderr)
+                              sys.exit(1)
+                      body = data.get("body")
+                      if not isinstance(body, list) or not body:
+                          print(f"ERROR: {path} body must be a non-empty list", file=sys.stderr)
+                          sys.exit(1)
+                      seen_ids = set()
+                      for idx, item in enumerate(body):
+                          if not isinstance(item, dict):
+                              print(f"ERROR: {path} body[{idx}] must be a mapping", file=sys.stderr)
+                              sys.exit(1)
+                          ftype = item.get("type")
+                          attrs = item.get("attributes")
+                          if ftype not in valid_field_types or not isinstance(attrs, dict):
+                              print(f"ERROR: {path} body[{idx}] invalid type/attributes: {ftype!r}", file=sys.stderr)
+                              sys.exit(1)
+                          if ftype == "markdown":
+                              if not attrs.get("value"):
+                                  print(f"ERROR: {path} body[{idx}] markdown missing value", file=sys.stderr)
+                                  sys.exit(1)
+                          else:
+                              fid = item.get("id")
+                              if not isinstance(fid, str) or not fid.strip() or fid in seen_ids:
+                                  print(f"ERROR: {path} body[{idx}] invalid or duplicate id: {fid!r}", file=sys.stderr)
+                                  sys.exit(1)
+                              seen_ids.add(fid)
+                              if not attrs.get("label"):
+                                  print(f"ERROR: {path} body[{idx}] missing attributes.label", file=sys.stderr)
+                                  sys.exit(1)
+                              if ftype in ("dropdown", "checkboxes") and not isinstance(attrs.get("options"), list):
+                                  print(f"ERROR: {path} body[{idx}] {ftype} missing options list", file=sys.stderr)
+                                  sys.exit(1)
+              print(f"OK: {path.as_posix()}")
+          PY
+
+      - name: Check code/ never imports tests/
+        run: |
+          python - <<'PY'
+          import ast
+          import pathlib
+          import sys
+
+          violations = []
+          for path in sorted(pathlib.Path("code").glob("*.py")):
+              tree = ast.parse(path.read_text(encoding="utf-8-sig"), filename=str(path))
+              for node in ast.walk(tree):
+                  if isinstance(node, ast.Import):
+                      for alias in node.names:
+                          if alias.name == "tests" or alias.name.startswith("tests."):
+                              violations.append(f"{path}:{node.lineno}: import {alias.name}")
+                  elif isinstance(node, ast.ImportFrom):
+                      mod = node.module or ""
+                      if mod == "tests" or mod.startswith("tests."):
+                          violations.append(f"{path}:{node.lineno}: from {mod} import ...")
+          if violations:
+              print("ERROR: code/ must never import tests/ (AGENTS.md):", file=sys.stderr)
+              for v in violations:
+                  print(f"  {v}", file=sys.stderr)
+              sys.exit(1)
+          print("OK: No code/ -> tests/ imports found.")
+          PY
+
+      - name: Check tools/code_map.py SECTIONS coverage (zero ungrouped files)
+        run: |
+          python - <<'PY'
+          import sys
+          sys.path.insert(0, "tools")
+          import code_map
+
+          _, problems = code_map.build()
+          if problems:
+              print("ERROR: tools/code_map.py SECTIONS / description check failed:", file=sys.stderr)
+              for p in problems:
+                  print(f"  {p}", file=sys.stderr)
+              sys.exit(1)
+          print("OK: Zero ungrouped files in tools/code_map.py SECTIONS.")
+          PY
+
+      - name: Advisory scan for AGENTS.md red-line APIs in code/ PR diff
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          python - <<'PY'
+          import os
+          import re
+          import subprocess
+
+          base_sha = os.environ["BASE_SHA"]
+          head_sha = os.environ["HEAD_SHA"]
+          pattern = re.compile(r"\b(SendInput|pynput|keyboard|pyautogui|SetWindowsHookEx|ReadProcessMemory|WriteProcessMemory|keybd_event|mouse_event)\b")
+          diff = subprocess.run(
+              ["git", "diff", "--unified=0", f"{base_sha}...{head_sha}", "--", "code/"],
+              capture_output=True,
+              text=True,
+              encoding="utf-8",
+              errors="replace",
+              check=True,
+          ).stdout
+
+          cur_file = None
+          cur_line = 0
+          hits = 0
+          for line in diff.splitlines():
+              if line.startswith("+++ b/"):
+                  cur_file = line[6:]
+              elif line.startswith("@@ "):
+                  m = re.search(r"\+(\d+)", line)
+                  cur_line = int(m.group(1)) if m else 1
+              elif line.startswith("+") and not line.startswith("+++"):
+                  content = line[1:]
+                  match = pattern.search(content)
+                  if match and cur_file:
+                      hits += 1
+                      print(
+                          f"::warning file={cur_file},line={cur_line}::"
+                          f"Detected potential AGENTS.md red-line API `{match.group(1)}` in added code/ line. "
+                          "Verify compliance with the read-only screen capture policy."
+                      )
+                  cur_line += 1
+          print(f"Advisory red-line scan finished ({hits} warning(s) emitted).")
+          PY

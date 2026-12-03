@@ -1,0 +1,156 @@
+name: "🐛 问题反馈 / Bug Report"
+description: 报告 Evo 运行异常、崩溃、识别错误或界面问题 / Report a bug, crash, or OCR mismatch
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        感谢反馈！填写下方信息可以帮助我们更快定位问题。
+
+  - type: checkboxes
+    id: pre_checks
+    attributes:
+      label: 提交前确认 / Before Submitting
+      options:
+        - label: 我已在 [现有 Issues](https://github.com/Evo-Apex/Evo/issues) 中搜索过，没有找到同样的问题
+          required: false
+        - label: 如果是安装使用疑问或想先交流排查，可前往 QQ 群 **1128519951** 或在 Evo 里的反馈版发帖
+          required: false
+
+  - type: textarea
+    id: description
+    attributes:
+      label: 问题描述 / Bug Description
+      description: 简明说明遇到了什么问题。如果有弹窗报错（如 Unhandled exception in script），请把弹窗提示一并写上。
+      placeholder: |
+        例如：截屏方式选了「只抓 Apex 的窗口」，打完一局排位后总结页停了 2 秒还是没记下来，或者弹出了报错……
+    validations:
+      required: true
+
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: 复现步骤 / Steps to Reproduce
+      description: 列出尽量精简的触发步骤，越具体越容易定位。
+      placeholder: |
+        1. 打开 Evo，设置截屏方式为……
+        2. 进入 Apex……
+        3. 对局结束后切换到总结页 / 经验值页……
+        4. 出现问题：……
+    validations:
+      required: false
+
+  - type: textarea
+    id: expected_vs_actual
+    attributes:
+      label: 预期行为与实际结果 / Expected vs Actual Behavior
+      description: 正常情况下应该怎样，实际发生了什么？
+    validations:
+      required: false
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: 问题出在哪 / Where
+      description: 大致选一个就行，不清楚可以不选（可多选）
+      multiple: true
+      options:
+        - 战绩识别不对 / 没记录
+        - 某个页面显示或操作有问题
+        - 托盘、启动、一键更新
+        - 录像
+        - 云备份、账户、反馈版
+        - 安装、卸载
+        - 文档、隐私说明
+        - 其他 / 不清楚
+    validations:
+      required: false
+
+  - type: input
+    id: evo_version
+    attributes:
+      label: Evo 版本号 / Evo Version
+      description: 在 Evo 窗口「设置 → 关于 Evo」查看
+      placeholder: "0.8.1"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: os_version
+    attributes:
+      label: Windows 版本 / Operating System
+      options:
+        - Windows 11
+        - Windows 10
+        - 其他
+    validations:
+      required: false
+
+  - type: dropdown
+    id: install_type
+    attributes:
+      label: 安装方式 / Installation Method
+      options:
+        - 安装版（Evo-*-setup.exe）
+        - 免安装版（Evo-*-win64.zip）
+        - 源码运行（python code/evo_app.py）
+    validations:
+      required: false
+
+  - type: dropdown
+    id: game_lang
+    attributes:
+      label: 游戏客户端语言 / Game Language
+      options:
+        - 简体中文
+        - 繁体中文
+        - 英文
+        - 不清楚 / 与游戏画面无关
+    validations:
+      required: false
+
+  - type: dropdown
+    id: aspect_ratio
+    attributes:
+      label: 游戏画面比例与显示模式 / Aspect Ratio & Display Mode
+      options:
+        - 16:9（如 1920×1080 / 2560×1440）
+        - 16:10（含拉伸分辨率）
+        - 4:3（含拉伸分辨率）
+        - 5:4（含拉伸分辨率）
+        - 21:9（超宽屏）
+        - 其他 / 与画面无关
+    validations:
+      required: false
+
+  - type: dropdown
+    id: capture_mode
+    attributes:
+      label: 截屏方式 / Capture Mode
+      description: 在 Evo【设置】→「识别」→「截屏方式」查看
+      options:
+        - 截整个屏幕（推荐）
+        - 只抓 Apex 的窗口
+        - 没改过 / 不清楚
+    validations:
+      required: false
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: 相关日志或反馈编号（可选）/ Logs or In-App Feedback ID
+      description: |
+        最省事的办法：在 Evo【设置】→「关于 Evo」点「发送日志」，把得到的 6 位短码填在这里（开发者凭短码取日志）。
+        也可以把 `数据文件夹\logs\evo.log` 里的报错片段粘贴到下方（注意遮盖 Windows 用户名等隐私），或者填反馈版里的编号。
+      render: shell
+
+  - type: checkboxes
+    id: privacy_ack
+    attributes:
+      label: 隐私与素材确认 / Privacy & Confirmation
+      options:
+        - label: 我已阅读 PRIVACY.md，并确认附带的日志/截图已脱敏或不含他人游戏名、数字 ID 等敏感隐私（GitHub Issue 为公开可见）
+          required: true
+        - label: 若需要进一步排查，我愿意补充完整未裁剪的游戏截图或诊断信息
+          required: false

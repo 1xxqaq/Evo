@@ -1,0 +1,14 @@
+blank_issues_enabled: false
+contact_links:
+  - name: 🔒 私密上报安全漏洞 / Report a Security Vulnerability
+    url: https://github.com/Evo-Apex/Evo/security/advisories/new
+    about: 请通过 GitHub Security Advisories 私密上报安全漏洞，切勿在公开 Issue 中披露（先阅读 SECURITY.md）。
+  - name: 💬 QQ 玩家交流群（1128519951）/ Community Support
+    url: https://qm.qq.com/q/6L2kTbmCWc
+    about: 安装使用问题、WebView2/杀软拦截排查、日常交流或补传完整截图，也可使用软件内「反馈」页。
+  - name: 📖 使用说明与常见问题 / README & Docs
+    url: https://github.com/Evo-Apex/Evo/blob/main/README.md
+    about: 查看支持的游戏语言、画面比例、下载安装、卸载方式及隐私政策说明。
+  - name: 🤝 贡献指南 / Contributing Guide
+    url: https://github.com/Evo-Apex/Evo/blob/main/CONTRIBUTING.md
+    about: 提交 PR 前请先阅读本地环境搭建、分支规范、红线要求与测试验证说明。
