@@ -46,7 +46,7 @@ esports.json 由 tools/esports.py 从两张 CSV 表生成、上传：
 存储桶的密钥就算泄露，别人也只能改赛程上的字和房间号（只会去问这五个平台的直播间），不能让 Evo 打开别的网站。
 
 测试时用环境变量 EVO_ESPORTS_URL 换地址：可以是测试文件 https://dl.evotracker.cn/esports_test.json ，
-也可以是本机的一个文件（如 E:\\Evo\\dist\\esports.json，tools/esports.py --out 生成的）。
+也可以是本机的一个文件（如 E:\\Evo-Apex\\Evo\\dist\\esports.json，tools/esports.py --out 生成的）。
 用法：python code/esports_data.py   → 下载一次并打印
 """
 

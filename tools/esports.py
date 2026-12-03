@@ -7,9 +7,9 @@
     python tools/esports.py --out 文件      只生成 json 写到这个文件，不上传（在本机看效果用）
     python tools/esports.py --show          看线上现在是什么（加 --test 看测试文件）
     python tools/esports.py --off 斗鱼      关掉一个平台：Evo 不在窗口里播它，改成"去斗鱼看"（--on 斗鱼 再打开）
-    python tools/esports.py --init          esports/ 里还没有表时，建两张示例表和一份填写说明
+    python tools/esports.py --init          运营/esports/ 里还没有表时，建两张示例表和一份填写说明
 
-两张表在 E:\\Evo\\esports\\（不进 git：里面是别人的房间号），用 Excel 或 WPS 改，存成 CSV；GBK、UTF-8 都认。
+两张表在 E:\\Evo-Apex\\运营\\esports\\（Evo 仓库旁边的「运营」文件夹，不进 git：里面是别人的房间号），用 Excel 或 WPS 改，存成 CSV；GBK、UTF-8 都认。
 - 选手库.csv：选手,战队,平台,房间号,Liquipedia页面名。平台只能写 斗鱼 / 虎牙 / B站 / 抖音 / Twitch；房间号只写数字
   （抖音的也可以写主播的抖音号：字母、数字、下划线；Twitch 写登录名：字母、数字、下划线；这两个存的时候转成小写）；
   最后一列可以空。
@@ -51,7 +51,7 @@ import live_status
 from release import DIST, Stop
 
 ROOT = code_path.ROOT
-TABLES = ROOT / "esports"
+TABLES = ROOT.parent / "运营" / "esports"  # 2026-12-03 起在仓库旁边的「运营」文件夹
 PLAYERS_NAME, EVENTS_NAME, GUIDE_NAME = "选手库.csv", "赛程.csv", "填写说明.txt"
 STREAMERS_NAME = "主播.csv"  # 可以没有的第三张表
 STREAMER_COLUMNS = ["主播", "平台", "房间号"]
@@ -96,7 +96,7 @@ GUIDE = """赛事数据怎么填（python tools/esports.py --init 生成的说�
   - 最多 40 位，其中抖音最多 10 位
   - 没有这张表：上传时照线上现在的主播名单带上，不动它
 
-改完以后（在 E:\\Evo 里运行）：
+改完以后（在 E:\\Evo-Apex\\Evo 里运行）：
   python tools/esports.py --check     检查两张表，再把每个房间问一遍
   python tools/esports.py             检查 → 预览 → 输入 y 上传
 表里带"示例"两个字的数据不能上传，先删掉。
@@ -545,7 +545,7 @@ def main():
     parser.add_argument("--off", metavar="平台", help="关掉一个平台（Evo 改成去平台看）")
     parser.add_argument("--on", metavar="平台", help="重新打开一个平台")
     parser.add_argument("--init", action="store_true", help="建两张示例表和填写说明")
-    parser.add_argument("--dir", default=str(TABLES), help="两张表所在的文件夹（默认 esports/）")
+    parser.add_argument("--dir", default=str(TABLES), help="两张表所在的文件夹（默认 ../运营/esports/）")
     parser.add_argument("--yes", action="store_true", help="不再问确认")
     args = parser.parse_args()
     folder = Path(args.dir)

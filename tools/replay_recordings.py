@@ -13,7 +13,7 @@ Evo 正常在一局的总结页、经验值页上读名次、击杀、助攻、�
 （见下面"藏总结页 / 经验值页"）；加 --keep-summary 就不藏，原样喂，用来对照。
 
 怎么运行：
-    E:\\Evo\\.venv\\Scripts\\python.exe tools/replay_recordings.py
+    E:\\Evo-Apex\\Evo\\.venv\\Scripts\\python.exe tools/replay_recordings.py
     只跑名字里含某段文字的一两段（可以写几次）：--only 2026-11-21_202753 --only 2026-11-21_214305
     原样喂、不藏总结页 / 经验值页（对照用）：--keep-summary
     手动指定画面比例：--aspect 16:10（或 16:9、4:3；不写就是 None，collect 自己看画面认）
