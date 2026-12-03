@@ -26,7 +26,8 @@
 //   SHA-256，R2 存的时候核对），X-Pool-Meta 是百分号编码的 JSON（screen、aspect、lang、reason、event（EVENTS 里的一种；不给就按 screen、reason
 //   算，见 eventOf）、width、height，
 //   captured_at 截图的时刻（毫秒）、match 这一局的编号（Evo 每局随便起的 16 位十六进制，同一局的串得起来），别的照原样存进 meta）。
-//   同一个账户传同一个文件回 {ok, id, duplicate: true}，不算两次
+//   同一个账户传同一个文件回 {ok, id, duplicate: true}，不算两次。一个账户一分钟最多 30 份（UPLOAD_LIMITER，回 429 too_many），
+//   超了配额（QUOTA_TOTAL、QUOTA_DAY 等，见 overQuota）回 429 {error: "quota", which, max}
 // - GET  /v1/my/items?before=编号：我传的，新的在前，一次 PAGE_SIZE 份；GET /v1/my/items/编号/file：下载我传的一份；DELETE /v1/my/items/编号：删掉
 // - POST /v1/web/code {email, turnstile?}、POST /v1/web/login {email, code}、POST /v1/web/logout：网站登录（转给账户服务器）
 // 网站用 Cookie 登录时，会改东西的请求（POST、DELETE）要带 X-Pool: 1 头（别的网站的网页发不出带这个头的请求，防跨站伪造）。
@@ -52,6 +53,15 @@ export const SESSION_DAYS = 30;
 export const COOKIE = "pool_s";
 export const WEB_LABEL = "素材池网站";
 export const GONE_MS = 3600 * 1000;  // 注销以后这么久里同一个账户传上来的不收（注销那一刻正好在传的）
+// 配额（2026-12-04 安全修复，用户同意的数；原来只有一分钟几份的限速，一个账户能无限往 R2 里塞）：
+// 一个账户算数的素材加起来最多 QUOTA_TOTAL；24 小时里最多 QUOTA_DAY_ITEMS 份、QUOTA_DAY 字节，
+// 第一次传起 NEW_DAYS 天以内每天最多 QUOTA_DAY_NEW。一局对局中的截图最多 80 张 JPG，打得多的人一天几百 MB
+export const QUOTA_TOTAL = 20 * 1024 * MB;
+export const QUOTA_DAY = 1024 * MB;
+export const QUOTA_DAY_NEW = 200 * MB;
+export const QUOTA_DAY_ITEMS = 3000;
+export const NEW_DAYS = 7;
+const DAY_MS = 24 * 3600 * 1000;
 const TOUCH_MS = 12 * 3600 * 1000;   // 网站登录最多 12 小时记一次"最后用过"
 const MAX_JSON = 4096;
 const ACCOUNT_URL = "https://account.internal";  // service binding 不看域名，随便写一个
@@ -378,6 +388,22 @@ async function recentlyGone(env, accountId, now = Date.now()) {
   return !!row && now - row.at < GONE_MS;
 }
 
+// 这一份传上来会不会超配额：超了回 {which, max}，没超回 null。今天的按 items 数（编号是时间在前的，按编号范围只扫最近 24 小时的；
+// 藏起来的也算，R2 里照样占地方），一共的按 contributors.bytes（算数的）。"第一次传"按这个账户最早那份的编号算出时刻
+async function overQuota(env, accountId, length, now) {
+  const since = (now - DAY_MS).toString(36).padStart(9, "0");
+  const row = await env.DB.prepare(
+    "SELECT COUNT(*) AS n, COALESCE(SUM(bytes), 0) AS day_bytes, (SELECT MIN(id) FROM items WHERE account_id = ?) AS first, "
+    + "(SELECT bytes FROM contributors WHERE account_id = ?) AS total FROM items WHERE account_id = ? AND id >= ?",
+  ).bind(accountId, accountId, accountId, since).first();
+  const firstAt = row.first ? parseInt(row.first.slice(0, 9), 36) : now;
+  const dayCap = now - firstAt < NEW_DAYS * DAY_MS ? QUOTA_DAY_NEW : QUOTA_DAY;
+  if ((row.total ?? 0) + length > QUOTA_TOTAL) return { which: "total", max: QUOTA_TOTAL };
+  if (row.n >= QUOTA_DAY_ITEMS) return { which: "day_items", max: QUOTA_DAY_ITEMS };
+  if (row.day_bytes + length > dayCap) return { which: "day", max: dayCap };
+  return null;
+}
+
 async function upload(env, request, who) {
   const now = Date.now();
   if (await recentlyGone(env, who.id, now)) return fail("signed_out", 401);
@@ -404,6 +430,12 @@ async function upload(env, request, who) {
   if (dup) {
     await request.body.cancel().catch(() => {});
     return reply({ ok: true, id: dup.id, duplicate: true });
+  }
+  // 超配额回 429：Evo 0.8.x 收到 429 是"这一轮先停、过一会儿再传"；400、413、415 是"这一份不收、以后不再传"，不能用那几个
+  const over = await overQuota(env, who.id, length, now);
+  if (over) {
+    await request.body.cancel().catch(() => {});
+    return fail("quota", 429, over);
   }
 
   // 一边收一边查：开头几个字节是不是这种文件、总共是不是 Content-Length 那么多；R2 存的时候再核对 SHA-256
