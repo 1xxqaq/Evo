@@ -9,7 +9,8 @@
 - "Evo 官方合作小程序：派圈助手"（2026-10-28 起在右上角、每一页都有；2026-11-15 用户要求挪到总览页"关注我"那一栏，和另外几个按钮并列）：
   前面是派圈助手的图标，样子和另外几个按钮一样，点了弹出小程序码（弹窗、码、扫码说明、关闭）；右上角不再有；
   没有小程序码图片时不显示；有图片时两张都是真的 PNG、面板能取到，文件夹里有许可说明
-- 设置页"关于 Evo"下面的鸣谢卡片（2026-11-07）：开发者（链到 GitHub）→ 官方合作（派圈助手，弹同一个小程序码；
+- 设置页"关于 Evo"下面的鸣谢卡片（2026-11-07）：开发者（只有黄指导，链到 GitHub）→ 贡献者（2026-12-03：合并 PR 最多的前五名，
+  名单的读法见 test_contributors.py）→ 官方合作（派圈助手，弹同一个小程序码；
   后面是 APEX DATA TOOLBOX · 薄荷佬，2026-12-02 加的，链到他的网站）→ 特别鸣谢
 
 运行：python tests/test_follow.py
@@ -99,26 +100,37 @@ def main():
 
 
 def credits_checks(client):
-    """设置页"关于 Evo"下面的鸣谢卡片（2026-11-07）：开发者 → 官方合作 → 特别鸣谢。"""
+    """设置页"关于 Evo"下面的鸣谢卡片（2026-11-07）：开发者 → 贡献者（2026-12-03）→ 官方合作 → 特别鸣谢。"""
     def card(**patch):
         with mock.patch.multiple(panel_app, **patch):
             page = client.get("/settings").get_data(as_text=True)
         found = re.search(r'<section class="card credits-card".*?</section>', page, re.S)
         return page, found.group(0) if found else ""
 
-    page, credits = card(partner_qr=lambda: panel_app.PARTNER_QR)
+    people = ({"login": "KellyCaesar", "merged": 3, "url": "https://github.com/KellyCaesar"},
+              {"login": "wzxlll33", "merged": 1, "url": "https://github.com/wzxlll33"})
+    page, credits = card(partner_qr=lambda: panel_app.PARTNER_QR, CONTRIBUTORS=people)
     _, no_partner = card(partner_qr=lambda: None)
     _, no_thanks = card(partner_qr=lambda: panel_app.PARTNER_QR, THANKS=())
-    devs = re.findall(r'<a class="source-link" href="([^"]+)" target="_blank" rel="noopener noreferrer">([^<]+) ↗</a>', credits)
+    _, no_contributors = card(partner_qr=lambda: panel_app.PARTNER_QR, CONTRIBUTORS=())
+    link = r'<a class="source-link" href="([^"]+)" target="_blank" rel="noopener noreferrer">([^<]+) ↗</a>'
+    dev_block = re.search(r'<div class="credit credit-devs">.*?</div>', credits, re.S)
+    devs = re.findall(link, dev_block.group(0)) if dev_block else []
+    contrib_block = re.search(r'<div class="credit credit-contributors">.*?</div>', credits, re.S)
+    contribs = re.findall(link + r'\s*<span class="contrib-count">(\d+) 个 PR</span>',
+                          contrib_block.group(0)) if contrib_block else []
     thanks = re.search(r'<ul class="thanks-list">(.*?)</ul>', credits, re.S)
     thanks = re.findall(r"<li>([^<]+)</li>", thanks.group(1)) if thanks else []
     return {
         "设置页右边一列：\"关于 Evo\"下面是鸣谢卡片": -1 < page.find('class="settings-side"') < page.find("about-card")
             < page.find("credits-card"),
-        "顺序：开发者 → 官方合作 → 特别鸣谢（放最下面）":
-            -1 < credits.find(">开发者<") < credits.find(">官方合作<") < credits.find(">特别鸣谢<"),
-        "开发者：显示的名字是各自取的，点了用浏览器打开 GitHub 主页": [(n, u) for u, n in devs]
-            == [(d["name"], d["url"]) for d in panel_app.DEVELOPERS] and all("github.com/" in u for u, _ in devs),
+        "顺序：开发者 → 贡献者 → 官方合作 → 特别鸣谢（放最下面）":
+            -1 < credits.find(">开发者<") < credits.find(">贡献者<") < credits.find(">官方合作<") < credits.find(">特别鸣谢<"),
+        "开发者：只有黄指导（2026-12-03），点了用浏览器打开 GitHub 主页": [(n, u) for u, n in devs]
+            == [(d["name"], d["url"]) for d in panel_app.DEVELOPERS] == [("黄指导", "https://github.com/AugustHuangMX")],
+        "贡献者：按名单的顺序，GitHub 用户名 + 合并了几个 PR，点了用浏览器打开 GitHub 主页":
+            contribs == [("https://github.com/KellyCaesar", "KellyCaesar", "3"), ("https://github.com/wzxlll33", "wzxlll33", "1")],
+        "贡献者名单空了不显示\"贡献者\"，开发者照样在": ">贡献者<" not in no_contributors and ">开发者<" in no_contributors,
         "官方合作：派圈助手按钮，点了弹出同一个小程序码": "data-partner-open" in credits and ">派圈助手<" in credits,
         "官方合作：派圈助手后面是 APEX DATA TOOLBOX · 薄荷佬，点了用浏览器打开他的网站（2026-12-02）":
             -1 < credits.find(">派圈助手<") < credits.find("partner-link")

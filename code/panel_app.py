@@ -219,10 +219,27 @@ FEEDBACK_GROUP = "1128519951"
 # 名单写在这里，不联网（用户决定）：有新的人打赏，改这里、下一个版本显示。开发者显示的名字由各自取，点了用浏览器打开 GitHub 主页
 THANKS = ("伯乐相马", "司渊", "素语落", "翻书风", "Halisonc", "sHadoow", "没有小猫le", "espaL",
           "Super_BR", "RBLSummer", "KIKF", "葱烧鸡", "Komaeda307", "喵喵喵喵喵喵磷")  # 打赏的人（显示的名字，用户给的），按时间先后
-DEVELOPERS = (
+DEVELOPERS = (  # 2026-12-03 用户定的：只留用户自己，学弟 wzx 和其他网友都按合并的 PR 数排进下面的贡献者
     {"name": "黄指导", "url": "https://github.com/AugustHuangMX"},  # 用户
-    {"name": "wzx", "url": "https://github.com/wzxlll33"},  # 学弟 wzxlll33
 )
+CONTRIBUTORS_FILE = PANEL_DIR / "static" / "contributors.json"
+
+
+def load_contributors(path=CONTRIBUTORS_FILE):
+    """鸣谢卡片的"贡献者"（2026-12-03 用户要的）：GitHub 上合并 PR 最多的前五名。名单是发版时 tools/contributors.py
+    数好、打进安装包的，这里只读文件、不联网。返回 ({"login", "merged", "url"}, ...)；没有文件、读不懂时是空的（不显示这一栏）。
+    用户名只认 GitHub 允许的字母、数字、减号，主页地址在这里拼，不用文件里的地址。"""
+    def valid(login):
+        return isinstance(login, str) and 0 < len(login) <= 39 and login.isascii() and all(c.isalnum() or c == "-" for c in login)
+    try:
+        rows = json.loads(path.read_text(encoding="utf-8"))["contributors"]
+        return tuple({"login": r["login"], "merged": int(r["merged"]), "url": f"https://github.com/{r['login']}"}
+                     for r in rows if valid(r.get("login")))
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return ()
+
+
+CONTRIBUTORS = load_contributors()
 # 总览页"关注我"（2026-10-22 用户要求）：开发者的 B 站、小黑盒主页（不带分享追踪参数的正式地址）。
 # 和"意见反馈"一样交给系统浏览器打开，Evo 自己不联网；图标在 panel/static/brands/（单色，颜色跟随文字）
 FOLLOW_LINKS = (
@@ -1763,6 +1780,7 @@ def settings():
         feedback_group=FEEDBACK_GROUP,
         thanks=THANKS,
         developers=DEVELOPERS,
+        contributors=CONTRIBUTORS,
         data_partner=DATA_PARTNER,
         update_auto=app_settings.get("update_auto") is True,
         stats_on=telemetry.consent() is True,

@@ -111,7 +111,7 @@ SECTIONS = [
                        "`miniprogram/`（本机的副本、预览工具）、`docs/小程序.md`、`tools/cloud_ping.py`"),
     ("开发用的脚本（tools/）", "打包、安装、发布", [
         "tools/build.py", "tools/evo.spec", "tools/build_ffmpeg.py", "tools/obs_lite.py", "tools/obs_stub.c", "tools/obs_evo_control.c", "tools/install.py", "tools/release.py", "tools/publish.py",
-        "tools/installer.py", "tools/evo.iss",
+        "tools/installer.py", "tools/evo.iss", "tools/contributors.py",
         "tools/cos.py", "tools/notice.py", "tools/esports.py", "tools/finance.py", "tools/team.py", "tools/team_logos.py", "tools/build_tester.py", "tools/tester.spec", "tools/code_path.py", "tools/mpegts_patch.py",
         (".github/workflows/", "GitHub Actions（Mirror酱 提的 PR #4）：发 GitHub Release 时把压缩包和更新日志传给 Mirror酱"
                                "（国内渠道）；读的是 tag 指向的那个提交里的这两个文件")]),

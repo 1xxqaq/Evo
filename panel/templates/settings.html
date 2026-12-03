@@ -588,9 +588,11 @@
 
   {# 鸣谢（2026-11-07 用户要求）：特别鸣谢（打赏的人）、开发者、官方合作。名单在 panel_app.THANKS、DEVELOPERS、DATA_PARTNER，不联网；
      开发者的名字点了交给系统浏览器打开 GitHub 主页；派圈助手点了弹出和右上角一样的小程序码（没有小程序码图片时只少这一个按钮）；
-     APEX DATA TOOLBOX · 薄荷佬（2026-12-02 用户要的）点了用浏览器打开他的网站 #}
+     APEX DATA TOOLBOX · 薄荷佬（2026-12-02 用户要的）点了用浏览器打开他的网站。
+     贡献者（2026-12-03 用户要的）：GitHub 上合并 PR 最多的前五名（panel_app.CONTRIBUTORS，发版时数好打进安装包，不联网），
+     名字后面小字写合并了几个；名单空了不显示 #}
   <section class="card credits-card" aria-label="鸣谢">
-    <div class="credit">
+    <div class="credit credit-devs">
       <h3 class="setting-name">开发者</h3>
       <ul class="dev-list">
         {% for dev in developers %}
@@ -598,6 +600,17 @@
         {% endfor %}
       </ul>
     </div>
+    {% if contributors %}
+    <div class="credit credit-contributors">
+      <h3 class="setting-name">贡献者</h3>
+      <ul class="dev-list">
+        {% for c in contributors %}
+        <li><a class="source-link" href="{{ c.url }}" target="_blank" rel="noopener noreferrer">{{ c.login }} ↗</a>
+          <span class="contrib-count">{{ c.merged }} 个 PR</span></li>
+        {% endfor %}
+      </ul>
+    </div>
+    {% endif %}
     <div class="credit">
       <h3 class="setting-name">官方合作</h3>
       <ul class="partner-list">

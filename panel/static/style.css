@@ -756,7 +756,10 @@ table.stats-table { width: 100%; border-collapse: collapse; }
 .thanks-list { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 4px 14px;
   color: var(--thanks); font-size: 15px; line-height: 1.4; font-family: Georgia, "KaiTi", "楷体", "STKaiti", serif; font-style: italic; }
 .thanks-list li { overflow-wrap: anywhere; }
+.dev-list li { overflow-wrap: anywhere; }
 .dev-list a { display: inline-block; padding: 2px 0; }
+/* 贡献者名字后面"3 个 PR"（2026-12-03）：灰色小字，和链接隔开一点，不拆成两行（ui-ux-pro-max：数字要带上说明，不单放一个数） */
+.contrib-count { margin-left: 4px; color: var(--muted); font-size: 13px; white-space: nowrap; }
 .dev-list a:focus-visible { outline: 2px solid var(--p3-bg); outline-offset: 2px; border-radius: 2px; }
 .settings-card h2, .about-card h2 { margin: 0 0 16px; font-size: 16px; font-weight: 600; }
 .setting { display: flex; align-items: center; justify-content: space-between; gap: 20px; padding: 14px 0; }
