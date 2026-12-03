@@ -41,6 +41,30 @@
   <div class="rec-video">
     <video id="rec-video" controls preload="metadata" src="{{ url_for('recordings.video', v=item.id) }}"
            aria-label="{{ item.title }} 的录像"></video>
+    <script>
+      (function () {
+        var video = document.getElementById("rec-video");
+        var audioKey = "evo-recording-audio";
+        var volume = 1, muted = false;
+        try {
+          var audio = JSON.parse(localStorage.getItem(audioKey));
+          if (audio && Number.isFinite(audio.volume) && audio.volume >= 0 && audio.volume <= 1) {
+            volume = audio.volume;
+            muted = audio.muted === true;
+          }
+        } catch (e) {}
+        video.volume = volume;
+        video.muted = muted;
+        video.addEventListener("volumechange", function () {
+          if (video.volume === volume && video.muted === muted) return;
+          volume = video.volume;
+          muted = video.muted;
+          try {
+            localStorage.setItem(audioKey, JSON.stringify({ volume: volume, muted: muted }));
+          } catch (e) {}
+        });
+      })();
+    </script>
   </div>
 
   <div class="rec-timeline" id="rec-timeline" data-duration="{{ item.duration }}" data-lead="{{ lead }}"

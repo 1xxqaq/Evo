@@ -34,9 +34,15 @@
   不补它，RP 当作不知道（推到它这里就断了）。大师、猎杀者不分段（分数的写法没核实）：前后一样时只补大段
 - "大厅校准"补出来的 RP 不当作读到的：它是用前后之差凑出来的，可能把别的局读错的部分吸进去（见上面 -62 那局）；
   用户在战绩页改过的 RP 当作读到的
-- 只补空着的项，经验值页读到的段位不改（读到了段、没读到段内分数的：算出来的段一样才补分数）。补上的在 readings 表
+- 只补空着的项，经验值页读到的段位不改（读到了段、没读到段内分数的：算出来的段一样才补分数）；例外是段数读错的，见下面"经验值页读错段数"。补上的在 readings 表
   记一行（来源"大厅校准"），推出来的局不当参照点
 - 每次回大厅补这个账号的（calibrate）；开始记录、打开面板时补所有账号以前的局（匿名统计、小程序同步看到这一局变了会重发）
+
+经验值页读错段数（fix_misread_ranks，2026-12-02 用户同意）："▶ 白银 Ⅱ"会读成"ⅡI"，当前段位往回推成白银 IV
+（日志 SYWKJG：白银 III 的 8 局全错，大厅读到的是对的）。从大厅读数和段位核对过的局出发，往后一路加、往前一路减各局 RP，
+推出的总分和读到的只差在段数上（同一个段位、差一段、段内进度一样）就改过来；中间只缺一局 RP 时，照读到的段位
+那局的 RP 不合理、换成挨着的一段才合理的也改。分不清就不改、也不拿它当参照点。照读错的邻居推出来的段位一起改。
+在补 RP（fix_rps）、补段位之前做，下面按改过的段位算。经验值页刚读到时记录程序先核对一遍（post_match.rank_anchor）
 """
 
 from bisect import bisect_left, bisect_right
@@ -47,7 +53,8 @@ import modes
 import ranks
 import seasons
 import storage
-from post_match import SOURCE_LOBBY, _split_notes, settle
+from post_match import (RANK_CHECK_GAP, SOURCE_LOBBY, SOURCE_RANK_CHECK, _split_notes, checked_ranks, recheck_hud_rps,
+                        settle)
 
 RP_RANGE = (-200, 600)  # 补出来的 RP 不在这个范围里，说明中间还有别的变化（掉线惩罚、赛季重置……），不补
 OLD_NOTE = "大厅校准："  # 以前对不上时写进各局备注的开头（见 clear_old_flags）
@@ -217,8 +224,16 @@ def drop_misreads(conn, name=None):
 
 def fix_rps(conn, name=None):
     """每一小段（两个参照点之间）只缺一局 RP 时，用前后的总分推出它：补上没有 RP 的局，以前按两次大厅之差补的不一样时改过来。
-    name：只看这个玩家名的（回大厅时）；None = 所有账号（补以前的局）。返回日志，每改一局一行。"""
+    name：只看这个玩家名的（回大厅时）；None = 所有账号（补以前的局）。返回日志，每改一局一行。
+    补以前的局时，先把以前按对局中右上角记、现在的规矩不信的 RP 清掉（自己中途退出、队伍不满的局，见 post_match.recheck_hud_rps），
+    同一段里大厅校准拿它凑出来的 RP 也清掉（_clear_window_fills），再一起补。
+    补之前把经验值页读错段数的局改过来（fix_misread_ranks，在清掉不信的 RP 之后：推段位用的是清过的 RP），下面按改过的段位补。"""
     out = []
+    if name is None:
+        rechecked = recheck_hud_rps(conn)
+        out += [line for _, line in rechecked]
+        out += _clear_window_fills(conn, [m for m, _ in rechecked])
+    out += fix_misread_ranks(conn, name)
     for a, gap, b in _all_segments(conn, name):
         got = _missing_rp(a, gap, b)
         if got is None:
@@ -240,6 +255,185 @@ def fix_rps(conn, name=None):
         else:
             out.append(f"编号 {row['match_id']} 的 RP 按前后的段位改成 {rp:+d}（以前按两次大厅之差补的是 "
                        f"{row['rp_delta']:+d}，差的部分在这一段以外的局上）")
+    return out
+
+
+def fix_misread_ranks(conn, name=None):
+    """经验值页读错段数的局改过来（2026-12-02 用户同意改"经验值页读到的段位不改"这一条；日志 SYWKJG："▶ 白银 Ⅱ"读成"ⅡI"，
+    当前段位往回推成白银 IV，白银 III 的 8 局全记成了白银 IV）。从大厅读数（和段位核对过的局）出发，沿着时间往后一路加、
+    往前一路减各局 RP，推出每局结束后的总分，和经验值页读到的段位比：
+    - 一样：接着往下推
+    - 同一个段位、差一段、段内进度一样（ranks.misread_division）：段数读错了，改过来，记一行"段位核对"，接着往下推
+    - 中间缺一局 RP：照读到的段位，缺的那局要是 RP_RANGE 以外的数，只有换成挨着的某一段才在范围里 → 也是读错了，改；
+      照读到的在范围里、换了也在范围里 → 分不清，停下（不拿分不清的当参照点：拿错的当参照点会把读对的改错）
+    - 别的对不上、缺两局以上 RP：停下，等下一个大厅读数或核对过的局
+    中间段位是大厅校准推出来的局（照读错的邻居推的会跟着错）：按两头的总分推一遍，差一段、段内进度一样的也改。
+    相邻两个隔得超过 RANK_CHECK_GAP、换了赛季就断开。name：只看这个玩家名的；None = 所有账号。返回日志，每改一局一行。"""
+    lobby = [r for r in storage.lobby_readings(conn) if r["score"] is not None]
+    games = [m for m in conn.execute("SELECT * FROM matches WHERE ended_at IS NOT NULL ORDER BY ended_at, match_id")
+             if m["mode"] in (None, modes.RANKED)]
+    inferred, checked = _inferred(conn), checked_ranks(conn)
+    if name is not None:
+        names = [name]
+    else:
+        names = sorted({storage.name_key(r["player_name"]) for r in (*lobby, *games) if r["player_name"]}) or [None]
+    fixed, found = {}, []  # fixed：{编号: 改成的段}，往后、往前两遍共用
+    for who in names:
+        events = sorted([(m["ended_at"], 0, m) for m in games if _same_player(m["player_name"], who)]
+                        + [(r["read_at"], 1, r) for r in lobby if _same_player(r["player_name"], who)],
+                        key=lambda e: e[:2])  # 同一秒的局算在大厅之前（和 calibrate 一样）
+        found += _walk(events, True, inferred, checked, fixed)
+        found += _walk(events[::-1], False, inferred, checked, fixed)
+    out = []
+    for m, rank, division, why in found:
+        storage.update_match(conn, m["match_id"], {"rank_division": division})
+        source = SOURCE_LOBBY if m["match_id"] in inferred else SOURCE_RANK_CHECK
+        # 时间记这一局结束的时间：改的是以前的局，记成现在的话，测试工具会以为这一局刚读过（见 tester_answers.evo_matches）
+        storage.save_readings(conn, m["match_id"], source, {"rank_division": division}, m["ended_at"])
+        was = f"{ranks.rank_name(rank[0], rank[1])} {rank[2]}"
+        now = f"{ranks.rank_name(rank[0], division)} {rank[2]}"
+        if m["match_id"] in inferred:
+            out.append(f"编号 {m['match_id']} 的段位是照读错的邻居推出来的（{was}），按前后的总分改成 {now}")
+        else:
+            out.append(f"编号 {m['match_id']} 的段位：经验值页读成了 {was}，按{why}应该是 {now}（段数读错了：同一个段位、"
+                       "差一段、段内进度一样），改过来")
+    return out
+
+
+def _inferred(conn):
+    """段位是大厅校准推出来的局（readings 里段位那几项的来源是"大厅校准"）：不当参照点。"""
+    return {r[0] for r in conn.execute("SELECT DISTINCT match_id FROM readings WHERE source = ? AND field IN (?, ?, ?)",
+                                       (SOURCE_LOBBY, *RANK_FIELDS))}
+
+
+def _rank_now(row, fixed):
+    """这一局现在的段位（这一遍里改过段的用改过的）。"""
+    return row["rank_tier"], fixed.get(row["match_id"], row["rank_division"]), row["rank_progress"]
+
+
+def _walk(events, forward, inferred, checked, fixed):
+    """fix_misread_ranks 的一遍：events 按时间往后（forward）或往前排好。anchor：往后推时是上一个可信的点之后的总分，
+    往前推时是下一个可信的点那一刻的总分；pending：夹在中间、段位不能当证据的局（往前推时也包括刚核对过的那一局，
+    它的 RP 要减掉）。返回 [(那一局, 原来的段位, 改成的段, 按什么改的)]。"""
+    out, anchor, when, pending = [], None, None, []
+    for time, kind, row in events:
+        if anchor is not None and (seasons.of(time) != seasons.of(when) or abs(
+                datetime.strptime(time, STAMP) - datetime.strptime(when, STAMP)) > RANK_CHECK_GAP):
+            anchor, pending = None, []
+        if kind == 1:
+            if anchor is not None and pending:  # 中间推出来的段位，拿这次大厅读数核对一遍
+                chain = pending if forward else pending[::-1]
+                start, end = (anchor, row["score"]) if forward else (row["score"], anchor)
+                out += _inferred_fixes(chain, start, end, inferred, fixed)
+            anchor, when, pending = row["score"], time, []
+            continue
+        rank = _rank_now(row, fixed)
+        score = ranks.score(*rank)
+        if score is None or row["match_id"] in inferred:
+            if anchor is not None:
+                pending.append(row)
+            continue
+        if anchor is None:
+            if row["match_id"] in checked or row["match_id"] in fixed:  # 核对过的局可以当参照点
+                anchor, when, pending = score, time, ([] if forward else [row])
+            continue
+        resolved, division, why = _resolve(row, rank, score, anchor, pending, forward)
+        if resolved is None:
+            anchor, pending = None, []
+            if row["match_id"] in checked:
+                anchor, when, pending = score, time, ([] if forward else [row])
+            continue
+        if division is not None:
+            fixed[row["match_id"]] = division
+            out.append((row, rank, division, why))
+        if forward:  # 中间推出来的段位，按两头推一遍：往后推时这一局在最后，往前推时这一局在最前面（不算在里面）
+            out += _inferred_fixes(pending + [row], anchor, resolved, inferred, fixed)
+        else:
+            out += _inferred_fixes(pending[::-1], resolved, anchor, inferred, fixed)
+        anchor, when = resolved, time
+        pending = [] if forward else [row]
+    return out
+
+
+def _resolve(row, rank, score, anchor, pending, forward):
+    """这一局结束后应该是多少分，和读到的比。返回 (结束后的总分, 改成的段 / None, 按什么改的)；分不清、对不上返回三个 None。"""
+    needed = pending + [row] if forward else pending  # 往后推要加上它自己的 RP；往前推要减掉它后面那几局的
+    rps = [_rp(m) for m in needed]
+    sign = 1 if forward else -1
+    base = anchor + sign * sum(rp for rp in rps if rp is not None)
+    unknown = sum(rp is None for rp in rps)
+    if not unknown:
+        if score == base:
+            return score, None, None
+        division = ranks.misread_division(*rank, base)
+        return (base, division, "前后的大厅读数和各局 RP") if division else (None, None, None)
+    if unknown > 1:
+        return None, None, None
+
+    def implied(total):  # 结束后是 total 时，缺的那局 RP 是多少
+        return sign * (total - base)
+
+    def fine(total):
+        return RP_RANGE[0] <= implied(total) <= RP_RANGE[1]
+
+    others = [(d, ranks.score(rank[0], d, rank[2])) for d in ranks.neighbor_divisions(rank[0], rank[1])]
+    others = [(d, total) for d, total in others if total is not None and fine(total)]
+    if fine(score) and not others:
+        return score, None, None
+    if not fine(score) and len(others) == 1:
+        division, total = others[0]
+        return total, division, (f"前后的大厅读数和各局 RP（中间缺一局 RP：照读到的段位那局是 {implied(score):+d}，"
+                                 f"不合理；差一段是 {implied(total):+d}）")
+    return None, None, None
+
+
+def _inferred_fixes(chain, start, end, inferred, fixed):
+    """chain：按时间排好、夹在两个总分之间的局（start = 第一局之前，end = 最后一局之后）。里面段位是推出来的局，
+    按两头推出它结束后的总分，差一段、段内进度一样的改过来。返回同 _walk。"""
+    out = []
+    rps = [_rp(m) for m in chain]
+    for i, m in enumerate(chain):
+        if m["match_id"] not in inferred:
+            continue
+        rank = _rank_now(m, fixed)
+        if ranks.score(*rank) is None:
+            continue
+        before, after = rps[:i + 1], rps[i + 1:]
+        if None not in before:
+            total = start + sum(before)
+        elif None not in after:
+            total = end - sum(after)
+        else:
+            continue
+        division = ranks.misread_division(*rank, total)
+        if division is not None:
+            fixed[m["match_id"]] = division
+            out.append((m, rank, division, "前后的总分"))
+    return out
+
+
+def _clear_window_fills(conn, ids):
+    """ids 这几局以前按右上角记的 RP 刚清掉（recheck_hud_rps）：同一段（前后两次大厅之间、同一个玩家名）里大厅校准补出来的 RP
+    是拿那个数凑出来的（2026-12-01 反馈版 #31：右上角 -43 实际免扣了，旁边那局被补成 +106，实际 +63），也清掉，交给 fix_rps 重补。
+    用户改过 RP 的不动。返回日志。"""
+    lobby = [r for r in storage.lobby_readings(conn) if r["score"] is not None]
+    out, done = [], set()
+    for match_id in ids:
+        row = storage.get_match(conn, match_id)
+        if row is None or not row["ended_at"]:
+            continue
+        mine = [r["read_at"] for r in lobby if _same_player(r["player_name"], row["player_name"])]
+        before = max((t for t in mine if t < row["ended_at"]), default="")
+        after = min((t for t in mine if t >= row["ended_at"]), default="9999")
+        for m in conn.execute("SELECT * FROM matches WHERE rp_source = ? AND ended_at > ? AND ended_at <= ? "
+                              "ORDER BY ended_at", (SOURCE_LOBBY, before, after)).fetchall():
+            if m["match_id"] in done or "rp_delta" in _edited(m) or not _same_player(m["player_name"], row["player_name"]):
+                continue
+            conn.execute("DELETE FROM readings WHERE match_id = ? AND field = 'rp_delta' AND source = ?",
+                         (m["match_id"], SOURCE_LOBBY))
+            storage.update_match(conn, m["match_id"], {"rp_delta": None, "rp_source": None})  # 一起提交
+            done.add(m["match_id"])
+            out.append(f"编号 {m['match_id']} 的 RP {m['rp_delta']:+d} 是大厅校准拿编号 {match_id} 以前的数凑出来的，清掉重补")
     return out
 
 
@@ -271,8 +465,7 @@ def _all_segments(conn, name=None):
     lobby = [r for r in storage.lobby_readings(conn) if r["score"] is not None]
     games = [m for m in conn.execute("SELECT * FROM matches WHERE ended_at IS NOT NULL ORDER BY ended_at, match_id")
              if m["mode"] in (None, modes.RANKED)]
-    inferred = {r[0] for r in conn.execute("SELECT DISTINCT match_id FROM readings WHERE source = ? AND field IN (?, ?, ?)",
-                                           (SOURCE_LOBBY, *RANK_FIELDS))}
+    inferred = _inferred(conn)
     if name is not None:
         names = [name]
     else:

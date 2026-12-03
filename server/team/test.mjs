@@ -15,6 +15,7 @@
 //   test_observers.mjs 发布全部选手；主舞台 24 路、记下的直播间（观战 11-21 并进了主舞台）
 //   test_teams.mjs     分赛区、战队页、整队删、批量修改（名字、战队）、勾选几位一起删、改完回到原来的地方（11-21）
 //   test_feedback.mjs  「反馈」页：玩家在 Evo 反馈版发的反馈，回复、改状态、藏、删、下载日志（11-30）
+//   test_presets.mjs   「方案」页：玩家在 Evo 工具页「启动项」分享的方案，审名字、藏、删、拉黑（12-02）
 //
 // 另外几个用法（tests/test_team_publish.py 用，和 tools/esports.py 对照）：
 //   --build 输入.json          输入 {"players", "events", "switches", "now", "teams"}，打印生成的 esports.json 和检查结果
@@ -87,5 +88,7 @@ if (args[0] === "--build") {
   await import("./test_teams.mjs");
   console.log(String.fromCharCode(10) + "反馈（11-30）");
   await import("./test_feedback.mjs");
+  console.log(String.fromCharCode(10) + "方案（12-02）");
+  await import("./test_presets.mjs");
   process.exit(summary());
 }

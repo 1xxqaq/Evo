@@ -262,6 +262,22 @@
           <noscript><button type="submit" class="btn">保存</button></noscript>
         </div>
       </form>
+      {# 截屏方式（2026-12-02 用户定的，wgc_capture.py）：默认截整个屏幕；只抓窗口在一些全屏、高刷新率的电脑上会让游戏卡（反馈版 #67、#78）。
+         Windows 10 上只抓窗口有关不掉的黄框，不能选。名字下面不写说明（面板.md"设置名字下面不写说明"）。记录程序每隔几秒看一眼 #}
+      <form method="post" action="{{ url_for('capture_method_setting') }}" class="setting" id="capture-form" data-autosave>
+        <input type="hidden" name="token" value="{{ token }}">
+        <div class="setting-text">
+          <label class="setting-name" for="capture-select">截屏方式</label>
+          <div class="setting-desc autosave-status" id="capture-status" data-autosave-status role="status" aria-live="polite"></div>
+        </div>
+        <div class="setting-actions inline">
+          <select id="capture-select" name="method">
+            <option value="{{ capture.screen }}"{{ ' selected' if capture.choice == capture.screen }}>截整个屏幕（推荐）</option>
+            <option value="{{ capture.window }}"{{ ' selected' if capture.choice == capture.window }}{{ ' disabled' if not capture.window_ok }}>只抓 Apex 的窗口{{ '（Windows 10 上用不了）' if not capture.window_ok }}</option>
+          </select>
+          <noscript><button type="submit" class="btn">保存</button></noscript>
+        </div>
+      </form>
       {# 录入历史赛季数据（2026-11-01 用户要的按钮，panel_seasons.py）：和"赛季"页面最上面同一块 #}
       {{ import_box(season_mode(), url_for('settings'), on_settings=True) }}
     </section>
@@ -570,26 +586,88 @@
     </div>
   </aside>
 
-  {# 鸣谢（2026-11-07 用户要求）：特别鸣谢（打赏的人）、开发者、官方合作。名单在 panel_app.THANKS、DEVELOPERS，不联网；
-     开发者的名字点了交给系统浏览器打开 GitHub 主页；派圈助手点了弹出和右上角一样的小程序码（没有小程序码图片时这一项不显示） #}
+  {# 鸣谢（2026-11-07 用户要求）：特别鸣谢（打赏的人）、开发者、官方合作。名单在 panel_app.THANKS、DEVELOPERS、DATA_PARTNER，不联网；
+     开发者的名字点了交给系统浏览器打开 GitHub 主页；派圈助手点了弹出和右上角一样的小程序码（没有小程序码图片时只少这一个按钮）；
+     APEX DATA TOOLBOX · 薄荷佬（2026-12-02 用户要的）点了用浏览器打开他的网站。
+     贡献者（2026-12-03 用户要的）：GitHub 上合并 PR 最多的前五名（panel_app.CONTRIBUTORS，发版时数好打进安装包，不联网）；
+     样子是用户从三种里选的"排行榜"（参考 React Bits 的 Spotlight Card、Animated List，代码自己写的）：一人一行 名次、头像、名字、
+     PR 数，前三名金银铜，鼠标在哪行哪行亮一圈光（下面脚本里的 credit-spot）。没有头像图片时显示名字的第一个字；名单空了不显示。
+     排行榜只列前 CONTRIB_TOP 名；合并过 PR 的人更多时下面一行"查看全部贡献者（还有 N 位）"（2026-12-04 用户要的），点了展开一排头像，
+     顺序接着排行榜，名字在鼠标放上去或 Tab 选中时的小提示里（读屏念名次、名字、PR 数）。用 details，不用脚本 #}
+  {% macro credit_avatar(src, name, cls, size) -%}
+    {%- if src -%}<img class="credit-av {{ cls }}" src="{{ url_for('static', filename=src) }}" alt="" width="{{ size }}" height="{{ size }}">
+    {%- else -%}<span class="credit-av credit-av-letter {{ cls }}" aria-hidden="true">{{ name[:1] }}</span>{%- endif -%}
+  {%- endmacro %}
   <section class="card credits-card" aria-label="鸣谢">
-    <div class="credit">
+    <div class="credit credit-devs">
       <h3 class="setting-name">开发者</h3>
-      <ul class="dev-list">
-        {% for dev in developers %}
-        <li><a class="source-link" href="{{ dev.url }}" target="_blank" rel="noopener noreferrer">{{ dev.name }} ↗</a></li>
-        {% endfor %}
-      </ul>
+      {% for dev in developers %}
+      <a class="credit-dev credit-spot" href="{{ dev.url }}" target="_blank" rel="noopener noreferrer"
+         aria-label="{{ dev.name }}（{{ dev.role }}），用浏览器打开 GitHub 主页">
+        {{ credit_avatar(dev.avatar, dev.name, "credit-dev-av", 44) }}
+        <span class="credit-dev-text">
+          <span class="credit-dev-name">{{ dev.name }}</span>
+          <span class="credit-dev-sub">{{ dev.role }} · <span class="credit-dev-link">GitHub ↗</span></span>
+        </span>
+      </a>
+      {% endfor %}
     </div>
-    {% if partner %}
-    <div class="credit">
-      <h3 class="setting-name">官方合作</h3>
-      <button type="button" class="partner-btn" data-partner-open aria-haspopup="dialog">
-        <img class="partner-icon" src="{{ url_for('static', filename=partner_icon) }}" alt="" width="20" height="20">
-        <span class="partner-name">派圈助手</span>
-      </button>
+    {% if contributors %}
+    <div class="credit credit-contributors">
+      <h3 class="setting-name credit-head">贡献者 <small>合并的 PR</small></h3>
+      <ol class="contrib-board">
+        {% for c in contributors %}
+        <li><a class="contrib-row credit-spot{% if loop.index <= 3 %} contrib-top{{ loop.index }}{% endif %}" href="{{ c.url }}"
+               target="_blank" rel="noopener noreferrer"
+               aria-label="第 {{ loop.index }} 名 {{ c.login }}，合并了 {{ c.merged }} 个 PR，用浏览器打开 GitHub 主页">
+          <span class="contrib-rank" aria-hidden="true">{{ loop.index }}</span>
+          {{ credit_avatar(c.avatar, c.login, "contrib-av", 28) }}
+          <span class="contrib-name">{{ c.login }}</span>
+          <span class="contrib-count" aria-hidden="true"><span class="num">{{ c.merged }}</span>PR</span>
+        </a></li>
+        {% endfor %}
+      </ol>
+      {% if more_contributors %}
+      <details class="contrib-more">
+        <summary class="contrib-more-btn">
+          <span class="contrib-more-show">查看全部贡献者<span class="contrib-more-n">（还有 {{ more_contributors|length }} 位）</span></span>
+          <span class="contrib-more-hide">收起</span>
+          <svg class="contrib-more-chev" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"
+               stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+        </summary>
+        <ul class="contrib-wall">
+          {% for c in more_contributors %}
+          {% set rank = contributors|length + loop.index %}
+          <li><a class="contrib-wall-item" href="{{ c.url }}" target="_blank" rel="noopener noreferrer"
+                 data-tip="{{ c.login }} · {{ c.merged }} PR"
+                 aria-label="第 {{ rank }} 名 {{ c.login }}，合并了 {{ c.merged }} 个 PR，用浏览器打开 GitHub 主页">
+            {{ credit_avatar(c.avatar, c.login, "contrib-wall-av", 34) }}
+          </a></li>
+          {% endfor %}
+        </ul>
+      </details>
+      {% endif %}
     </div>
     {% endif %}
+    <div class="credit">
+      <h3 class="setting-name">官方合作</h3>
+      <ul class="partner-list">
+        {% if partner %}
+        <li><button type="button" class="partner-btn" data-partner-open aria-haspopup="dialog">
+          <img class="partner-icon" src="{{ url_for('static', filename=partner_icon) }}" alt="" width="20" height="20">
+          <span class="partner-name">派圈助手</span>
+        </button></li>
+        {% endif %}
+        {# 叶子和电竞页「训练赛积分」最底下的署名是同一个（薄荷绿，.pw-*），装在和派圈助手图标一样大的圆角方块里 #}
+        <li><a class="partner-btn partner-link" href="{{ data_partner.url }}" target="_blank" rel="noopener noreferrer"
+               title="{{ data_partner.name }} · {{ data_partner.author }}"
+               aria-label="{{ data_partner.name }} · {{ data_partner.author }}，用浏览器打开他的网站">
+          <span class="partner-mark" aria-hidden="true"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19c0-8.5 5.5-13.5 14-14-.5 8.5-5.5 14-14 14Z"></path><path d="M5 19l7.5-7.5"></path></svg></span>
+          <span class="partner-name">{{ data_partner.name }}<span class="partner-sep"> · </span><span class="partner-author">{{ data_partner.author }}</span></span>
+          <span class="partner-go" aria-hidden="true">↗</span>
+        </a></li>
+      </ul>
+    </div>
     {# 特别鸣谢放最下面（用户要求）：浅灰斜体，名字一样大；名单空了这一项不显示 #}
     {% if thanks %}
     <div class="credit">
@@ -599,6 +677,13 @@
       </ul>
     </div>
     {% endif %}
+  </section>
+
+  {# 收支公示（2026-12-02 用户要的）：放在右边一列最下面（线上没有文件时整张藏起来，不挤动上面的卡片）。
+     先写"正在读取…"，页面上的脚本再取 /settings/finance 换上（_finance.html、finance_data.py） #}
+  <section class="card finance-card" id="finance" aria-labelledby="h-finance">
+    <h3 class="setting-name" id="h-finance">收支公示</h3>
+    {% with finance=None %}{% include "_finance.html" %}{% endwith %}
   </section>
   </div>
 </div>
@@ -696,6 +781,7 @@
 
 {% block scripts %}
 {{ import_script() }}
+<script src="{{ url_for('static', filename='finance_water.js') }}"></script>
 <script>
   // 左边的分类：点了先把侧边栏收起（等收好，内容区宽度定了），再平滑滚到那一栏，焦点放到那一栏的标题上（读屏、键盘接着往下走）；
   // 地址栏换成 #那一栏（刷新还在这里，不多一条"后退"记录）。滚动时高亮正在看的那一栏：标题滚过窗口上面 1/3 的最后一栏；
@@ -1022,6 +1108,49 @@
         el.textContent = "没统计出来，重新打开这一页再试";
       });
     });
+  // 收支公示（_finance.html）：页面先打开，再取 /settings/finance，按 id 换掉卡片和明细弹窗。"读取""重试"带 ?load=1（点了才联网）；
+  // 线上没有这个文件时整张卡片藏起来。卡片、弹窗会被换掉，所以点击都挂在 document 上
+  (function () {
+    var card = document.getElementById("finance");
+    function load(force) {
+      var slot = document.getElementById("finance-card");
+      slot.setAttribute("aria-busy", "true");
+      slot.querySelectorAll("[data-finance-load]").forEach(function (b) { b.disabled = true; b.textContent = "正在读取…"; });
+      fetch("{{ url_for('finance_card') }}" + (force ? "?load=1" : ""), { cache: "no-store" })
+        .then(function (r) { if (!r.ok) throw new Error(); return r.text(); })
+        .then(function (html) {
+          new DOMParser().parseFromString(html, "text/html").querySelectorAll("[data-finance]").forEach(function (el) {
+            var old = document.getElementById(el.id);
+            if (old) old.replaceWith(document.importNode(el, true));
+          });
+          card.hidden = !!document.querySelector("#finance-card[data-finance-missing]");
+          if (window.evoFinanceWater) evoFinanceWater(document.querySelector("#finance-card .finance-water"));  // 水池（finance_water.js）
+          if (force) {  // 点了"读取""重试"：焦点放到换上来的卡片里，读屏软件也知道换好了
+            var next = document.querySelector("#finance-card [data-finance-open], #finance-card [data-finance-load]");
+            if (next) next.focus();
+          }
+        })
+        .catch(function () {
+          var now = document.getElementById("finance-card");
+          now.removeAttribute("aria-busy");
+          now.innerHTML = '<p class="finance-hint finance-error">没有读到，重新打开这一页再试</p>';
+        });
+    }
+    document.addEventListener("click", function (e) {
+      var dialog = document.getElementById("finance-dialog");
+      if (e.target.closest("[data-finance-open]") && dialog.showModal) {
+        dialog.showModal();
+        dialog.querySelector("h2").focus();
+      } else if (e.target.closest("[data-finance-load]")) {
+        load(true);
+      } else if (e.target.closest("[data-finance-close]") || e.target === dialog) {  // "关闭"、点弹窗外面（背景）
+        dialog.close();
+        var opener = document.querySelector("[data-finance-open]");
+        if (opener) opener.focus();
+      }
+    });
+    load(false);
+  })();
   // 删截图：确认后按钮变成"正在删除…"（截图多时要一两秒）
   document.getElementById("clean-form").addEventListener("submit", function (e) {
     if (e.defaultPrevented) return;  // 确认框里点了"取消"
@@ -1031,5 +1160,17 @@
     btn.textContent = "正在删除…";
   });
   // 检查更新、立即更新、安装：按钮变成"正在…"（form 上的 data-busy，见 base.html）
+  // 鸣谢卡片：鼠标在哪一行，哪一行亮一圈光（只改两个 CSS 变量，样子在 style.css 的 .credit-spot）
+  (function () {
+    var card = document.querySelector(".credits-card");
+    if (!card) return;
+    card.addEventListener("pointermove", function (e) {
+      var row = e.target.closest(".credit-spot");
+      if (!row) return;
+      var box = row.getBoundingClientRect();
+      row.style.setProperty("--mx", (e.clientX - box.left) + "px");
+      row.style.setProperty("--my", (e.clientY - box.top) + "px");
+    });
+  })();
 </script>
 {% endblock %}

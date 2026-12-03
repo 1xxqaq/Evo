@@ -33,6 +33,13 @@ binding = "STATS"
 database_name = "evo-stats"
 database_id = "909dfd16-857d-45fa-96cd-bc828da97e29"
 
+# 方案分享的数据库（server/community，2026-12-02）：「方案」页审方案名、藏、删、拉黑（presets.js 直接调 community.js 的后台函数）。
+# 要先建好 evo-community（见 server/community/wrangler.toml 开头），把同一个 database_id 填在这里
+[[d1_databases]]
+binding = "COMMUNITY"
+database_name = "evo-community"
+database_id = "49fe54e6-0b22-4edd-a723-191e4e3f8fa4"  # 2026-12-03 建的（和 server/community/wrangler.toml 一样）
+
 # 玩家发来的日志（统计服务器收的，不公开的存储桶，30 天自动删除）：「反馈」页上管理员和编辑下载反馈附带的日志（feedback.js，只读）
 [[r2_buckets]]
 binding = "LOGS"

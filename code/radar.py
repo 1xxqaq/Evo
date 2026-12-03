@@ -19,7 +19,7 @@ import math
 from datetime import datetime, timedelta
 
 import global_stats
-from post_match import COUNTED_KILLS_NOTES
+from post_match import COUNTED_KILLS_NOTES, in_stats
 
 POOL_SHARE = 0.05  # 英雄池：局数占这么多以上的传奇才算（和统计服务器 worker.js 的 POOL_SHARE 一样）
 TOP = 0.95  # 外圈：前 5% 的玩家的水平
@@ -107,7 +107,7 @@ def _side(i):
 def view(summary, rows, your_tier):
     """画图要用的。rows：页面上选的范围里的局（选中的账号）；your_tier：最近一次读到的段位（没有是 None）。
     只算排位局（2026-11-28 用户定的：匹配、外卡、其他都不算，范围里一局排位都没有时 games 是 0）。"""
-    mine = [r for r in rows if r["mode"] == "ranked"]
+    mine = [r for r in rows if r["mode"] == "ranked" and in_stats(r)]  # 开局就退出的局不算（2026-12-02）
     group = global_stats.TIER_GROUP.get(your_tier)
     slices = summary.get("slices") or {}
     part = slices.get(f"all.ranked.{group}") if group else None

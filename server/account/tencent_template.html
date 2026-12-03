@@ -1,0 +1,11 @@
+<!-- 腾讯云邮件推送的验证码模板（第二条发信通道，见 worker.js"腾讯云邮件推送"）。
+     在腾讯云控制台 邮件推送 > 邮件配置 > 邮件模板 新建，模板内容贴下面 <div> 这一段，提交审核；审核通过后把模板编号填进
+     wrangler.toml 的 TENCENT_SES_TEMPLATE。变量只有 {{code}}（6 位验证码）。登录和换邮箱共用这一个模板，所以文字不分"登录""换绑"；
+     邮件标题由 worker.js 给（和 Cloudflare 那封一样），不在模板里。样子照 worker.js 的 mailBody。 -->
+<div style="font-family:'Microsoft YaHei',sans-serif;font-size:15px;line-height:1.7;color:#17191E">
+<p style="margin:0 0 20px;font-size:18px;font-weight:700;letter-spacing:2px">EVO<span style="margin-left:10px;color:#0F47C4;letter-spacing:1px">APEX 爱好家</span></p>
+<p>你的 Evo 验证码是</p>
+<p style="font-size:30px;font-weight:700;letter-spacing:8px;margin:8px 0 16px">{{code}}</p>
+<p>10 分钟内有效，用来登录 Evo 或给 Evo 账户换邮箱。如果不是你本人在操作，不用理会这封邮件。</p>
+<p style="color:#5F6670;font-size:13px">— Evo · APEX 爱好家（evotracker.cn）</p>
+</div>

@@ -37,7 +37,7 @@
         <input type="hidden" name="token" value="{{ token }}">
         <div class="setting-text">
           <div class="setting-name">这台电脑</div>
-          <div class="setting-desc">退出以后云端的备份还在，再登录就回来</div>
+          <div class="setting-desc">云端的备份不会被删除</div>
         </div>
         <div class="setting-actions"><button type="submit" class="btn">退出登录</button></div>
       </form>
@@ -321,7 +321,15 @@
 <dialog class="dialog" id="delete-dialog" aria-labelledby="h-delete">
   <div class="dialog-body">
     <h2 id="h-delete" tabindex="-1">注销账户？</h2>
-    <p>云端的账户（{{ me.masked }}）和所有电脑的备份都会删掉，<strong>不能恢复</strong>。这台电脑上的战绩不受影响，这台电脑也会退出登录。</p>
+    {# 素材池（「帮 Evo 变得更准」，12-02）、方案分享（工具页的「抄作业」，12-03）里这个账户的也一起删：
+       账户服务器注销时先删那两边（server/account 的 deleteAccount、ACCOUNT_HOOKS）。删的东西多了，一项一行 #}
+    <p>下面这些都会删掉，<strong>不能恢复</strong>：</p>
+    <ul class="dialog-list">
+      <li>云端的账户（{{ me.masked }}）和所有电脑的备份</li>
+      <li>你传到 Evo 素材池的截图和数据</li>
+      <li>你分享的启动项方案，和你点过的赞、踩</li>
+    </ul>
+    <p>这台电脑上的战绩不受影响，这台电脑也会退出登录。</p>
     <div class="setting-desc acct-status" id="delete-status" role="status" aria-live="polite"></div>
     <div class="dialog-actions">
       <button type="button" class="btn" data-close>取消</button>

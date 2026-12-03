@@ -6,11 +6,18 @@
 
 | 项 | 来源（从高到低） |
 |---|---|
-| 名次 | 总结页、经验值页、冠军横幅、淘汰画面互相核对，对不上标待确认；都没有时用对局中的剩余小队数 |
+| 名次 | 总结页、经验值页、冠军横幅、淘汰画面互相核对，对不上标待确认；都没有时用对局中的剩余小队数（自己中途回了大厅的不用） |
 | 击杀、助攻 | 总结页 → 对局中 → 经验值页（计分次数，可能偏少） |
 | 伤害 | 总结页 → 对局中 |
 | 老板分（参与分） | 对局中 |
-| RP | 经验值页 → 对局中（只限自己最后被淘汰；先成盒的、拿冠军的不用） → 大厅校准 |
+| RP | 经验值页 → 对局中（只限自己最后被淘汰；先成盒的、拿冠军的、自己中途回了大厅的、队伍不满又是负分的不用） → 大厅校准 |
+
+队友退出、掉线的局（2026-12-02 用户定的，排查见 docs/识别经验.md"队友退出的局"）：游戏会免扣这局的 RP（失败豁免，
+实际变化是 0；本来是正分的照加），自己中途退出也不是右上角那个数（免扣时是 0，不免扣时是弃赛惩罚），右上角显示的却是
+免扣之前的门票分。所以"自己中途回了大厅"和"队伍不满（对局中只认出 0–1 名队友、没有总结页）又是负分"的局，右上角的 RP
+只留着核对，等经验值页（这种局显示 +0，读得对）、大厅校准（退出后马上就回大厅，前后只隔这一局，补出来的就是准的）；
+补不出来就空着。以前按右上角记的局，开始记录、打开面板时照这个规矩重算一遍（recheck_hud_rps）。
+开局就退出、什么数据都没有的局照样记一局，但场次和平均数不算它（in_stats；小程序不传、匿名统计不发）。
 
 对局中的读数比总结页少是正常的（最后一秒的击杀、伤害没截到）；比总结页多，说明有一边读错了，标待确认。
 总结页没读全（停留太短）时，缺的项能用别的来源补上，就不标待确认（2026-10-18 用户决定：玩家很快跳过时，
@@ -20,7 +27,13 @@
 - 以开局画面为界：两次开局画面之间的淘汰画面、总结页、经验值页、对局中的数据算同一局。回到大厅也算这一局结束
 - 只有经验值页、没有总结页的局（第 2 名有时没有总结页；或者很快跳过了），在这一局结束时单独记一局
 - 在大厅里重新打开上一局的经验值页（0.4.1 起）：这一轮还没有别的数据、读到的每一项都和上一次用过的经验值页一样，
-  就是上一局的，不再记（2026-10-27 玩家反馈：每打开一次就多记一局）。重启 Evo 以后不记得上一次的，管不到
+  就是上一局的，不再记（2026-10-27 玩家反馈：每打开一次就多记一局）。关了游戏再开（新的记录程序不记得上一次的）、
+  这一轮也没看到开局画面时，对数据库里最近的一局（2026-12-02 反馈版 #37，见 _xp_of_last_match）：它有一样的经验值页读数就不再记；
+  它没有经验值页（没进经验值页就回了大厅）、名次一样、计分击杀和助攻不比它多，就把 RP、段位补进它，不另记一局
+- 经验值页读到的段位要核对（2026-12-02 用户同意，见 _rank_fields、rank_anchor）："▶ 白银 Ⅱ"会读成"ⅡI"，当前段位
+  往回推成白银 IV。和前一个可信的总分（大厅读数，或段位核对过的上一局）加这局 RP 对得上的记一行"段位核对"；
+  同一个段位、差一段、段内进度一样的是段数读错了，改过来；对不上又不是这样的照读到的记，日志写出"下一段位"读成了什么。
+  回大厅时大厅校准再核对一遍（calibration.fix_misread_ranks）
 - 总结页、经验值页都没有，但有对局中的数据（结算画面一出来就跳过、提前回大厅）：也单独记一局。没看到开局画面、
   也没看到结算画面（比如靶场）的对局中数据不记
 - 只看到淘汰画面的局：单独记一局，只有名次（加上模式、地图、传奇）
@@ -38,13 +51,22 @@
 - 一局彻底结束（finish）时调用 on_round_end：记录程序在这里删掉不需要的截图（见 screenshots.py）
 """
 
+from datetime import datetime, timedelta
+
 import modes
 import ranks
+import seasons
 import storage
 from paths import data_relative
 
 SOURCE_SUMMARY, SOURCE_XP, SOURCE_ELIM = "总结页", "经验值页", "淘汰画面"  # 读数来源（readings 表的 source）
 SOURCE_CHAMPION, SOURCE_HUD, SOURCE_LOBBY = "冠军横幅", "对局中", "大厅校准"
+# 段位核对过（2026-12-02，见 rank_anchor、calibration.fix_misread_ranks）：这一局的段位和前一个可信的总分加各局 RP 对得上，
+# 或者段数读错、已经改过来了；记的是这一局最后的段。核对过的局可以当下一局的参照点
+SOURCE_RANK_CHECK = "段位核对"
+RANK_CHECK_GAP = timedelta(hours=2)  # 参照点离这一局超过这么久不用（中间可能有没记下的局）
+XP_REOPEN_WINDOW = timedelta(hours=6)  # 大厅里打开的经验值页，只对这么久以内的上一局（见 PostMatch._xp_of_last_match）
+STAMP = "%Y-%m-%d %H:%M:%S"
 PLACEMENT_SOURCES = (SOURCE_SUMMARY, SOURCE_XP, SOURCE_CHAMPION, SOURCE_ELIM)  # 互相核对；对不上时先用排在前面的
 XP_FIELDS = ("rp_delta", "placement", "kills", "assists", "rank_tier", "rank_division", "rank_progress")
 HUD_FIELDS = ("kills", "assists", "participation", "damage")  # 对局中右上角读到就记（成盒以后读不到，用成盒前的）
@@ -56,10 +78,17 @@ HUD_ONLY_NOTE = "没有总结页：击杀、助攻、伤害来自对局中右上
 ELIM_ONLY_NOTE = "只看到淘汰画面（没进总结页和经验值页）：只有名次，击杀、伤害、RP、段位缺失"
 LEFT_EARLY_NOTE = "提前回了大厅（没看到结算画面）：名次、RP 等下次回大厅时校准"
 REQUEUE_NOTE = "成盒后直接进了下一局（队长重新匹配），没看到结算画面"
+# 开局就退出、什么数据都没有的局（2026-12-02 用户定的：记下来，但场次和平均数不算它，见 in_stats）
+QUIT_EARLY_NOTE = "开局就退出了，没打出数据：记下这一局，但场次和平均数不算它；名次空着，RP 等下次回大厅时校准"
+# 队伍不满（对局中只认出 0–1 名队友）、右上角是负分、又没有经验值页：不用右上角的 RP（2026-12-02，见 settle）
+SHORT_SQUAD_NOTE = "队伍不满（队友退出或掉线）：游戏一般会免扣这局的 RP，所以不用对局中右上角的 RP，以经验值页、大厅为准"
 NO_SUMMARY_NOTES = (XP_ONLY_NOTE, OLD_XP_ONLY_NOTE, HUD_ONLY_NOTE, ELIM_ONLY_NOTE)
-INFO_NOTES = NO_SUMMARY_NOTES + (LEFT_EARLY_NOTE, REQUEUE_NOTE)
+INFO_NOTES = NO_SUMMARY_NOTES + (LEFT_EARLY_NOTE, REQUEUE_NOTE, QUIT_EARLY_NOTE, SHORT_SQUAD_NOTE)
 COUNTED_KILLS_NOTES = (XP_ONLY_NOTE, OLD_XP_ONLY_NOTE)  # 击杀是"计分次数"的局（总览页的场均击杀不算它们）
 NO_END_NOTE = "没看到结算画面（可能队长直接重新匹配、掉线、游戏崩溃或中途停止记录），请核对"
+# 掉线重连（2026-12-02 用户定的，见 PostMatch._merge_reconnect）：游戏关了（停止记录）时还活着的那一局，
+# 这么久以内又认出了同样两名队友的一局、中间没读到大厅，就是重连回了同一局
+RECONNECT_WINDOW = timedelta(minutes=15)
 
 MAX_GAP_SECONDS = 600  # 同一局的总结页和经验值页，时间不会相差这么久
 SAME_MATCH_SECONDS = 120  # 总结页、经验值页之后这么久之内看到的淘汰画面等算同一局（新的一局从排队到被淘汰，至少要这么久）
@@ -129,6 +158,40 @@ def signed(n):
     return "-" if n is None else f"{n:+d}"
 
 
+# ---------- 核对经验值页读到的段位（2026-12-02 用户同意） ----------
+
+def checked_ranks(conn):
+    """段位核对过的局的编号（readings 里有"段位核对"一行）。"""
+    return {r[0] for r in conn.execute("SELECT DISTINCT match_id FROM readings WHERE source = ?", (SOURCE_RANK_CHECK,))}
+
+
+def rank_anchor(conn, ended_at, match_id=None, player_name=None):
+    """这一局之前最近的可信总分：(总分, 时间)，没有返回 None。可信的是大厅读数，和段位核对过的局；
+    最近的那个"可能是排位"的局段位没核对过（没有段位、读到的对不上）就不算，中间隔着它的大厅读数也不用。
+    离这一局超过 RANK_CHECK_GAP、换了赛季的不用。ended_at：这一局结束的时间（数据库里的写法）；match_id：这一局
+    （还没存进数据库时为 None）；player_name：只看这个玩家名的（还不知道的局都算）。"""
+    def mine(name):
+        return player_name is None or name is None or storage.same_name(name, player_name)
+
+    lobby = next((r for r in reversed(storage.lobby_readings(conn))
+                  if r["score"] is not None and r["read_at"] < ended_at and mine(r["player_name"])), None)
+    rows = conn.execute("SELECT * FROM matches WHERE ended_at < ? OR (ended_at = ? AND match_id < ?) "
+                        "ORDER BY ended_at DESC, match_id DESC LIMIT 30",
+                        (ended_at, ended_at, -1 if match_id is None else match_id)).fetchall()
+    prev = next((m for m in rows if m["mode"] in (None, modes.RANKED) and mine(m["player_name"])), None)
+    if lobby is not None and (prev is None or lobby["read_at"] >= prev["ended_at"]):
+        point = (lobby["score"], lobby["read_at"])
+    elif prev is not None and prev["match_id"] in checked_ranks(conn) \
+            and ranks.score(*(prev[k] for k in RANK_FIELDS)) is not None:
+        point = (ranks.score(*(prev[k] for k in RANK_FIELDS)), prev["ended_at"])
+    else:
+        return None
+    gap = datetime.strptime(ended_at, STAMP) - datetime.strptime(point[1], STAMP)
+    if gap > RANK_CHECK_GAP or seasons.of(point[1]) != seasons.of(ended_at):
+        return None
+    return point
+
+
 # ---------- 每一项最后用哪个来源（settle） ----------
 
 def _split_notes(text):
@@ -148,6 +211,65 @@ def _first(got, order):
     return None, None
 
 
+def _hud_mate_count(conn, match_id):
+    """对局中认出了几名队友。只在没有总结页的局上用：这时队友表里就是对局中左下角认出的（hud1、hud2）。"""
+    return len(storage.teammates_of(conn, match_id))
+
+
+def short_squad(conn, match_id, got, sources):
+    """队伍不满、右上角又是负分（这时游戏一般会免扣，右上角的 RP 不用）：对局中只认出 0–1 名队友、右上角的 RP 是负的、
+    没有总结页（缺队友时总结页认不出；认出了总结页的局几乎都是满编的）、不是自己中途回了大厅（那种另算，见 settle）。
+    got、sources 同 settle。对局中漏认了一名队友（新传奇、头像被挡住）也会算进来：那样只是 RP 先空着、等大厅补，不会记错。"""
+    hud_rp = got.get("rp_delta", {}).get(SOURCE_HUD)
+    return (hud_rp is not None and hud_rp < 0 and SOURCE_SUMMARY not in sources
+            and got.get("end_screen", {}).get(SOURCE_HUD) != "lobby"
+            and _hud_mate_count(conn, match_id) < 2)
+
+
+def _no_data(got, sources):
+    """自己中途退出的局什么数据都没有：没有总结页、经验值页，右上角的击杀、助攻、伤害都是 0（或没显示过）。"""
+    return (SOURCE_SUMMARY not in sources and SOURCE_XP not in sources
+            and all(not got.get(k, {}).get(SOURCE_HUD) for k in ("kills", "assists", "damage")))
+
+
+def in_stats(row):
+    """这一局算不算进场次和平均数（总览页、数据页、六维图、分享图，小程序同步、匿名统计也照这个）：
+    开局就退出、什么数据都没有的局不算（2026-12-02 用户定的：记下来，但不算平均数）。战绩页照样列出来。"""
+    return QUIT_EARLY_NOTE not in (row["review_note"] or "")
+
+
+def recheck_hud_rps(conn):
+    """以前的版本按对局中右上角记的 RP，照现在的规矩重新定一遍（2026-12-02 用户定的：以前记错的局自动改过来）：
+    自己中途回了大厅、队伍不满又是负分的局，右上角的 RP 不用了（清掉，交给大厅校准补，见 calibration.fix_rps），
+    退出那一刻的剩余小队数不当名次。开始记录、打开面板时调用（calibration.fix_rps 补以前的局之前）。
+    玩家在战绩页改过 RP 的局不动；改过别的项的只清掉 RP 和名次（settle 会把玩家改的数换回读到的）。
+    返回改了的局 [(编号, 日志)]。"""
+    out = []
+    for row in conn.execute("SELECT * FROM matches WHERE rp_source = ? ORDER BY match_id", (SOURCE_HUD,)).fetchall():
+        got, sources = {}, set()
+        for r in storage.readings_of(conn, row["match_id"]):
+            sources.add(r["source"])
+            if r["value"] is not None:
+                got.setdefault(r["field"], {})[r["source"]] = r["value"]
+        quit_ = got.get("end_screen", {}).get(SOURCE_HUD) == "lobby"
+        if not (quit_ or short_squad(conn, row["match_id"], got, sources)):
+            continue
+        edited = {f for f in (row["edited"] or "").split(",") if f}
+        if "rp_delta" in edited:
+            continue
+        if edited:
+            fields = {"rp_delta": None, "rp_source": None}
+            if quit_ and "placement" not in edited and row["placement"] == got.get("placement", {}).get(SOURCE_HUD):
+                fields["placement"] = None
+            storage.update_match(conn, row["match_id"], fields)
+        else:
+            settle(conn, row["match_id"], log=lambda _: None)
+        why = "自己中途回了大厅" if quit_ else "队伍不满"
+        out.append((row["match_id"], f"编号 {row['match_id']}（{why}）：以前按右上角记的 RP {row['rp_delta']:+d} 不用了"
+                                     "（游戏一般会免扣），等大厅校准补"))
+    return out
+
+
 def settle(conn, match_id, log=print):
     """按这一局各来源的读数（readings 表）定下名次、击杀、助攻、伤害、老板分、RP，并重写备注、待确认。
     备注里其他来源写的问题（经验值页明细对不上……）保留。"""
@@ -159,6 +281,8 @@ def settle(conn, match_id, log=print):
     row = storage.get_match(conn, match_id)
     problems, old_info = _split_notes(row["review_note"])
     fields, notes, filled = {}, [], []
+    end = got.get("end_screen", {}).get(SOURCE_HUD)
+    quit_ = end == "lobby"  # 自己中途回了大厅（还活着：成盒的局右上角的 RP 本来就另记成 rp_at_death）
 
     # 名次：几个来源互相核对
     placement = got.get("placement", {})
@@ -174,6 +298,8 @@ def settle(conn, match_id, log=print):
             log(f"           名次没读到，用{order[0]}的第 {value} 名补上（编号 {match_id}）")
         elif len(order) > 1:
             log(f"           名次核对：{'、'.join(order)}都是第 {value}（编号 {match_id}）")
+    elif placement.get(SOURCE_HUD) is not None and quit_:
+        fields["placement"] = None  # 退出那一刻还剩几队，不是名次（以前的版本记过，清掉）
     elif placement.get(SOURCE_HUD) is not None:  # 只有对局中的剩余小队数：只用来补，不参与核对
         fields["placement"] = placement[SOURCE_HUD]
         problems = [p for p in problems if not p.startswith("名次")]
@@ -206,9 +332,20 @@ def settle(conn, match_id, log=print):
 
     # RP：经验值页 → 对局中（只在自己最后被淘汰时记）→ 大厅校准。拿冠军的局不用对局中的：
     # 冠军的名次分是比赛结束后才加的（2026-10-18 实战：右上角最后 +210，经验值页 +263）
+    # 自己中途回了大厅、队伍不满又是负分的局也不用：游戏会免扣（见文件开头"队友退出、掉线的局"）
     champion = got.get("placement", {}).get(SOURCE_CHAMPION) == 1
-    order = (SOURCE_XP, SOURCE_LOBBY) if champion else (SOURCE_XP, SOURCE_HUD, SOURCE_LOBBY)
+    hud_rp = got.get("rp_delta", {}).get(SOURCE_HUD)
+    short = short_squad(conn, match_id, got, sources)
+    distrust = champion or quit_ or short
+    order = (SOURCE_XP, SOURCE_LOBBY) if distrust else (SOURCE_XP, SOURCE_HUD, SOURCE_LOBBY)
     source, value = _first(got.get("rp_delta", {}), order)
+    if source is None and (quit_ or short) and hud_rp is not None:
+        if row["rp_source"] == SOURCE_HUD:  # 以前的版本按右上角记的：清掉，等大厅校准
+            fields["rp_delta"], fields["rp_source"] = None, None
+        why = "自己中途回了大厅" if quit_ else f"队伍不满（对局中只认出 {_hud_mate_count(conn, match_id)} 名队友）"
+        log(f"           {why}：右上角的 RP {hud_rp:+d} 不是最终的（游戏一般会免扣），等经验值页、大厅校准（编号 {match_id}）")
+    if row["mode"] is None and source is None and hud_rp is not None:
+        fields["mode"] = modes.RANKED  # 右上角有排位点数：是排位赛（大厅校准只补排位局）
     if source is not None:
         fields["rp_delta"], fields["rp_source"] = value, source
         hud = got["rp_delta"].get(SOURCE_HUD)
@@ -237,13 +374,14 @@ def settle(conn, match_id, log=print):
             info.append(HUD_ONLY_NOTE)
         elif SOURCE_XP not in sources:
             info.append(ELIM_ONLY_NOTE)
-    end = got.get("end_screen", {}).get(SOURCE_HUD)
-    if end == "lobby":
-        info.append(LEFT_EARLY_NOTE)
+    if quit_:  # 开局就退出、什么数据都没有：记下，但场次和平均数不算它（in_stats）
+        info.append(QUIT_EARLY_NOTE if _no_data(got, sources) else LEFT_EARLY_NOTE)
     elif end == "requeue":
         info.append(REQUEUE_NOTE)
     elif end in ("stop", "next"):  # 还活着就没了下文：掉线、崩溃、停止记录
         notes.append(NO_END_NOTE)
+    if short and source != SOURCE_XP:
+        info.append(SHORT_SQUAD_NOTE)
 
     all_notes = notes + problems
     fields["review_note"] = "；".join(all_notes + info) or None
@@ -406,7 +544,11 @@ class PostMatch:
         row = storage.get_match(self.conn, match_id) if match_id is not None else None
         mode = row["mode"] if row is not None else self.info.get("mode")
         signal = "排位 RP" if detected == modes.RANKED else f"{modes.label(detected)}圆标"
-        hud_inferred = (row is not None and mode == modes.RANKED and row["rp_source"] == SOURCE_HUD
+        # 模式是靠右上角的 RP 推出来的：开局画面没读出排位、经验值页没给 RP，右上角有 RP（队伍不满、中途退出的局，
+        # 右上角的 RP 不采用，模式照样按它记成排位，见 settle）
+        hud_rp = row is not None and any(r["source"] == SOURCE_HUD and r["value"] is not None
+                                         for r in storage.readings_of(self.conn, match_id, "rp_delta"))
+        hud_inferred = (row is not None and mode == modes.RANKED and hud_rp and row["rp_source"] != SOURCE_XP
                         and self.info.get("mode") != modes.RANKED
                         and "mode" not in (row["edited"] or "").split(","))
         if hud_inferred:
@@ -528,11 +670,14 @@ class PostMatch:
         if match_id is None:
             if self.xp is not None and not self.xp_done:
                 reading, problems, path, when = self.xp
-                match_id = self._insert_xp_only(reading, not problems, problems, path, when, with_others=True)
+                if not (self._xp_alone() and self._xp_of_last_match(reading, problems, when)):
+                    match_id = self._insert_xp_only(reading, not problems, problems, path, when, with_others=True)
             elif self._hud_counts():
                 match_id = self._insert_hud_only()
             elif self.elim is not None or self.champion is not None:
                 match_id = self._insert_elim_only()
+        if match_id is not None and self.hud is not None:
+            self._merge_reconnect(match_id)
         if self.hud and self.hud.get("modes"):
             self._check_hud_mode(self.hud["modes"], match_id)
         if had_match and "map" not in self.info and self.unknown_maps:
@@ -567,6 +712,155 @@ class PostMatch:
         read = {k: reading[k] for k in XP_FIELDS if reading[k] is not None}
         return bool(read) and all(self.last_xp[k] == v for k, v in read.items())
 
+    def _merge_reconnect(self, match_id):
+        """掉线重连（2026-12-02 用户定的）：游戏关了（停止记录）时还活着的那一局，RECONNECT_WINDOW 以内又认出了同样的队友、
+        中间没读到大厅、模式和地图对得上（读到了的话），就是重连回了同一局：前半局拿过的武器并进这一局（排在前面），前半局删掉。
+        2026-12-01 反馈版 #88 的日志：游戏关了 2 分钟后重连回去，Evo 记成两局，前半局按右上角记了 -43，大厅只扣了后半局
+        经验值页的 -38。只看紧挨着的上一局；玩家在战绩页改过的那一局不动。"""
+        h = self.hud
+        started = h.get("started")
+        names = [m["name"] for m in h["mates"] if m["name"]]
+        names += [m["name"] for m in storage.teammates_of(self.conn, match_id) if m["name"]]
+        if started is None or not names:
+            return
+        stamp = f"{started:%Y-%m-%d %H:%M:%S}"
+        prev = self.conn.execute("SELECT * FROM matches WHERE match_id != ? AND ended_at >= ? AND ended_at <= ? "
+                                 "ORDER BY ended_at DESC, match_id DESC LIMIT 1",
+                                 (match_id, f"{started - RECONNECT_WINDOW:%Y-%m-%d %H:%M:%S}", stamp)).fetchone()
+        if prev is None or prev["edited"]:
+            return
+        hud = {r["field"]: r["value"] for r in storage.readings_of(self.conn, prev["match_id"]) if r["source"] == SOURCE_HUD}
+        if hud.get("end_screen") != "stop" or "rp_at_death" in hud:
+            return  # 不是"游戏关了时还活着"
+        row = storage.get_match(self.conn, match_id)
+        for key in ("mode", "map"):
+            if prev[key] and row[key] and prev[key] != row[key]:
+                return
+        if prev["player_name"] and row["player_name"] and not storage.same_name(prev["player_name"], row["player_name"]):
+            return
+        if self.conn.execute("SELECT 1 FROM lobby_readings WHERE read_at > ? AND read_at < ?",
+                             (prev["ended_at"], stamp)).fetchone():
+            return  # 中间回过大厅：是新的一局（和同一批朋友连着打）
+        before = [m["name"] for m in storage.teammates_of(self.conn, prev["match_id"]) if m["name"]]
+        if not before or not all(any(storage.truncated_of(b, n) or storage.name_similarity(b, n) >= MATE_SIMILAR
+                                     for n in names) for b in before):
+            return
+        old = storage.weapon_holds_of(self.conn, prev["match_id"])
+        if old:  # 前半局的武器排在前面，这一局的往后挪（两段各自从第一次拿到武器算起）
+            gap = max(0.0, (started - datetime.strptime(prev["ended_at"], "%Y-%m-%d %H:%M:%S")).total_seconds())
+            shift = max(w["end_s"] for w in old) + gap
+            now = storage.weapon_holds_of(self.conn, match_id)
+            storage.save_weapon_holds(self.conn, match_id, [(w["weapon"], w["start_s"], w["end_s"]) for w in old]
+                                      + [(w["weapon"], w["start_s"] + shift, w["end_s"] + shift) for w in now])
+        if row["legend"] is None and prev["legend"]:
+            storage.update_match(self.conn, match_id, {"legend": prev["legend"]})
+        storage.delete_match(self.conn, prev["match_id"])
+        for ids in (self.saved, self.unnamed):
+            if prev["match_id"] in ids:
+                ids.remove(prev["match_id"])
+        self.log(f"           编号 {prev['match_id']} 是这一局掉线（游戏关了）以前的半局：{prev['ended_at'][11:]} 游戏关了时还活着，"
+                 f"重连回来队友还是 {'、'.join(before)}。合进编号 {match_id}（武器时长并进来），删掉编号 {prev['match_id']}")
+
+    def _xp_alone(self):
+        """这一轮只有经验值页：没有总结页、对局中、淘汰画面、冠军横幅，也没看到开局画面、没认出传奇（self.info 是空的：
+        回到大厅、新开记录程序时是空的；看到过开局画面的是新的一局，见 tests/test_traditional.py）。"""
+        return not self.info and all(x is None for x in (self.match_id, self.hud, self.hud_end, self.elim,
+                                                         self.champion))
+
+    def _last_match(self, when):
+        """数据库里最近的一局（同一个账号，还不知道玩家名时不分账号），结束得比 when 早 XP_REOPEN_WINDOW 以上的不算。"""
+        stamp = f"{when:{STAMP}}"
+        for m in self.conn.execute("SELECT * FROM matches WHERE ended_at <= ? ORDER BY ended_at DESC, match_id DESC "
+                                   "LIMIT 10", (stamp,)):
+            if self.player_name is None or m["player_name"] is None or storage.same_name(m["player_name"],
+                                                                                          self.player_name):
+                return m if when - datetime.strptime(m["ended_at"], STAMP) <= XP_REOPEN_WINDOW else None
+        return None
+
+    def _xp_of_last_match(self, reading, problems, when):
+        """这一轮只有经验值页，多半是在大厅里打开了上一局的（2026-12-02 反馈版 #37：关了游戏再开，新的记录程序不记得上一次
+        用过的经验值页，同一局记成了两条）。对上数据库里最近的一局（排位或模式没读出）：
+        - 它已经有经验值页的读数，RP、名次、计分击杀和助攻（读到的）都一样 → 是重新打开的，不再记
+        - 它没有经验值页，这张读全了、名次一样、计分击杀和助攻不比它多 → 补进它（RP、段位），不另记一局
+        返回 True = 处理了；False = 照旧单独记一局。"""
+        last = self._last_match(when)
+        if last is None or last["mode"] not in (None, modes.RANKED):
+            return False
+        old = {r["field"]: r["value"] for r in storage.readings_of(self.conn, last["match_id"]) if r["source"] == SOURCE_XP}
+        if old:
+            read = {k: reading[k] for k in ("rp_delta", "placement", "kills", "assists") if reading[k] is not None}
+            if reading["rp_delta"] is None or not all(old.get(k) == v for k, v in read.items()):
+                return False
+            self.last_xp = reading
+            self.log(f"[{when:%H:%M:%S}] 回到了上一局（编号 {last['match_id']}）的经验值页（在大厅里打开的），不重复记")
+            return True
+        if problems or reading["placement"] is None or last["placement"] != reading["placement"]:
+            return False
+        if any(reading[k] is not None and last[k] is not None and reading[k] > last[k] for k in ("kills", "assists")):
+            return False
+        self._attach_xp(last, reading, when)
+        return True
+
+    def _attach_xp(self, last, reading, when):
+        """把在大厅里打开的上一局经验值页补进那一局（见 _xp_of_last_match）。玩家在战绩页改过的项不动。"""
+        match_id = last["match_id"]
+        storage.save_readings(self.conn, match_id, SOURCE_XP, {k: reading[k] for k in XP_FIELDS}, f"{when:{STAMP}}")
+        self.last_xp = reading
+        note = None
+        if last["rank_tier"] is None:
+            fields, note, checked = self._rank_fields(reading, match_id, when)
+            storage.update_match(self.conn, match_id, fields)
+            if checked:
+                self._mark_checked(match_id, fields, when)
+        edited = {f for f in (last["edited"] or "").split(",") if f}
+        rank = f"、段位 {rank_text(reading)}" if last["rank_tier"] is None else ""
+        self.log(f"[{when:%H:%M:%S}] 在大厅里打开了上一局（编号 {match_id}，第 {last['placement']} 名）的经验值页："
+                 f"补上 RP {signed(reading['rp_delta'])}{rank}，不另记一局")
+        if note:
+            self.log(note)
+        if not edited:
+            self._settle(match_id)
+        elif "rp_delta" in edited:
+            if last["rp_delta"] != reading["rp_delta"]:
+                self.log(f"           RP 玩家在战绩页改成了 {signed(last['rp_delta'])}，不动（编号 {match_id}）")
+        else:  # 玩家改过别的项：只改 RP（settle 会把玩家改的数换回读到的）
+            storage.update_match(self.conn, match_id, {"rp_delta": reading["rp_delta"], "rp_source": SOURCE_XP})
+
+    def _rank_fields(self, reading, match_id, when):
+        """要写进这一局的段位（G1，2026-12-02 用户同意）：经验值页读到的；和前一个可信的总分（rank_anchor）加这局 RP
+        对得上的，记一行"段位核对"；段数读错的（同一个段位、差一段、段内进度一样，ranks.misread_division）改过来，也记；
+        对不上又不是读错段数的，照读到的记，不记"段位核对"。改了、对不上的都在日志里写出"下一段位"那一行读成了什么（G0）。
+        返回 (段位那三项, 要写的日志或 None, 核对过了没有)；核对过的由调用的地方写进这一局以后记（_mark_checked）。"""
+        fields = {k: reading.get(k) for k in RANK_FIELDS}
+        got = ranks.score(*fields.values())
+        rp = reading.get("rp_delta")
+        row = storage.get_match(self.conn, match_id) if match_id is not None else None
+        if got is None or rp is None or row is None or not row["ended_at"] or not ranks.has_divisions(fields["rank_tier"]):
+            return fields, None, False  # 大师、猎杀者不分段（分数写法也没核实），不核对
+        anchor = rank_anchor(self.conn, row["ended_at"], match_id, row["player_name"] or self.player_name)
+        if anchor is None:
+            return fields, None, False
+        expected = anchor[0] + rp
+        raw = (reading.get("raw") or {}).get("next_rank")
+        seen = f"（下一段位读成'{raw}'）" if raw else ""
+        shown = f"{ranks.rank_name(fields['rank_tier'], fields['rank_division'])} {fields['rank_progress']}"
+        fixed = None if expected == got else ranks.misread_division(*fields.values(), expected)
+        note = None
+        if expected != got and fixed is None:
+            return fields, (f"           经验值页的段位 {shown}{seen}和前一个参照点的总分 {anchor[0]} 加这局 RP {rp:+d}"
+                            f"（{expected}）对不上，照读到的记（编号 {match_id}）"), False
+        if fixed:
+            fields["rank_division"] = fixed
+            note = (f"           经验值页的段位读成了 {shown}{seen}，按前一个参照点的总分 {anchor[0]} 加这局 RP {rp:+d} 是 "
+                    f"{ranks.rank_name(fields['rank_tier'], fixed)} {fields['rank_progress']}：段数读错了（同一个段位、差一段、"
+                    f"段内进度一样），改过来（编号 {match_id}）")
+        return fields, note, True
+
+    def _mark_checked(self, match_id, fields, when):
+        """记一行"段位核对"：这一局的段位核对过了（下一局可以拿它当参照点，见 rank_anchor）。"""
+        storage.save_readings(self.conn, match_id, SOURCE_RANK_CHECK, {"rank_division": fields["rank_division"]},
+                              f"{when:{STAMP}}")
+
     def _wait_for_name(self, match_id):
         """刚存下一局：还不知道玩家名的话，记下编号，认出名字后补上。"""
         self.saved.append(match_id)
@@ -595,11 +889,12 @@ class PostMatch:
         edited = set((row["edited"] or "").split(",")) if row else set()
         if row is None or edited.intersection(RANK_FIELDS) or any(row[k] != previous.get(k) for k in RANK_FIELDS):
             return
-        values = {k: reading[k] for k in RANK_FIELDS}
+        values = {k: reading[k] for k in RANK_FIELDS}  # 读到的（readings 表、self.xp 照这个记）
+        fields, note, checked = self._rank_fields(reading, self.xp_match_id, when)  # 写进这一局的：段数读错的改过来（G1）
         cur = self.conn.execute("UPDATE matches SET rank_tier=?, rank_division=?, rank_progress=? "
                                 "WHERE match_id=? AND rank_tier IS ? AND rank_division IS ? AND rank_progress IS ? "
                                 "AND COALESCE(edited, '')=?",
-                                [*(values[k] for k in RANK_FIELDS), self.xp_match_id,
+                                [*(fields[k] for k in RANK_FIELDS), self.xp_match_id,
                                  *(previous.get(k) for k in RANK_FIELDS), row["edited"] or ""])
         if not cur.rowcount:
             self.conn.rollback()
@@ -607,6 +902,8 @@ class PostMatch:
         try:
             # save_readings 一次提交段位和来源读数，异常时一起回滚。
             storage.save_readings(self.conn, self.xp_match_id, SOURCE_XP, values, f"{when:%Y-%m-%d %H:%M:%S}")
+            if checked:
+                self._mark_checked(self.xp_match_id, fields, when)
         except Exception:
             self.conn.rollback()
             raise
@@ -614,16 +911,19 @@ class PostMatch:
         self.xp = (merged, notes, path, old_when)
         self.last_xp = merged
         self.log(f"           经验值页：补上段位 {rank_text(merged)}（编号 {self.xp_match_id}）")
+        if note:
+            self.log(note)
 
     def _apply(self, reading):
         """把核对通过的经验值页补进这一局：段位、段内进度；RP、名次交给 settle 按优先级定。"""
-        storage.update_match(self.conn, self.match_id, {
-            "rank_tier": reading["rank_tier"],
-            "rank_division": reading["rank_division"],
-            "rank_progress": reading["rank_progress"],
-        })
+        fields, note, checked = self._rank_fields(reading, self.match_id, self.xp[3])  # 段数读错的改过来（G1）
+        storage.update_match(self.conn, self.match_id, fields)
+        if checked:
+            self._mark_checked(self.match_id, fields, self.xp[3])
         self.log(f"           经验值页：RP {signed(reading['rp_delta'])}，第 {reading['placement']} 名，"
                  f"段位 {rank_text(reading)} → 已补进编号 {self.match_id}")
+        if note:
+            self.log(note)
         self._save_xp(self.match_id)
         self._settle(self.match_id)
 
@@ -765,6 +1065,13 @@ class PostMatch:
         self.last_xp = reading
         storage.save_readings(self.conn, match_id, SOURCE_XP, {k: reading[k] for k in XP_FIELDS},
                               f"{when:%Y-%m-%d %H:%M:%S}")
+        note = None
+        if verified:  # 段数读错的改过来（G1）
+            fields, note, checked = self._rank_fields(reading, match_id, when)
+            if any(fields[k] != reading[k] for k in RANK_FIELDS):
+                storage.update_match(self.conn, match_id, fields)
+            if checked:
+                self._mark_checked(match_id, fields, when)
         if with_others:
             self._save_others(match_id)
         self._settle(match_id)
@@ -773,6 +1080,8 @@ class PostMatch:
         row = storage.get_match(self.conn, match_id)
         self.log(f"[{when:%H:%M:%S}] 记下一局（编号 {match_id}，只有经验值页）：第 {row['placement'] or '-'} 名，"
                  f"RP {signed(row['rp_delta'])}，段位 {rank_text(reading) if verified else '-'}")
+        if note:
+            self.log(note)
         for n in notes:
             self.log(f"           ⚠ {n}")
         return match_id

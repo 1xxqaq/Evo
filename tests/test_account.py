@@ -336,6 +336,10 @@ def panel_checks():
     out["登录了：头像、昵称、打码的邮箱、云备份、退出、注销；页面顶部说已登录"] = (
         "已登录：" in page and 'id="h-backup"' in page and 'id="av-open"' in page and "m***@qq.com" in page
         and 'id="logout-form"' in page and 'id="delete-open"' in page and 'value="测试玩家甲"' in page)
+    dialog = re.search(r'id="delete-dialog".*?</dialog>', page, re.S)
+    out["注销确认框：说清楚会删掉账户和备份、素材池里传的截图和数据、分享的启动项方案和赞踩（服务器注销时先删那两边）"] = (
+        dialog is not None and all(text in dialog.group(0) for text in (
+            "m***@qq.com）和所有电脑的备份", "你传到 Evo 素材池的截图和数据", "你分享的启动项方案，和你点过的赞、踩", "不能恢复")))
     home = client.get("/").get_data(as_text=True)
     out["侧边栏账户块：头像（昵称第一个字）和昵称"] = (
         re.search(r'class="avatar" data-avcolor="red" aria-hidden="true">测</span>', home) is not None

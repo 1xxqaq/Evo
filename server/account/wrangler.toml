@@ -33,6 +33,30 @@ bucket_name = "evo-sync"
 name = "EMAIL"
 allowed_sender_addresses = ["noreply@evotracker.cn"]
 
+# 第二条发信通道：腾讯云邮件推送（Cloudflare 回"今天的额度用完了"时才用，2026-12-03 用户定的，见 worker.js"腾讯云邮件推送"）。
+# 发件地址用子域名 mail.evotracker.cn（只发信、不建 A 记录，腾讯云说这样不用备案）。TENCENT_SES_TEMPLATE 是控制台里审核通过的
+# 模板编号（模板内容见 tencent_template.html），还是 0 就当没有这条通道。密钥不写在这里：用户自己
+#   wrangler secret put TENCENT_SECRET_ID
+#   wrangler secret put TENCENT_SECRET_KEY
+[vars]
+TENCENT_SES_REGION = "ap-hongkong"  # 用户在腾讯云香港地域开通的（12-03；广州地域里没有）
+TENCENT_SES_FROM = "Evo <noreply@mail.evotracker.cn>"
+TENCENT_SES_TEMPLATE = "239358"  # 12-03 审核通过；用户用 tencent_check.mjs 真发过一封，QQ 邮箱收到了
+
+# 素材池（server/pool，Worker evo-pool）：注销时调它的 AccountHooks.deleteAccount(账户编号)，把这个账户贡献的素材一起删（2026-12-02）。
+# evo-pool 没部署之前部署这里会报找不到 evo-pool：先部署 evo-pool（急着修别的、素材池又还没上线时，先把下面四行注释掉）
+[[services]]
+binding = "POOL"
+service = "evo-pool"
+entrypoint = "AccountHooks"
+
+# 方案分享（server/community，Worker evo-community，12-03 部署）：注销时调它的 AccountHooks.deleteAccount，分享的启动项方案和赞踩一起删（2026-12-03）。
+# evo-community 不在线上时部署这里会报找不到它（要临时去掉就把下面四行注释掉，但那样注销就不删方案了）
+[[services]]
+binding = "COMMUNITY"
+service = "evo-community"
+entrypoint = "AccountHooks"
+
 # 限速（只在 Cloudflare 那边按 IP 短时间计数，不存 IP）：发验证码一分钟 5 次、登录一分钟 20 次、其余接口一分钟 60 次
 [[ratelimits]]
 name = "CODE_LIMITER"

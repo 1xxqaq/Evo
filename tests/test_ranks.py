@@ -3,6 +3,7 @@
 - 配置：8 个段位从低到高；分界线从低到高不重复；和实测（钻石每段 1000、大师 16,000、钻石入场费 65）、
   EA 帮助页 Split 2 重置表（白金 III 9250、白金 II 10000、白金 I 11000，白银 / 黄金 / 白金 IV 含 +250 保护）对得上
 - 换算：这一段的起点 + 段内进度；大师不分段；读不全返回空
+- 段数读错（2026-12-02）：读到的和推出来的同一个段位、差一段、段内进度一样才算读错（ranks.misread_division）
 - 经验值页"下一段位"：钻石 I → 钻石 II；大师 → 钻石 I；Apex 猎杀者 → 大师（不分段，不再推成"大师 I"）
 - 段位卡片只显示"钻石 I · 50 排位点数"，没有分母、进度条、"距下一段还差"（2026-10-17 用户决定）；大师不写段数；
   大厅读数比最后一局新时用大厅的（2026-10-18 用户决定：总分以大厅为准）
@@ -63,6 +64,18 @@ def score_checks():
             for s, name in ranks.boundaries() if s < 16000),
         "反过来换算：大师以上（不分段）、负数返回空": ranks.rank_at(16000) is None and ranks.rank_at(17500) is None
         and ranks.rank_at(-1) is None and ranks.rank_at(15999) == ("钻石", "I", 999),
+        "挨着的段：白银 III → II、IV；白银 I 只有 II；大师、读不全的没有": sorted(ranks.neighbor_divisions("白银", "III")) == ["II", "IV"]
+        and ranks.neighbor_divisions("白银", "I") == ["II"] and ranks.neighbor_divisions("大师", None) == []
+        and ranks.neighbor_divisions("白银", None) == [],
+        "段数读错（2026-12-01 日志 SYWKJG）：读到白银 IV 44、推出来 3544 = 白银 III 44 → 改成 III":
+            ranks.misread_division("白银", "IV", 44, 3544) == "III",
+        "段数读错：对得上、段内进度不一样、差两段、跨了段位、大师的都不改":
+            ranks.misread_division("白银", "III", 44, 3544) is None
+            and ranks.misread_division("白银", "IV", 405, 3925) is None
+            and ranks.misread_division("白银", "IV", 44, 4044) is None
+            and ranks.misread_division("黄金", "IV", 44, 3544) is None
+            and ranks.misread_division("大师", None, 100, 16100) is None
+            and ranks.misread_division("白银", "IV", None, 3544) is None,
     }
 
 

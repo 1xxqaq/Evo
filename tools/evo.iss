@@ -75,6 +75,9 @@ chs.ConfirmUninstall=确定要卸载 Evo Tracker 吗？
 Name: "desktopicon"; Description: "在桌面创建快捷方式"; Flags: unchecked
 #else
 Name: "desktopicon"; Description: "在桌面创建快捷方式"
+; 2026-12-02 用户定的：默认勾上（约一半玩家没开开机自启，忘了先打开 Evo 就漏记）。写注册表见 [Code] 的 ApplyAutostart；
+; 重新安装时勾不勾照现在实际的样子（InitAutostartTask），不按上次装的时候勾的
+Name: "autostart"; Description: "开机时自动启动 Evo（在后台等 Apex 开启，自动记录战绩）"
 #endif
 
 #ifndef REGISTER_ONLY
@@ -253,6 +256,60 @@ begin
     RegDeleteValue(HKCU, ApprovedKey, RunName);
   end;
 end;
+
+#ifndef REGISTER_ONLY
+{ ---------- 安装时的"开机时自动启动 Evo"（2026-12-02）：写法和 code/autostart.py 一样 ---------- }
+
+{ 开机会不会打开这个程序文件夹里的 Evo：启动项指向它，而且没在任务管理器的"启动应用"里关掉（第一个字节单数 = 关掉了） }
+function AutostartOn(const AppDir: String): Boolean;
+var
+  Cmd: String;
+  Flag: AnsiString;
+begin
+  Result := RegQueryStringValue(HKCU, RunKey, RunName, Cmd) and
+    (Pos(Lowercase(AddBackslash(AppDir) + 'evo.exe'), Lowercase(Cmd)) > 0);
+  if Result and RegQueryBinaryValue(HKCU, ApprovedKey, RunName, Flag) and (Length(Flag) > 0) then
+    Result := (Ord(Flag[1]) mod 2) = 0;
+end;
+
+var
+  AutostartTaskReady: Boolean;
+
+{ 重新安装（装过、"应用和功能"里有登记）时，勾选框照现在实际的样子：玩家在 Evo 里关掉过就不勾，免得重装又给打开。
+  只在第一次看到这一页时设，玩家自己改了勾、退回去再进来不覆盖。静默安装时 Inno 也会走到这里（实测），
+  那时不改，照命令行的 /TASKS、/MERGETASKS }
+procedure CurPageChanged(CurPageID: Integer);
+begin
+  if (CurPageID = wpSelectTasks) and not WizardSilent() and not AutostartTaskReady then begin
+    AutostartTaskReady := True;
+    if RegKeyExists(HKCU, UninstallKey) then begin
+      if AutostartOn(WizardDirValue) then
+        WizardSelectTasks('autostart')
+      else
+        WizardSelectTasks('!autostart');
+    end;
+  end;
+end;
+
+{ 勾了：开机打开这个 Evo（指向别处的 Evo 的启动项换成这个，和 Evo 设置页的开关一样）；没勾：只去掉指向这个程序文件夹的 }
+procedure ApplyAutostart();
+begin
+  if WizardIsTaskSelected('autostart') then begin
+    Log('开机自启：勾了，写启动项');
+    RegWriteStringValue(HKCU, RunKey, RunName, '"' + AddBackslash(ExpandConstant('{app}')) + 'Evo.exe" --background');
+    RegDeleteValue(HKCU, ApprovedKey, RunName);  { 以前在任务管理器里关掉过：这次勾了，就是要它开机启动 }
+  end else begin
+    Log('开机自启：没勾，去掉指向这个程序文件夹的启动项');
+    RemoveAutostart();
+  end;
+end;
+
+procedure CurStepChanged(CurStep: TSetupStep);
+begin
+  if CurStep = ssPostInstall then
+    ApplyAutostart();
+end;
+#endif
 
 procedure RemoveData();
 var

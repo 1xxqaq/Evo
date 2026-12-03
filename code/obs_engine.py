@@ -12,8 +12,8 @@ A 卡、驱动版本、5060 都踩过坑）。精简版是 tools/obs_lite.py 做
   Windows 10 上窗口采集有黄框（recorder.window_capture_has_border），直接用显示器采集；窗口采集抓不到画面时也换成显示器采集。
   OBS 在显卡上缩放，显示器采集也能缩成 1080p（Evo 自己的桌面复制不能缩放）。
   注意：OBS 找窗口时会对各个窗口的进程打开一个只能查程序名的句柄（任务管理器也这样，不读内存）；Evo 自己的 ffmpeg 录法是绕开这一步的
-- 编码器：先探一遍这台电脑上的 OBS 能用哪些（启动一次、读它日志里的 Available Encoders，每次运行记录程序探一次），
-  按 config/recording.json 的 obs_encoders 挑。不能先写一个 OBS 用不了的编码器：它启动时会弹"缺少编码器"的窗
+- 编码器：先探一遍这台电脑上的 OBS 能用哪些（启动一次、读它日志里的 Available Encoders，每次运行记录程序探一次；
+  N 卡插件的检测超时这类靠不住的结果不记住、开录时再探，见 unsure），按 config/recording.json 的 obs_encoders 挑。不能先写一个 OBS 用不了的编码器：它启动时会弹"缺少编码器"的窗
 - 声音：只录 Apex（应用音频采集）/ 电脑上所有的声音（桌面音频），麦克风另开；开了麦克风时第 1 条音轨是混好的，原声各一条
   （麦克风音量在 OBS 里是整个源的音量：混音和麦克风那条都跟着变，Evo 自己录时只改混音里的）
 - 录完：沿用 obs_control.ObsRecording（停下、原样转成 MP4 放进保存位置、写 .json；对局中被停了照常收那段）
@@ -68,6 +68,12 @@ NVENC_COMPILED = "13.0"
 # no_supported_devices、nvenc_lib；测试程序崩了、启动不了另有一句）
 NVENC_TEST_FAILED = re.compile(r"\[NVENC\] Test process failed: (\S+)")
 NVENC_TEST_OTHER = {"NVENC test subprocess crashed": "test_crashed", "Failed to launch the NVENC test process": "test_not_started"}
+# N 卡插件探显卡失败、但没给出确定原因的几种（原因 → 日志里怎么说）。OBS 33.0.1 的 obs-nvenc-test.exe 写死只等 2.5 秒
+# （main 里 f.wait_for(2.5s)），超时直接退出、不写原因，OBS 记"unknown"。2026-12-02 反馈版 #71：记录程序在 Apex 刚启动那几秒探，
+# 显卡正忙，2.8 秒超时，只探出 x264；结果被记了一整场，后面十几局一局都没录（同一台电脑关了游戏再探 0.25 秒就过了）
+UNSURE_NVENC = {"unknown": "检测程序超时了，OBS 只等 2.5 秒，多半是游戏刚启动、显卡正忙",
+                "test_crashed": "检测程序崩了", "test_not_started": "检测程序没启动起来"}
+PROBE_TRIES = 3  # 探的结果靠不住（unsure）时不记住、要用时再探；一次记录里最多探这么多次，之后照最后一次的记住
 # 内置 OBS 不联网：启动时把代理设成本机一个没人听的端口（OBS 联网用的 libcurl 认这几个环境变量），它自己的更新检查
 # （rtmp-services 的推流平台列表、win-capture 的游戏采集兼容名单，2026-11-30 实测会连 OBS 官网）一下就失败，录像用不着网
 NO_NETWORK_PROXY = "http://127.0.0.1:9"
@@ -194,15 +200,43 @@ def nvenc_driver_needed(log_text):
     return NVENC_MIN_DRIVER.get(m.group(1) if m else NVENC_COMPILED, "新版")
 
 
+def nvenc_note(reason):
+    """N 卡插件探显卡失败的原因，写进 evo.log 的样子（"N 卡插件：unknown，检测程序超时了……"）；没有原因返回 ""。"""
+    if not reason:
+        return ""
+    return f"N 卡插件：{reason}" + (f"，{UNSURE_NVENC[reason]}" if reason in UNSURE_NVENC else "")
+
+
+def unsure(result):
+    """探的结果靠不住：没探出显卡硬件编码器，而且是 OBS 没启动好、或者 N 卡插件的检测程序超时 / 崩了 / 没启动起来
+    （UNSURE_NVENC）。驱动太旧（outdated_driver）、没有 N 卡（no_devices）这些是确定的，不算。"""
+    if any(family(e) for e in result["encoders"]):
+        return False
+    return not result["started"] or result.get("nvenc") in UNSURE_NVENC
+
+
+def no_encoder_text(result):
+    """开录时挑不出显卡硬件编码器：日志"录像：录不了（…）"括号里写的。写上 N 卡插件的原因，结果靠不住、下一局还会再探时说一句
+    （2026-12-02 反馈版 #71：以前只写"没有能用的显卡硬件编码器"，看不出是 N 卡检测超时）。"""
+    head = (f"NVIDIA 显卡驱动太旧，内置 OBS 要 {result['driver']} 以上" if result.get("driver")
+            else "这台电脑上没有能用的显卡硬件编码器")
+    note = nvenc_note(result.get("nvenc"))
+    text = f"{head}（内置 OBS 找到的：{', '.join(result['encoders']) or '一个都没有'}" + (f"；{note}" if note else "") + "）"
+    return text + ("，下一局开局时再探一次" if result.get("retry") else "")
+
+
 _probe_lock = threading.Lock()
-_probed = {}  # OBS 的文件夹 → 探的结果（每次运行记录程序探一次；设置页"重新检测"时 fresh=True 再探）
+_probed = {}  # OBS 的文件夹 → 探的结果（每次运行记录程序探一次；结果靠不住时不记，见 unsure；设置页"重新检测"时 fresh=True 再探）
+_probe_tries = {}  # OBS 的文件夹 → 这次运行已经探了几次（结果靠不住时要用再探，最多 PROBE_TRIES 次）
 
 
 def probe(obs_dir, log=print, timeout=PROBE_SECONDS, fresh=False):
     """这台电脑上的内置 OBS 能用哪些视频编码器：用一份只有 x264（一定有）的设置隐藏启动一次，读它日志里列的，关掉。
     返回 {"encoders": [...], "driver": N 卡驱动太旧时要的版本或 None, "started": OBS 启动好了没有,
-    "nvenc": N 卡插件探显卡失败的原因或 None（nvenc_failure，写进 evo.log 帮着排查）}。
-    记录程序开始时（看到 Apex 启动）在后台先探（warm_up），开局时就不用等。"""
+    "nvenc": N 卡插件探显卡失败的原因或 None（nvenc_failure，写进 evo.log 帮着排查）,
+    "retry": 结果靠不住、没记住，下次要用时会再探}。
+    记录程序在后台先探（warm_up，第一次认出大厅时），开局时就不用等。每次运行只探一次、结果记住；但结果靠不住时
+    （unsure：N 卡插件的检测程序超时……，2026-12-02 反馈版 #71）不记住，开录时再探，一次运行最多探 PROBE_TRIES 次。"""
     key = str(Path(obs_dir).resolve())
     with _probe_lock:
         if key in _probed and not fresh:
@@ -230,10 +264,23 @@ def probe(obs_dir, log=print, timeout=PROBE_SECONDS, fresh=False):
             finally:
                 quit_obs(proc)
         result = {"encoders": found, "driver": nvenc_driver_needed(text), "started": "Startup complete" in text,
-                  "nvenc": nvenc_failure(text)}
+                  "nvenc": nvenc_failure(text), "retry": False}
         if not found:
             log("录像：没探出内置 OBS 能用的编码器" + ("（OBS 没启动好）" if not result["started"] else ""))
-        _probed[key] = result
+        if fresh:  # 设置页"重新检测"：每次都重新探，结果它自己写日志（panel_recordings.check_log_text）
+            _probed[key] = result
+            return result
+        tries = _probe_tries[key] = _probe_tries.get(key, 0) + 1
+        hardware = [e for e in found if family(e)]
+        if unsure(result):
+            result["retry"] = tries < PROBE_TRIES
+            why = nvenc_note(result["nvenc"]) or "OBS 没启动好"
+            log(f"录像：这次没探出显卡硬件编码器（{why}），" + (
+                "开局时再探一次" if result["retry"] else f"已经探了 {tries} 次，这次记录先当作没有"))
+        elif tries > 1 and hardware:
+            log(f"录像：又探了一次编码器（第 {tries} 次），这次探到了显卡硬件编码器：{', '.join(hardware)}")
+        if not result["retry"]:
+            _probed[key] = result
         return result
 
 
@@ -243,7 +290,7 @@ def available_encoders(obs_dir, log=print, timeout=PROBE_SECONDS, fresh=False):
 
 
 def warm_up(log=print):
-    """记录程序开始时在后台探编码器（找不到内置 OBS 就什么都不做）。"""
+    """记录程序在后台先探编码器（第一次认出大厅、或开始记录一阵以后，见 match_recording；找不到内置 OBS 就什么都不做）。"""
     obs_dir = find_dir()
     if obs_dir is not None:
         probe(obs_dir, log=log)
@@ -843,11 +890,10 @@ class EmbeddedRecording(obs_control.ObsRecording):
         if self.obs_dir is None:
             raise recorder.RecordingUnavailable("找不到内置的 OBS（Evo\\obs）：重新安装 Evo 试试")
         opts = self.options
-        available = available_encoders(self.obs_dir, log=self.log)
-        codec, encoder = pick_encoder(self.rules, opts.codec, available)
+        found = probe(self.obs_dir, log=self.log)  # 后台探过、结果靠得住就直接用；靠不住（检测超时……）这时再探一次
+        codec, encoder = pick_encoder(self.rules, opts.codec, found["encoders"])
         if encoder is None:
-            raise recorder.RecordingUnavailable(
-                "这台电脑上没有能用的显卡硬件编码器（内置 OBS 找到的：" + (", ".join(available) or "一个都没有") + "）")
+            raise recorder.RecordingUnavailable(no_encoder_text(found))
         if codec != opts.codec:
             self.log(f"录像：这台电脑编不了 {opts.codec}，改用 {codec}")
             opts.codec = codec

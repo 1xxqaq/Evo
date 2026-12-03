@@ -1,0 +1,85 @@
+{# 设置页右边一列的「收支公示」（2026-12-02 用户要的；数据见 finance_data.py）：卡片上绿字收入、红字支出，点开弹窗看明细
+   （类型、名称、金额、备注，用户定的四列）。颜色之外还写着"收入""支出"和 + / −，不只靠颜色区分。
+   打开设置页时先渲染 finance 是 None（"正在读取…"），页面上的脚本再取 /settings/finance（直接渲染这个文件），
+   按 id 换掉带 data-finance 的几块（settings.html 的脚本）。state：
+   - ready：有数（这次读到的，或者存着的；这次没读到、开关关着时下面一行小字说明）
+   - off：开关关着、也没存着的：点"读取"才联网（?load=1）
+   - error：没读到、也没存着的：写原因，"重试"
+   - missing：线上没有这个文件（开发者还没公示或撤下了）：整张卡片藏起来 #}
+{%- set f = finance -%}
+<div class="finance-slot" id="finance-card" data-finance
+     {%- if not f %} aria-busy="true"{% elif f.state == "missing" %} data-finance-missing{% endif %}>
+  {%- if not f %}
+  <p class="finance-hint">正在读取…</p>
+  {%- elif f.state == "ready" %}
+  <button type="button" class="finance-open" data-finance-open aria-haspopup="dialog">
+    {# 水池（2026-12-02 用户选的：水位表示结余）：水位 = 结余占收入的比例，画在字的后面，鼠标划过起波纹（finance_water.js）。
+       支出比收入多（data-deficit）：没有水，卡片底部一条红色的波浪线（用户要的）。
+       只是装饰：读屏软件念下面那句结余 #}
+    <canvas class="finance-water" data-level="{{ f.level }}"{% if f.deficit %} data-deficit="1"{% endif %} aria-hidden="true"></canvas>
+    <span class="sr-only">结余 {{ f.balance }}{% if f.share is not none %}，占收入的 {{ f.share }}%{% else %}，支出比收入多{% endif %}。</span>
+    <span class="finance-row">
+      <span class="finance-label">收入</span>
+      <span class="num finance-amount finance-in">+{{ f.income }}</span>
+    </span>
+    <span class="finance-row">
+      <span class="finance-label">支出</span>
+      <span class="num finance-amount finance-out">−{{ f.expense }}</span>
+    </span>
+    <span class="finance-more">
+      <span>{% if f.updated %}截至 <span class="num">{{ f.updated }}</span>{% else %}{{ f["items"]|length }} 笔{% endif %}</span>
+      <span class="finance-go">查看明细<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg></span>
+    </span>
+  </button>
+  {%- if f.error or f.off %}
+  <p class="finance-hint">
+    {%- if f.error %}这次没读到（{{ f.error }}），显示的是 {{ f.fetched }} 读到的。{% else %}自动检查新版本关着，显示的是 {{ f.fetched }} 读到的。{% endif %}
+    <button type="button" class="btn-text finance-load" data-finance-load>{% if f.error %}重试{% else %}读取最新{% endif %}</button>
+  </p>
+  {%- endif %}
+  {%- elif f.state == "off" %}
+  <p class="finance-hint">自动检查新版本关着，点一下才联网读取。</p>
+  <button type="button" class="btn finance-load-btn" data-finance-load>读取收支</button>
+  {%- else %}
+  <p class="finance-hint finance-error">没有读到（{{ f.error }}）。</p>
+  <button type="button" class="btn finance-load-btn" data-finance-load>重试</button>
+  {%- endif %}
+</div>
+{%- if f and f.state == "ready" %}
+<dialog class="dialog finance-dialog" id="finance-dialog" data-finance aria-labelledby="h-finance-dialog">
+  <div class="support-body">
+    <div class="finance-head">
+      <h2 id="h-finance-dialog" tabindex="-1">收支公示</h2>
+      {% if f.updated %}<span class="finance-date">截至 <span class="num">{{ f.updated }}</span></span>{% endif %}
+    </div>
+    <div class="finance-sum">
+      <div><span class="finance-label">收入</span><span class="num finance-amount finance-in">+{{ f.income }}</span></div>
+      <div><span class="finance-label">支出</span><span class="num finance-amount finance-out">−{{ f.expense }}</span></div>
+    </div>
+    {%- if f["items"] %}
+    <div class="finance-table-wrap" tabindex="0" aria-label="收支明细">
+      <table class="finance-table">
+        <thead><tr><th scope="col">类型</th><th scope="col">名称</th><th scope="col" class="right">金额</th><th scope="col">备注</th></tr></thead>
+        <tbody>
+          {%- for item in f["items"] %}
+          <tr>
+            <td><span class="finance-kind finance-kind-{{ item.kind }}">{{ item.kind_text }}</span></td>
+            <td>{{ item.name }}</td>
+            <td class="right num {{ 'finance-in' if item.kind == 'in' else 'finance-out' }}">{{ '+' if item.kind == 'in' else '−' }}{{ item.amount }}</td>
+            <td class="finance-note">{{ item.note }}</td>
+          </tr>
+          {%- endfor %}
+        </tbody>
+      </table>
+    </div>
+    {%- else %}
+    <p class="support-text finance-hint">还没有明细。</p>
+    {%- endif %}
+    <div class="dialog-actions">
+      <button type="button" class="btn" data-finance-close>关闭</button>
+    </div>
+  </div>
+</dialog>
+{%- else %}
+<template id="finance-dialog" data-finance></template>
+{%- endif %}

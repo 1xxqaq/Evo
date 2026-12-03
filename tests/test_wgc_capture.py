@@ -1,12 +1,17 @@
-"""只抓 Apex 的窗口（wgc_capture.py，2026-11-30）：什么时候只抓窗口、什么时候退回截整个屏幕，日志里写清楚。
+"""截屏方式（wgc_capture.py）：默认截整个屏幕，设置页可以改成只抓 Apex 的窗口；什么时候退回截整个屏幕，日志里写清楚。
 
+- 截屏方式（2026-12-02）：没选过是截整个屏幕（不去找窗口、不建只抓窗口）；选了只抓窗口才只抓；记录中途改了，
+  几秒内换过去（两个方向都写日志）；Windows 10 上选了只抓窗口照旧截整个屏幕；读设置出错照旧
+- 设置页"截屏方式"下拉框：默认截整个屏幕，能存、改了就存；Windows 10 上只抓窗口那一项是灰的、硬存也不存
 - 能不能只抓窗口：Windows 10（版本号 20348 以前）关不掉黄框，不用；太旧的 Windows 抓不了窗口
 - 窗口模式时只要画游戏的那一块（去掉标题栏、边框），全屏、无边框窗口时是整张
-- GameCamera：找到窗口就只抓窗口（截整个屏幕的那个关掉）；没找到先截整个屏幕，过几秒再找，窗口出来了换过去；
+- 选了只抓窗口时（2026-11-30 起的做法）GameCamera：找到窗口就只抓窗口（截整个屏幕的那个关掉）；没找到先截整个屏幕，过几秒再找，窗口出来了换过去；
   窗口没了、出错了退回截整个屏幕（出错 3 次不再用）；Apex 一直在前台却 20 秒没有像样的画面（独占全屏？）不再用，
   切出去、最小化时不算；"本次记录"一行写用了哪几种
 - 记录程序很久没看到游戏（NoGameWatch）：对局中 3 分钟没认出自己的界面和任何画面、Apex 在前台 → 写一行、重建截屏对象；
-  这中间 dxcam 访问丢失过 → 要求新开记录程序；切出去、不在对局中时不管，每段只做一次
+  这中间 dxcam 访问丢失过 → 要求新开记录程序；切出去、不在对局中时不管，每段只做一次；
+  Evo 自己卡住（两张隔了 5 秒以上）的时间最多算 5 秒（2026-12-02 日志 EU8PH6），一直很慢时照样会重建
+- 处理一张画面特别慢（SlowFrames）：超过 10 秒写一行慢在哪几步、CPU 用了多少；每 5 分钟的「占用」写这一段最慢的一张
 - dxcam 自己恢复截屏的说明也写进日志，访问丢失单独数
 - 真的抓一个小窗口：尺寸是窗口里面的大小（不含标题栏），颜色对（Windows 10 上跳过）
 
@@ -21,13 +26,17 @@ import time
 from datetime import datetime
 from unittest import mock
 
-from fake_game import report  # 要在项目代码之前导入（设置临时数据文件夹）
+from fake_game import _TEMP, report  # 要在项目代码之前导入（设置临时数据文件夹）
 
 import numpy as np  # noqa: E402
 import cv2  # noqa: E402
 
+import app_settings  # noqa: E402
 import capture  # noqa: E402
 import live_collect  # noqa: E402
+import panel_app  # noqa: E402
+import recorder  # noqa: E402
+import storage  # noqa: E402
 import wgc_capture  # noqa: E402
 
 GOOD = np.full((90, 160, 3), 120, np.uint8)
@@ -75,8 +84,9 @@ class FakeScreen:
         self.released = True
 
 
-def make(window, build=26200, frames=None, front=lambda: True, screen_error=None):
-    """建一个用假东西的 GameCamera。window：list，window[0] 是现在 Apex 的窗口句柄（None = 没有）。"""
+def make(window, build=26200, frames=None, front=lambda: True, screen_error=None, prefer=wgc_capture.WINDOW):
+    """建一个用假东西的 GameCamera。window：list，window[0] 是现在 Apex 的窗口句柄（None = 没有）。
+    prefer：设置页的截屏方式（字符串，或者每次问都调用一下的函数；None = 真的读设置）。"""
     logs, clock, screens = [], Clock(), []
 
     def open_screen(log, restart):
@@ -85,8 +95,10 @@ def make(window, build=26200, frames=None, front=lambda: True, screen_error=None
         screens.append((FakeScreen(), restart))
         return screens[-1][0], {"截法": "dxcam"}
 
-    cam = wgc_capture.GameCamera(logs.append, find_window=lambda: window[0], in_front=front, clock=clock, build=build,
-                                 open_window=lambda hwnd: FakeWindowCamera(hwnd, frames), open_screen=open_screen)
+    ask = prefer if prefer is None or callable(prefer) else (lambda: prefer)
+    cam = wgc_capture.GameCamera(logs.append, prefer=ask, find_window=lambda: window[0], in_front=front, clock=clock,
+                                 build=build, open_window=lambda hwnd: FakeWindowCamera(hwnd, frames),
+                                 open_screen=open_screen)
     return cam, logs, clock, screens
 
 
@@ -114,6 +126,136 @@ def rules_checks():
     out["读不到客户区（最小化等）：整张"] = wgc_capture.client_box((0, 0, 800, 600), None, (800, 600)) == (0, 0, 800, 600)
     out["客户区比抓到的画面还大（窗口正在变大小）：不越界"] = wgc_capture.client_box(
         (0, 0, 1000, 700), (0, 30, 1280, 750), (1000, 700)) == (0, 30, 1000, 670)
+    return out
+
+
+def choice_checks():
+    """设置页的截屏方式：默认截整个屏幕；选了只抓窗口才只抓；记录中途改了几秒内换过去。"""
+    out = {}
+    default = wgc_capture.choice()
+    app_settings.set_value(wgc_capture.SETTING_KEY, "window")
+    picked = wgc_capture.choice()
+    app_settings.set_value(wgc_capture.SETTING_KEY, "乱写的")
+    bogus = wgc_capture.choice()
+    app_settings.set_value(wgc_capture.SETTING_KEY, wgc_capture.SCREEN)
+    out[f"设置：没选过是截整个屏幕，选了只抓窗口是只抓窗口，不认识的当截整个屏幕（{default}、{picked}、{bogus}）"] = (
+        default == bogus == "screen" and picked == "window")
+
+    window = [111]
+    opened = len(FakeWindowCamera.opened)
+    cam, logs, clock, screens = make(window, prefer=None)  # 真的读设置（上面改回了截整个屏幕）
+    tick(cam, clock, seconds=6, times=3)
+    out[f"默认截整个屏幕：Apex 的窗口在也不去只抓，日志写着（{logs}）"] = (
+        cam.method == "dxcam" and len(FakeWindowCamera.opened) == opened and len(screens) == 1
+        and screens[0][1] is True and logs == ["截屏：截整个主显示器（dxcam；设置页的截屏方式是\"截整个屏幕\"）"])
+
+    try:
+        make([111], screen_error=capture.NeedRestart("测试：刚设成节能"), prefer="screen")
+        restarted = False
+    except capture.NeedRestart:
+        restarted = True
+    out["截整个屏幕时 dxcam 要新开记录程序（刚设成「节能」）：照旧抛出 NeedRestart"] = restarted
+
+    want = ["screen"]
+    cam, logs, clock, screens = make(window, prefer=lambda: want[0])
+    want[0] = "window"
+    tick(cam, clock, times=10)  # 3 秒：还没到看设置的时候
+    still = cam.method
+    tick(cam, clock, times=10)
+    out[f"记录中途改成只抓窗口：5 秒内换过去，截整个屏幕的关掉（{logs[1:]}）"] = (
+        still == "dxcam" and cam.method == "wgc" and screens[0][0].released
+        and logs[1] == "截屏：设置页改成了\"只抓 Apex 的窗口\"" and "截屏：只抓 Apex 的窗口（Windows Graphics Capture" in logs[2])
+    want[0] = "screen"
+    tick(cam, clock, seconds=6)
+    out[f"又改回截整个屏幕：换回去，只抓窗口的关掉（{logs[-1]}）"] = (
+        cam.method == "dxcam" and FakeWindowCamera.opened[-1].released
+        and logs[-1] == "截屏：设置页改成了\"截整个屏幕\"，换成截整个主显示器（dxcam）")
+    out[f"\"本次记录\"写用了哪几种（{cam.summary()}）"] = cam.summary() == "截屏用了 只抓 Apex 的窗口、dxcam"
+
+    window = [None]
+    want = ["screen"]
+    cam, logs, clock, screens = make(window, prefer=lambda: want[0])
+    want[0] = "window"
+    tick(cam, clock, seconds=6)
+    no_window = cam.method
+    window[0] = 222
+    tick(cam, clock, seconds=6)
+    out[f"改成只抓窗口时还没有 Apex 的窗口：先照旧截整个屏幕，窗口出来了换过去（{logs[1:]}）"] = (
+        no_window == "dxcam" and "还没找到 Apex 的窗口" in logs[2] and cam.method == "wgc" and cam.hwnd == 222)
+
+    want = ["screen"]
+    cam, logs, clock, screens = make([111], build=19045, prefer=lambda: want[0])
+    want[0] = "window"
+    tick(cam, clock, seconds=6)
+    tick(cam, clock, seconds=6)
+    out[f"Windows 10 上改成只抓窗口：照旧截整个屏幕，说一次为什么（{logs[1:]}）"] = (
+        cam.method == "dxcam" and len(logs) == 2 and "黄框" in logs[1] and "照旧截整个主显示器" in logs[1])
+
+    want = ["window"]
+    cam, logs, clock, screens = make([111], frames=["error"], prefer=lambda: want[0])
+    tick(cam, clock, seconds=6, times=3)  # 出错 3 次：这次记录不再用
+    blocked = cam.blocked is not None
+    want[0] = "screen"
+    tick(cam, clock, seconds=6)
+    want[0] = "window"
+    opened = len(FakeWindowCamera.opened)
+    tick(cam, clock, seconds=6)
+    out["只抓窗口出错太多次不再用以后，玩家在设置页重新选了只抓窗口：再试一次"] = (
+        blocked and len(FakeWindowCamera.opened) == opened + 1)
+
+    def broken():
+        raise OSError("测试：设置文件读不了")
+
+    cam, logs, clock, screens = make([111], prefer=broken)
+    tick(cam, clock, seconds=6)
+    out["读设置出错：当作截整个屏幕，之后读不了也照旧，不报错"] = cam.method == "dxcam"
+
+    cam, logs, clock, screens = make([111], prefer="screen")
+    opened = len(FakeWindowCamera.opened)
+    cam.reset("对局中很久没看到游戏")
+    out[f"截整个屏幕时重建：只重建截整个屏幕的，不去只抓窗口（{logs[-1]}）"] = (
+        cam.method == "dxcam" and len(screens) == 2 and screens[0][0].released and screens[1][1] is False
+        and len(FakeWindowCamera.opened) == opened and "对局中很久没看到游戏，重新建截屏对象" in logs[-1])
+    return out
+
+
+def panel_checks():
+    """设置页"识别"一栏的"截屏方式"下拉框。"""
+    out = {}
+    panel_app.app.config["DB"] = str(_TEMP / "panel.db")
+    storage.connect(panel_app.app.config["DB"]).close()
+    client, token = panel_app.app.test_client(), panel_app.app.config["TOKEN"]
+    page = client.get("/settings").get_data(as_text=True)
+    out["设置页：有\"截屏方式\"下拉框，默认截整个屏幕（推荐），改了就存"] = (
+        'for="capture-select"' in page and '<option value="screen" selected>截整个屏幕（推荐）</option>' in page
+        and 'id="capture-form" data-autosave' in page and 'id="capture-status"' in page)
+    saved = client.post("/settings/capture-method", data={"token": token, "method": "window"}, follow_redirects=True)
+    out["选只抓窗口保存：记进设置，页面上选中，顶部提示"] = (
+        app_settings.get(wgc_capture.SETTING_KEY) == "window" and wgc_capture.choice() == "window"
+        and '<option value="window" selected>只抓 Apex 的窗口</option>' in saved.get_data(as_text=True)
+        and "截屏方式已改成&#34;只抓 Apex 的窗口&#34;" in saved.get_data(as_text=True))
+    quick = client.post("/settings/capture-method", data={"token": token, "method": "screen"},
+                        headers={"X-Evo-Fetch": "1"})
+    out["改了就存（X-Evo-Fetch）：回 JSON、不跳页面"] = (
+        quick.status_code == 200 and quick.get_json() == {"ok": True, "text": "已保存：正在记录的话，几秒内就换过去", "reload": False}
+        and wgc_capture.choice() == "screen")
+    out["不认识的值：拒绝"] = client.post("/settings/capture-method", data={"token": token, "method": "gdi"}).status_code == 400
+    out["没带口令：拒绝"] = client.post("/settings/capture-method", data={"method": "window"}).status_code != 302
+
+    old = recorder.window_capture_has_border
+    recorder.window_capture_has_border = lambda build=None: True  # 当作 Windows 10
+    app_settings.set_value(wgc_capture.SETTING_KEY, "window")  # 数据文件夹从 Windows 11 的电脑上搬过来的
+    try:
+        win10 = client.get("/settings").get_data(as_text=True)
+        app_settings.set_value(wgc_capture.SETTING_KEY, "screen")
+        refused = client.post("/settings/capture-method", data={"token": token, "method": "window"},
+                              headers={"X-Evo-Fetch": "1"})
+    finally:
+        recorder.window_capture_has_border = old
+    out["Windows 10：只抓窗口那一项是灰的、写着用不了，设置里存着只抓窗口也显示截整个屏幕；硬要存也不存"] = (
+        '<option value="window" disabled>只抓 Apex 的窗口（Windows 10 上用不了）</option>' in win10
+        and '<option value="screen" selected>' in win10
+        and refused.status_code == 400 and "黄框" in refused.get_json()["text"] and wgc_capture.choice() == "screen")
     return out
 
 
@@ -241,6 +383,70 @@ def no_game_checks():
     watch.update(True, False, 0, t0)
     got = [watch.update(False, False, s, t0) for s in range(1, 400)]
     out["不在对局中（大厅里逛商店等）：不管"] = not any(got)
+
+    # 2026-12-02 日志 EU8PH6：认出开局画面的那一张，上一局收尾拖了 5 分钟，卡完只看了半分钟
+    logs = []
+    watch = live_collect.NoGameWatch(logs.append, in_front=lambda: True)
+    watch.update(True, True, 0, t0)
+    got = [watch.update(False, True, 285 + s, t0, label="只抓 Apex 的窗口") for s in range(0, 31)]
+    calm = not any(got)
+    got = [watch.update(False, True, 315 + s, t0, label="只抓 Apex 的窗口") for s in range(1, 200)]
+    out[f"Evo 自己卡了 5 分钟、卡完半分钟没认出：不算 5 分钟，不重建；真看满 3 分钟才重建，日志写明卡住的没算（{logs}）"] = (
+        calm and got.count("reset") == 1 and got.index("reset") >= 140 and len(logs) == 1
+        and "对局中已经 3 分钟没看到游戏" in logs[0] and "没在看画面的 5 分钟没算进去" in logs[0])
+
+    watch = live_collect.NoGameWatch(logs.append, in_front=lambda: True)
+    watch.update(True, True, 0, t0)
+    got = [watch.update(False, True, s * 6, t0) for s in range(1, 60)]  # 一直很慢：每 6 秒才处理完一张
+    out["一直很慢（每 6 秒一张）：每张最多算 5 秒，照样会重建"] = got.count("reset") == 1 and got.index("reset") == 35
+    return out
+
+
+def slow_frame_checks():
+    out = {}
+    clock, cpu, logs = [100.0], [5.0], []
+    slow = live_collect.SlowFrames(logs.append, clock=lambda: clock[0], cpu=lambda: cpu[0])
+
+    def step(name, seconds, used=0.0):
+        clock[0] += seconds
+        cpu[0] += used
+        slow.lap(name)
+
+    slow.start()
+    step("截屏", 0.02)
+    step("认画面", 0.05)
+    step("对局中的数据", 20, 1.0)
+    step("经验值页、开局和上一局收尾", 290, 2.0)
+    took = slow.finish()
+    line = logs[0] if logs else ""
+    out[f"一张处理了 310 秒：写一行，慢的几步从慢到快，写 CPU 用了多少、其余时间在等（{line}）"] = (
+        len(logs) == 1 and round(took) == 310 and "这一张处理了 310 秒" in line
+        and "慢在：经验值页、开局和上一局收尾 290 秒、对局中的数据 20 秒；" in line and "认画面" not in line
+        and "CPU 用了 3.0 秒" in line and "其余时间在等" in line)
+
+    logs.clear()
+    slow.start()
+    step("截屏", 0.02)
+    step("认画面", 0.3, 0.3)
+    out["平时一张不到 1 秒：不写"] = round(slow.finish(), 2) == 0.32 and logs == []
+
+    slow.start()
+    step("认画面", 12, 11.5)
+    slow.finish()
+    out[f"一直在算（CPU 跟时间差不多）：不说在等（{logs}）"] = len(logs) == 1 and "其余时间在等" not in logs[0]
+
+    logs = []
+    usage = live_collect.Usage(logs.append)
+    usage.tick(10, True, took=0.3)
+    usage.tick(11, True, took=285.4)
+    usage.mark = (live_collect.perf_counter() - 420, live_collect.process_time())
+    usage.tick(12, True, took=0.2)
+    first = logs[0] if logs else ""
+    usage.mark = (live_collect.perf_counter() - 300, live_collect.process_time())
+    usage.tick(13, True, took=0.4)
+    second = logs[1] if len(logs) > 1 else ""
+    out[f"每 5 分钟的「占用」：这一段最慢的一张超过 1 秒才写，写完从头算（{first} / {second}）"] = (
+        len(logs) == 2 and "最慢的一张 285 秒" in first and "最慢的一张" not in second)
     return out
 
 
@@ -340,8 +546,9 @@ def collect_threads_checks():
 
 
 def main():
-    print("只抓 Apex 的窗口（wgc_capture.py）：什么时候只抓窗口、什么时候退回截整个屏幕；很久没看到游戏时重建截屏对象")
-    checks = {**rules_checks(), **camera_checks(), **no_game_checks(), **dxcam_log_checks(),
+    print("截屏方式（wgc_capture.py）：默认截整个屏幕、可选只抓窗口；只抓窗口什么时候退回；很久没看到游戏时重建截屏对象")
+    checks = {**rules_checks(), **choice_checks(), **panel_checks(), **camera_checks(), **no_game_checks(),
+              **slow_frame_checks(), **dxcam_log_checks(),
               **collect_threads_checks(), **real_checks()}
     return report(checks)
 

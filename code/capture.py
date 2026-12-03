@@ -162,23 +162,37 @@ def open_camera(log=print, restart=True, exe=None):
     return camera, notes
 
 
+BLACK = 16  # 抽样的点最亮也不到这么亮：算全黑（只抓窗口判断有没有画面也用它，见 wgc_capture.py）
+
+
+def is_black(frame):
+    """这张是不是全黑：每隔 16 个像素抽一个点（2560×1440 抽 160×90 个），最亮的也不到 BLACK。约几十微秒。"""
+    return bool(frame[::16, ::16].max() <= BLACK)
+
+
 class FreshFrames:
-    """截一张；拿不到新画面时沿用上一张，但记下这次是不是新画面（fresh）。
+    """截一张；拿不到新画面时沿用上一张，但记下这次是不是新画面（fresh）、新画面是不是全黑（dark）。
 
     以前记录程序用 dxcam 的 grab(new_frame_only=False)：拿不到新画面时它悄悄给缓存的上一张，不报错，截屏卡住了
     日志里也看不出来。现在用 new_frame_only=True，拿不到（返回 None）时这里给上一张的副本，和 dxcam 以前给的一样
-    （它给的也是副本），识别看到的不变，CPU、内存也不变（缓存从 dxcam 挪到这里）。mss 每次都是现截的，永远是新画面。"""
+    （它给的也是副本），识别看到的不变，CPU、内存也不变（缓存从 dxcam 挪到这里）。mss 每次都是现截的，永远是新画面。
+    全黑的新画面另外数（black，2026-12-02 用户要的）：以前照样算"新画面"，截整个屏幕一直有新画面却一个画面都认不出时
+    （反馈版 #90、#74、2FEPU3），日志里看不出截到的是不是黑屏（live_collect.BlackWatch 写日志）。"""
 
     def __init__(self, camera):
         self.camera = camera
         self.last = None  # 上一张新画面
         self.fresh = False  # 这次截到的是不是新画面
+        self.dark = False  # 最近一张新画面是不是全黑
         self.stale = 0  # 一共几次没有新画面（沿用了上一张）
+        self.black = 0  # 新画面里一共几张全黑
 
     def grab(self):
         frame = self.camera.grab(new_frame_only=True)
         if frame is not None:
             self.last, self.fresh = frame, True
+            self.dark = is_black(frame)
+            self.black += self.dark
             return frame
         self.fresh = False
         self.stale += 1

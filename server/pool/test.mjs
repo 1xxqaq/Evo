@@ -1,0 +1,433 @@
+// 素材池（pool.js）的测试：node server/pool/test.mjs（不用 wrangler、不联网）。
+// 用 Node 自带的 SQLite 当 D1（建表用 schema.sql）、假的 R2、假的限速、假的 Cloudflare 缓存、假的账户服务器：
+// 认人（Evo 的钥匙、网站的 Cookie、钥匙作废）、上传（格式、大小、SHA-256、重复、覆盖表、份数、截图时刻和局）、征集清单、贡献榜（只算网站上传的、默认匿名、
+// 自己选显示、邮箱前缀和词表不能显示、后台藏昵称、拉黑）、我的（列、下载、删、不能动别人的）、网站登录（钥匙马上作废、
+// Cookie、防跨站伪造、Turnstile）、注销时全删（能重复调、注销那一刻正好在传的不留）、后台（藏、删、征集清单）。
+
+import { readFileSync } from "node:fs";
+import { DatabaseSync } from "node:sqlite";
+
+class FakeCache {
+  constructor() { this.store = new Map(); }
+  async match(req) { const r = this.store.get(req.url); return r ? new Response(r.body, { headers: r.headers }) : undefined; }
+  async put(req, res) { this.store.set(req.url, { body: await res.text(), headers: Object.fromEntries(res.headers) }); }
+  clear() { this.store.clear(); }
+}
+const cache = new FakeCache();
+globalThis.caches = { default: cache };
+
+const pool = await import("./pool.js");
+
+class FakeD1 {
+  constructor() {
+    this.db = new DatabaseSync(":memory:");
+    this.db.exec(readFileSync(new URL("./schema.sql", import.meta.url), "utf-8"));
+  }
+  prepare(sql) {
+    const d1 = this;
+    const make = (args) => ({
+      bind: (...more) => make(more),
+      exec() {
+        const stmt = d1.db.prepare(sql);
+        if (/^\s*(INSERT|UPDATE|DELETE)/i.test(sql) && !/RETURNING/i.test(sql)) {
+          const r = stmt.run(...args);
+          return { results: [], meta: { changes: Number(r.changes), last_row_id: Number(r.lastInsertRowid) } };
+        }
+        return { results: stmt.all(...args).map((row) => ({ ...row })), meta: {} };
+      },
+      async all() { return this.exec(); },
+      async run() { return this.exec(); },
+      async first() { return this.exec().results[0] ?? null; },
+    });
+    return make([]);
+  }
+  async batch(list) {
+    this.db.exec("BEGIN");
+    try {
+      const out = list.map((s) => s.exec());
+      this.db.exec("COMMIT");
+      return out;
+    } catch (e) {
+      this.db.exec("ROLLBACK");
+      throw e;
+    }
+  }
+  one(sql, ...args) { return this.db.prepare(sql).get(...args); }
+  run(sql, ...args) { this.db.prepare(sql).run(...args); }
+}
+
+async function hex(bytes) {
+  const h = await crypto.subtle.digest("SHA-256", bytes);
+  return [...new Uint8Array(h)].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+class FakeR2 {
+  constructor() { this.objects = new Map(); }
+  async put(key, value, options = {}) {
+    const bytes = value instanceof Uint8Array ? value : new Uint8Array(await new Response(value).arrayBuffer());
+    if (options.sha256 && (await hex(bytes)) !== options.sha256) throw new Error("checksum mismatch");
+    this.objects.set(key, { bytes, options });
+    return { key };
+  }
+  async get(key) {
+    const o = this.objects.get(key);
+    return o ? { body: new Response(o.bytes).body, size: o.bytes.length } : null;
+  }
+  async delete(keys) { for (const k of [].concat(keys)) this.objects.delete(k); }
+}
+
+class FakeLimiter {
+  constructor(limit) { this.limit_ = limit; this.counts = new Map(); }
+  async limit({ key }) {
+    const n = (this.counts.get(key) ?? 0) + 1;
+    this.counts.set(key, n);
+    return { success: n <= this.limit_ };
+  }
+}
+
+// 假的账户服务器：钥匙 → 账户；记下收到的 IP、登录用的 device / label、作废了哪些钥匙
+class FakeAccount {
+  constructor() { this.tokens = new Map(); this.accounts = new Map(); this.ips = []; this.logins = []; this.logouts = []; this.codes = []; }
+  add(email, nickname) {
+    const id = pool.randomHex(16);
+    this.accounts.set(email, { id, email, nickname });
+    return id;
+  }
+  token(email) {
+    const t = pool.randomHex(20);
+    this.tokens.set(t, email);
+    return t;
+  }
+  async fetch(request) {
+    const url = new URL(request.url);
+    this.ips.push(request.headers.get("CF-Connecting-IP"));
+    const auth = /^Bearer (\S+)$/.exec(request.headers.get("Authorization") || "");
+    const json = (b, s = 200) => new Response(JSON.stringify(b), { status: s });
+    if (url.pathname === "/v1/me") {
+      const email = auth && this.tokens.get(auth[1]);
+      return email ? json({ ok: true, account: { ...this.accounts.get(email), created: 1 } }) : json({ ok: false, error: "signed_out" }, 401);
+    }
+    const body = await request.json();
+    if (url.pathname === "/v1/code") { this.codes.push(body.email); return json({ ok: true, wait: 60 }); }
+    if (url.pathname === "/v1/login") {
+      this.logins.push(body);
+      if (body.code !== "123456") return json({ ok: false, error: "bad_code" }, 400);
+      if (!this.accounts.has(body.email)) this.add(body.email, body.email.split("@")[0]);
+      const t = this.token(body.email);
+      return json({ ok: true, token: t, account: this.accounts.get(body.email) });
+    }
+    if (url.pathname === "/v1/logout") { this.logouts.push(auth[1]); this.tokens.delete(auth[1]); return json({ ok: true }); }
+    return json({ ok: false }, 404);
+  }
+}
+
+let failed = 0;
+function check(ok, what) {
+  console.log(`${ok ? "✓" : "✗"} ${what}`);
+  if (!ok) failed += 1;
+}
+
+const DB = new FakeD1();
+const FILES = new FakeR2();
+const ACCOUNT = new FakeAccount();
+const env = { DB, FILES, ACCOUNT, UPLOAD_LIMITER: new FakeLimiter(1000) };
+
+const BASE = "https://pool.test";
+async function call(path, { method = "GET", headers = {}, body, environment = env } = {}) {
+  const res = await pool.handle(new Request(BASE + path, { method, headers, body, duplex: "half" }), environment);
+  const text = await res.text();
+  let json = null;
+  try { json = JSON.parse(text); } catch { /* 文件 */ }
+  return { status: res.status, json, text, headers: res.headers };
+}
+
+function jpeg(n = 2000, seed = 1) {
+  const b = new Uint8Array(n);
+  b.set([0xff, 0xd8, 0xff, 0xe0]);
+  for (let i = 4; i < n; i += 1) b[i] = (i * 31 + seed * 17) % 256;
+  return b;
+}
+function mp4(n = 5000, seed = 1) {
+  const b = new Uint8Array(n);
+  b.set([0, 0, 0, 0x20, 0x66, 0x74, 0x79, 0x70]);  // ....ftyp
+  for (let i = 8; i < n; i += 1) b[i] = (i * 13 + seed) % 256;
+  return b;
+}
+const meta = (m) => encodeURIComponent(JSON.stringify(m));
+
+async function put(token, bytes, { type = "image/jpeg", m = {}, sha, length, extra = {}, environment } = {}) {
+  return call("/v1/items", {
+    method: "POST", environment,
+    headers: {
+      "Content-Type": type, "Content-Length": String(length ?? bytes.length), "X-Content-SHA256": sha ?? (await hex(bytes)),
+      "X-Pool-Meta": meta(m), "X-Evo-Version": "0.8.1", ...(token ? { Authorization: `Bearer ${token}` } : {}), ...extra,
+    },
+    body: bytes,
+  });
+}
+
+// ---------- 认人 ----------
+const aliceId = ACCOUNT.add("alice@example.com", "爱丽丝");
+const alice = ACCOUNT.token("alice@example.com");
+const r0 = await call("/v1/me", { headers: { Authorization: `Bearer ${alice}`, "CF-Connecting-IP": "203.0.113.5" } });
+check(r0.status === 200 && r0.json.account.nickname === "爱丽丝" && r0.json.items === 0 && r0.json.rank === null, "Evo 的钥匙认得出人，还没传过");
+check(ACCOUNT.ips.at(-1) === "203.0.113.5", "问账户服务器时带上了玩家的 IP");
+check(DB.one("SELECT nickname FROM contributors WHERE account_id = ?", aliceId)?.nickname === "爱丽丝", "建了贡献者那一行（存昵称）");
+check(!JSON.stringify(DB.db.prepare("SELECT * FROM contributors").all()).includes("example.com"), "不存邮箱");
+check((await call("/v1/me", { headers: { Authorization: "Bearer notarealtokenatall" } })).status === 401, "钥匙不对：401");
+check((await call("/v1/me")).status === 401, "什么都没带：401");
+check((await call("/v1/nothing")).status === 404, "没有的路径：404");
+
+// ---------- 上传 ----------
+const img = jpeg(3000, 1);
+const shotAt = Date.now() - 3 * 3600 * 1000;
+const u1 = await put(alice, img, { m: { screen: "summary", aspect: "16:10", lang: "zh-CN", reason: "pending", width: 2560, height: 1600,
+  videoconfig: { w: 2560 }, captured_at: shotAt, match: "0123456789abcdef" } });
+check(u1.status === 200 && u1.json.ok && /^[0-9a-z]{17}$/.test(u1.json.id), `传了一张截图 ${u1.json?.id}`);
+const item1 = DB.one("SELECT * FROM items WHERE id = ?", u1.json.id);
+check(item1 && item1.kind === "image" && item1.source === "evo" && item1.screen === "summary" && item1.aspect === "16:10"
+  && item1.width === 2560 && item1.evo_version === "0.8.1", "记下了类型、来源、画面、比例、大小、版本");
+check(JSON.parse(item1.meta).videoconfig.w === 2560, "别的信息原样存进 meta");
+check(item1.captured_at === shotAt && item1.match_key === "0123456789abcdef" && item1.created_at > shotAt,
+  "能溯源：记下截图的时刻、哪一局，和传上来的时刻分开");
+const stored = FILES.objects.get(item1.r2_key);
+check(stored && stored.bytes.length === img.length && stored.bytes.every((b, i) => b === img[i]), "R2 里的文件一字不差");
+check(item1.r2_key.startsWith("image/") && item1.r2_key.endsWith(".jpg"), "存的位置按类型、月份");
+check(DB.one("SELECT n FROM coverage WHERE kind='image' AND aspect='16:10' AND lang='zh-CN' AND event='summary'")?.n === 1, "覆盖表加一（按事件：总结页）");
+check(DB.one("SELECT items, images, clips, bytes FROM contributors WHERE account_id = ?", aliceId).items === 1, "份数加一");
+
+const u2 = await put(alice, img, { m: { screen: "summary" } });
+check(u2.status === 200 && u2.json.duplicate === true && u2.json.id === u1.json.id, "同一个文件再传：回原来的编号，不算两次");
+check(DB.one("SELECT items FROM contributors WHERE account_id = ?", aliceId).items === 1 && FILES.objects.size === 1, "重复的没多存");
+const ex = await call(`/v1/items/check?sha256=${await hex(img)}`, { headers: { Authorization: `Bearer ${alice}` } });
+check(ex.json.exists === true && ex.json.id === u1.json.id, "传之前能先问传过没有");
+const ex2 = await call(`/v1/items/check?sha256=${"0".repeat(64)}`, { headers: { Authorization: `Bearer ${alice}` } });
+check(ex2.json.exists === false, "没传过的：exists false");
+
+const clip = mp4(8000, 2);
+const u3 = await put(alice, clip, { type: "video/mp4", m: { event: "knock", aspect: "16:10", lang: "zh-CN", screen: "in_match", reason: "event" } });
+check(u3.status === 200 && DB.one("SELECT kind, event FROM items WHERE id = ?", u3.json.id)?.event === "knock", "传了一段片段，记下事件");
+check(DB.one("SELECT clips FROM contributors WHERE account_id = ?", aliceId).clips === 1, "片段数加一");
+
+// 不收的
+const notJpeg = new TextEncoder().encode("this is plainly not a jpeg file, sorry");
+check((await put(alice, notJpeg)).json.error === "bad_file", "不是 JPEG：bad_file");
+const other = jpeg(1500, 9);
+check((await put(alice, other, { sha: "a".repeat(64) })).json.error === "bad_sha256", "SHA-256 对不上：不收");
+check((await put(alice, other, { sha: "xyz" })).json.error === "bad_sha256", "SHA-256 格式不对：不收");
+check((await put(alice, other, { type: "image/gif" })).status === 415, "类型不收：415");
+check((await put(alice, other, { length: 21 * 1024 * 1024 })).status === 413, "Content-Length 超过上限：413");
+const bigClaim = await put(alice, other, { length: other.length - 10 });
+check(bigClaim.status >= 400 && bigClaim.json.ok === false, "实际比 Content-Length 多：不收");
+check((await put(alice, other, { extra: { "X-Pool-Meta": "%E0%A4%A" } })).json.error === "bad_meta", "X-Pool-Meta 解不开：bad_meta");
+check((await put(alice, other, { extra: { "X-Pool-Meta": meta([1, 2]) } })).json.error === "bad_meta", "X-Pool-Meta 不是对象：bad_meta");
+check(FILES.objects.size === 2 && DB.one("SELECT COUNT(*) AS n FROM items").n === 2, "上面这些都没存");
+const weird = await put(alice, jpeg(1200, 4), { m: { screen: "Summary Page!", aspect: "wide", lang: "中文", width: -5,
+  captured_at: Date.now() + 5 * 86400 * 1000, match: "not-a-match" } });
+const weirdRow = DB.one("SELECT screen, aspect, lang, width, captured_at, match_key FROM items WHERE id = ?", weird.json.id);
+check(weird.status === 200 && weirdRow.screen === "" && weirdRow.captured_at === null && weirdRow.match_key === "",
+  "格式不对的字段存成空（截图时刻在好几天以后、局的编号不对也是），文件照收");
+
+// 事件：给了 EVENTS 里的就用它；Evo 对局中存的按原因（击倒、击杀数变了）；别的按画面；都不是是空
+check(pool.eventOf("in_match", "knock") === "knock" && pool.eventOf("in_match", "assist_knock") === "assist_knock"
+  && pool.eventOf("in_match", "kill_change") === "kill" && pool.eventOf("in_match", "random") === "in_match"
+  && pool.eventOf("summary", "match") === "summary" && pool.eventOf("other", "web", "spectate") === "spectate"
+  && pool.eventOf("other", "web", "nonsense") === "" && pool.eventOf("", "", "") === ""
+  && pool.eventOf("", "web", "pack_open") === "pack_open" && pool.eventOf("", "web", "pack_multi") === "pack_multi"
+  && pool.eventOf("", "web", "pack_rewards") === "", "事件的算法（含开箱的两种画面）");
+check(pool.aspectOf("4:3", null) === "4:3-stretch" && pool.aspectOf("4:3", [0, 0.1, 0, 0.1]) === "4:3-bars"
+  && pool.aspectOf("4:3-bars") === "4:3-bars" && pool.aspectOf("other") === "other" && pool.aspectOf("5:4") === "5:4"
+  && pool.aspectOf("wide") === "" && pool.aspectOf(5) === "", "画面比例的写法：4:3 按黑边分拉伸、带黑边，其他照收");
+const knockShot = await put(alice, jpeg(1300, 31), { m: { screen: "in_match", reason: "assist_knock", aspect: "4:3", lang: "en" } });
+check(DB.one("SELECT event FROM items WHERE id = ?", knockShot.json.id).event === "assist_knock"
+  && DB.one("SELECT n FROM coverage WHERE aspect='4:3-stretch' AND lang='en' AND event='assist_knock'")?.n === 1,
+  "Evo 对局中存的助攻击倒：记成助攻击倒（和击倒分开），覆盖表按事件加一");
+check(await pool.deleteItem(env, knockShot.json.id) && DB.one("SELECT n FROM coverage WHERE aspect='4:3-stretch' AND lang='en' AND event='assist_knock'").n === 0,
+  "删掉它：覆盖表按事件减回去（后面的份数不受影响）");
+
+// 限速
+const slow = { ...env, UPLOAD_LIMITER: new FakeLimiter(1) };
+await put(alice, jpeg(1100, 5), { environment: slow });
+check((await put(alice, jpeg(1100, 6), { environment: slow })).status === 429, "一分钟传太多：429");
+
+// ---------- 贡献榜：只算网站上传的，默认匿名，自己选显示 ----------
+async function webLogin(email) {  // 网站登录，回 Cookie 和防跨站伪造的头
+  const r = await call("/v1/web/login", { method: "POST", body: JSON.stringify({ email, code: "123456" }) });
+  return { Cookie: r.headers.get("Set-Cookie").split(";")[0], "X-Pool": "1" };
+}
+const bobId = ACCOUNT.add("bob@example.com", "鲍勃");
+const bob = ACCOUNT.token("bob@example.com");
+const bobWeb = await webLogin("bob@example.com");
+for (let i = 0; i < 5; i += 1) await put(null, jpeg(1000 + i, 20 + i), { extra: bobWeb, m: { aspect: "21:9", lang: "en", screen: "lobby" } });
+cache.clear();
+let b = await call("/v1/board");
+check(b.json.board.length === 1 && b.json.board[0].items === 5 && b.json.board[0].name === null,
+  "榜只算网站上传的：只在 Evo 里自动传的不上榜；默认匿名");
+const aliceMe = (await call("/v1/me", { headers: { Authorization: `Bearer ${alice}` } })).json;
+check(aliceMe.items === 4 && aliceMe.web_items === 0 && aliceMe.rank === null, "Evo 自动传的照样算进我的份数，但没有名次");
+check(!b.text.includes(bobId) && !b.text.includes(aliceId), "榜上没有账户编号");
+check(b.json.totals.items === 9 && b.json.totals.contributors === 1, "总数对：份数算全部，贡献的玩家只数网站上主动传过的（只在 Evo 里自动传的不算）");
+const s1 = await call("/v1/me", { method: "POST", headers: { Authorization: `Bearer ${bob}` }, body: JSON.stringify({ show_name: true }) });
+check(s1.status === 200 && s1.json.account.show_name === true, "自己打开显示昵称");
+b = await call("/v1/board");
+check(b.json.board[0].name === null, "榜缓存着，没马上变");
+cache.clear();
+b = await call("/v1/board");
+check(b.json.board[0].name === "鲍勃", "缓存过了以后显示昵称");
+check(s1.json.rank === 1 && s1.json.web_items === 5, "我的名次（按网站上传的）");
+
+const qqId = ACCOUNT.add("123456789@qq.com", "123456789");
+const qq = ACCOUNT.token("123456789@qq.com");
+const s2 = await call("/v1/me", { method: "POST", headers: { Authorization: `Bearer ${qq}` }, body: JSON.stringify({ show_name: true }) });
+check(s2.status === 422 && s2.json.reason === "email_prefix", "昵称就是邮箱前缀（QQ 号）：不能显示");
+ACCOUNT.add("carol@example.com", "约炮加群");
+const bad = ACCOUNT.token("carol@example.com");
+const s3 = await call("/v1/me", { method: "POST", headers: { Authorization: `Bearer ${bad}` }, body: JSON.stringify({ show_name: true }) });
+check(s3.status === 422 && s3.json.reason === "words", "昵称过不了词表：不能显示");
+ACCOUNT.accounts.get("123456789@qq.com").nickname = "小鱼";
+const s4 = await call("/v1/me", { method: "POST", headers: { Authorization: `Bearer ${qq}` }, body: JSON.stringify({ show_name: true }) });
+check(s4.status === 200 && DB.one("SELECT nickname FROM contributors WHERE account_id = ?", qqId).nickname === "小鱼",
+  "在 Evo 里改了昵称：跟着更新，就能显示了");
+check((await call("/v1/me", { method: "POST", headers: { Authorization: `Bearer ${qq}` }, body: "{}" })).status === 400, "show_name 不是真假：400");
+
+check(await pool.setNameHidden(env, bobId, true), "后台把昵称藏起来");
+cache.clear();
+check((await call("/v1/board")).json.board[0].name === null, "藏了昵称：照样上榜，显示匿名");
+await pool.setNameHidden(env, bobId, false);
+
+// ---------- 征集清单 ----------
+const cid = await pool.saveCampaign(env, { title: "21:9 英文大厅", kind: "image", aspect: "21:9", lang: "en", event: "lobby", note: "带鱼屏" });
+await pool.saveCampaign(env, { title: "所有片段", kind: "clip" });
+await pool.saveCampaign(env, { title: "停用的", active: false });
+check(cid > 0 && (await pool.saveCampaign(env, { title: "" })) === null, "后台加征集，没标题的不收");
+cache.clear();
+const n1 = await call("/v1/needs");
+const c21 = n1.json.campaigns.find((c) => c.title === "21:9 英文大厅");
+check(c21?.have === 5 && n1.json.campaigns.find((c) => c.title === "所有片段")?.have === 1, "每条征集显示已有累计几份");
+check(!n1.json.campaigns.some((c) => c.title === "停用的"), "停用的不显示");
+check(n1.json.coverage.some((r) => r.aspect === "21:9" && r.lang === "en" && r.n === 5), "按比例 × 语言的覆盖表");
+check(n1.headers.get("Cache-Control").includes("max-age"), "清单可以缓存");
+check(n1.json.cube.some((r) => r.aspect === "21:9" && r.lang === "en" && r.event === "lobby" && r.n === 5)
+  && Array.isArray(n1.json.levels) && n1.json.events.includes("knock") && n1.json.aspects.includes("16:10")
+  && !n1.json.aspects.includes("21:9") && !n1.json.aspects.includes("32:9"),
+  "清单带三维的数（比例 × 语言 × 事件）、急缺的分界、事件和比例的列表（21:9、32:9 不在主流里，传上来的照样记）");
+await pool.saveCampaign(env, { id: cid, title: "21:9 英文大厅（改）", aspect: "21:9" });
+cache.clear();
+check((await call("/v1/needs")).json.campaigns.some((c) => c.title === "21:9 英文大厅（改）" && c.have === 5), "改征集条件以后照新的数");
+
+// ---------- 我的：列、下载、删，不能动别人的 ----------
+const mine = await call("/v1/my/items", { headers: { Authorization: `Bearer ${alice}` } });
+check(mine.json.items.length === 4 && mine.json.items[0].id > mine.json.items[1].id, "列出我传的，新的在前");
+check(!mine.text.includes("r2_key") && !mine.text.includes(aliceId), "列表里没有存储位置、账户编号");
+check(mine.json.items.find((r) => r.id === u1.json.id)?.captured_at === shotAt, "列表里有截图的时刻");
+const byMatch = await pool.listItems(env, { match: "0123456789abcdef" });
+check(byMatch.length === 1 && byMatch[0].id === u1.json.id && (await pool.listItems(env, { match: "bad" })).length > 1,
+  "后台按局列（局的编号不对就不按局筛）");
+const f = await call(`/v1/my/items/${u1.json.id}/file`, { headers: { Authorization: `Bearer ${alice}` } });
+check(f.status === 200 && f.headers.get("Content-Type") === "image/jpeg" && f.text.length > 0, "下载我传的");
+check((await call(`/v1/my/items/${u1.json.id}/file`, { headers: { Authorization: `Bearer ${bob}` } })).status === 404, "别人传的下载不了");
+check((await call(`/v1/my/items/${u1.json.id}`, { method: "DELETE", headers: { Authorization: `Bearer ${bob}` } })).status === 404, "别人传的删不了");
+const del = await call(`/v1/my/items/${u1.json.id}`, { method: "DELETE", headers: { Authorization: `Bearer ${alice}` } });
+check(del.status === 200 && !FILES.objects.has(item1.r2_key) && !DB.one("SELECT 1 AS x FROM items WHERE id = ?", u1.json.id), "删掉自己的：文件和记录都没了");
+check(DB.one("SELECT n FROM coverage WHERE kind='image' AND aspect='16:10' AND lang='zh-CN' AND event='summary'").n === 0
+  && DB.one("SELECT items FROM contributors WHERE account_id = ?", aliceId).items === 3, "覆盖表、份数跟着减");
+
+// ---------- 后台：藏、拉黑 ----------
+const bobItems = DB.db.prepare("SELECT id FROM items WHERE account_id = ? ORDER BY id").all(bobId).map((r) => r.id);
+await pool.setItemHidden(env, bobItems[0], true);
+check(DB.one("SELECT items FROM contributors WHERE account_id = ?", bobId).items === 4
+  && DB.one("SELECT web_items FROM contributors WHERE account_id = ?", bobId).web_items === 4
+  && DB.one("SELECT n FROM coverage WHERE aspect='21:9' AND lang='en'").n === 4, "藏一份：不算数（榜上的份数也减）");
+await pool.setItemHidden(env, bobItems[0], true);
+check(DB.one("SELECT n FROM coverage WHERE aspect='21:9' AND lang='en'").n === 4, "再藏一次不会多减");
+await pool.setItemHidden(env, bobItems[0], false);
+check(DB.one("SELECT items, web_items FROM contributors WHERE account_id = ?", bobId).web_items === 5, "放出来：又算数");
+check(await pool.setBanned(env, bobId, true), "拉黑");
+cache.clear();
+const b2 = await call("/v1/board");
+check(b2.json.board.length === 0 && DB.one("SELECT n FROM coverage WHERE aspect='21:9' AND lang='en'").n === 0, "拉黑：下榜，他传的都不算数");
+check((await put(bob, jpeg(1000, 99))).json.error === "banned", "拉黑了不收他传的");
+const list = await pool.listItems(env, { account: bobId });
+check(list.length === 5 && list.every((r) => r.hidden === 1) && list[0].nickname === "鲍勃" && list[0].account_id === bobId
+  && list[0].source === "web" && list[0].created_at > 0, "后台按人列素材，每份带着谁、从哪、什么时候传的");
+const file = await pool.itemFile(env, bobItems[1]);
+check(file && file.contentType === "image/jpeg", "后台能下载");
+await pool.setBanned(env, bobId, false);
+check(DB.one("SELECT banned, items FROM contributors WHERE account_id = ?", bobId).items === 0, "取消拉黑：藏起来的不会自动放出来");
+check(await pool.deleteItem(env, bobItems[2]) && !(await pool.deleteItem(env, bobItems[2])), "后台删一份；删过的再删回 false");
+
+// ---------- 网站登录 ----------
+const ip = { "CF-Connecting-IP": "198.51.100.7" };
+const logoutsBefore = ACCOUNT.logouts.length;
+const code = await call("/v1/web/code", { method: "POST", headers: ip, body: JSON.stringify({ email: "dave@example.com" }) });
+check(code.status === 200 && ACCOUNT.codes.at(-1) === "dave@example.com" && ACCOUNT.ips.at(-1) === "198.51.100.7", "发验证码转给账户服务器，带着玩家的 IP");
+const wrong = await call("/v1/web/login", { method: "POST", headers: ip, body: JSON.stringify({ email: "dave@example.com", code: "000000" }) });
+check(wrong.status === 400 && wrong.json.error === "bad_code" && !wrong.headers.get("Set-Cookie"), "验证码不对：原样回账户服务器的错，不发 Cookie");
+const login = await call("/v1/web/login", { method: "POST", headers: ip, body: JSON.stringify({ email: "dave@example.com", code: "123456" }) });
+const cookie = login.headers.get("Set-Cookie") || "";
+check(login.status === 200 && /^pool_s=[A-Za-z0-9]{43};/.test(cookie) && cookie.includes("HttpOnly") && cookie.includes("Secure")
+  && cookie.includes("SameSite=Lax"), "登录成功：发 HttpOnly 的 Cookie");
+const lastLogin = ACCOUNT.logins.at(-1);
+check(/^[0-9a-f]{32}$/.test(lastLogin.device) && lastLogin.label === "素材池网站", "替玩家登录账户时带了设备编号和名字");
+check(ACCOUNT.logouts.length === logoutsBefore + 1 && ACCOUNT.tokens.size === Object.keys(Object.fromEntries(ACCOUNT.tokens)).length
+  && ![...ACCOUNT.tokens.values()].includes("dave@example.com"), "拿到的账户钥匙马上作废了");
+check(!login.text.includes(ACCOUNT.logouts.at(-1)), "账户钥匙没回给浏览器");
+const jar = { Cookie: cookie.split(";")[0] };
+const wme = await call("/v1/me", { headers: jar });
+check(wme.status === 200 && wme.json.account.nickname === "dave" && wme.json.account.name_block === "email_prefix",
+  "用 Cookie 认得出人；新账户的昵称是邮箱前缀，不能上榜");
+const csrf = await put(null, jpeg(1000, 50), { extra: jar });
+check(csrf.status === 403, "Cookie 登录的上传不带 X-Pool 头：403（防跨站伪造）");
+const web = await put(null, jpeg(1000, 51), { extra: { ...jar, "X-Pool": "1" }, m: { aspect: "16:9", note: "网站上传的说明" } });
+check(web.status === 200 && DB.one("SELECT source FROM items WHERE id = ?", web.json.id).source === "web", "网站上传：来源记成 web，进同一个池子");
+const out = await call("/v1/web/logout", { method: "POST", headers: jar });
+check(out.headers.get("Set-Cookie").includes("Max-Age=0") && (await call("/v1/me", { headers: jar })).status === 401, "退出以后 Cookie 不能用了");
+DB.run("UPDATE web_sessions SET expires_at = 0");
+check((await call("/v1/me", { headers: { Cookie: "pool_s=nonsense" } })).status === 401, "乱写的 Cookie：401");
+
+const ts = { ...env, TURNSTILE_SECRET: "secret" };
+const realFetch = globalThis.fetch;
+globalThis.fetch = async (url, init) => {
+  const token = init.body.get("response");
+  return new Response(JSON.stringify({ success: token === "good" }));
+};
+check((await call("/v1/web/code", { method: "POST", environment: ts, body: JSON.stringify({ email: "e@example.com" }) })).json.error === "turnstile",
+  "设了 Turnstile：没有人机验证不发码");
+check((await call("/v1/web/code", { method: "POST", environment: ts, body: JSON.stringify({ email: "e@example.com", turnstile: "bad" }) })).status === 403,
+  "人机验证没过：不发码");
+check((await call("/v1/web/code", { method: "POST", environment: ts, body: JSON.stringify({ email: "e@example.com", turnstile: "good" }) })).status === 200,
+  "人机验证过了：发码");
+globalThis.fetch = realFetch;
+
+// ---------- 注销：全删 ----------
+const aliceKeys = DB.db.prepare("SELECT r2_key FROM items WHERE account_id = ?").all(aliceId).map((r) => r.r2_key);
+const gone1 = await pool.deleteAccount(env, aliceId);
+check(gone1.ok && gone1.deleted === 3 && aliceKeys.every((k) => !FILES.objects.has(k)), "注销：文件全删");
+check(!DB.one("SELECT 1 AS x FROM items WHERE account_id = ?", aliceId) && !DB.one("SELECT 1 AS x FROM contributors WHERE account_id = ?", aliceId),
+  "注销：记录、贡献者那一行都删了");
+check(DB.one("SELECT COALESCE(SUM(n), 0) AS n FROM coverage WHERE kind='clip'").n === 0, "注销：覆盖表跟着减");
+check((await pool.deleteAccount(env, aliceId)).ok, "再调一次也成功（能重复调）");
+check((await pool.deleteAccount(env, pool.randomHex(16))).deleted === 0, "一份都没有的账户也成功");
+let threw = false;
+try { await pool.deleteAccount(env, "not-an-id"); } catch { threw = true; }
+check(threw, "账户编号格式不对：抛异常");
+// 注销那一刻钥匙还没作废（账户服务器后删账户）：这时传上来的不收
+const late = await put(alice, jpeg(1000, 77));
+check(late.status === 401 && !DB.one("SELECT 1 AS x FROM items WHERE account_id = ?", aliceId), "注销以后马上传来的：不收");
+DB.run("UPDATE gone SET at = 0 WHERE account_id = ?", aliceId);
+check((await put(alice, jpeg(1000, 78))).status === 200, "过了一小时还能认人（账户其实没删掉）：照收");
+await pool.deleteAccount(env, aliceId);
+
+// 网站登录的人注销：Cookie 也作废
+const login2 = await call("/v1/web/login", { method: "POST", body: JSON.stringify({ email: "dave@example.com", code: "123456" }) });
+const jar2 = { Cookie: login2.headers.get("Set-Cookie").split(";")[0] };
+await pool.deleteAccount(env, ACCOUNT.accounts.get("dave@example.com").id);
+check((await call("/v1/me", { headers: jar2 })).status === 401, "注销以后网站的登录也作废");
+
+// ---------- 后台总览 ----------
+const ov = await pool.overview(env);
+check(Array.isArray(ov.coverage) && ov.campaigns.length === 3 && typeof ov.totals.items === "number", "后台总览：覆盖表、征集清单、总数");
+check(await pool.deleteCampaign(env, cid) && !(await pool.deleteCampaign(env, cid)), "删征集");
+
+console.log(failed ? `\n${failed} 项没过` : "\n全部通过");
+process.exit(failed ? 1 : 0);

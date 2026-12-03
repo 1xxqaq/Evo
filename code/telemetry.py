@@ -73,6 +73,7 @@ import net_route
 import pc_info
 import storage
 from paths import DB_PATH, LOG_DIR
+from post_match import in_stats
 
 DEFAULT_STATS_URL = "https://stats.evotracker.cn"  # 正式地址：只有它连不上时，地图轮换、全体玩家才走国内备用线路（net_route）
 STATS_URL = os.environ.get("EVO_STATS_URL", DEFAULT_STATS_URL).rstrip("/")
@@ -104,7 +105,8 @@ KEY = re.compile(r"[a-z][a-z_]{0,23}")  # 页面名、平台名的写法（服�
 # Evo 窗口里的页面：网址对应的 Flask 端点 → 发出去的页面名（不在这里的页面不记）
 PAGES = {"overview": "overview", "matches": "matches", "recordings.page": "recordings", "recordings.watch": "recording_play",
          "stats": "stats", "seasons.page": "seasons", "esports.page": "esports", "esports.watch": "esports_watch",
-         "esports.streamers": "streamers", "esports.scrims": "esports_scrims", "feedback.page": "feedback", "settings": "settings"}
+         "esports.streamers": "streamers", "esports.scrims": "esports_scrims", "tools.page": "tools", "tools.launch": "launch_options",
+         "feedback.page": "feedback", "settings": "settings"}
 LANG_LINE = re.compile(r"游戏语言：(.+?)（(?:从|设置页选的)")  # 记录程序认出游戏语言时写的日志（screens.GameScreens）
 LOG_TAIL = 512 * 1024  # 找游戏语言时只读日志最后这么多字节
 _daily_lock = threading.Lock()  # 面板报页面时长（每分钟）和发送时删掉收下的日子可能同时来
@@ -338,6 +340,8 @@ def pending(conn, install, sent, now=None):
                         (since, cutoff)).fetchall()
     out = []
     for row in rows:
+        if not in_stats(row):
+            continue  # 开局就退出、什么数据都没有的局不发（2026-12-02 用户定的：不算平均数，"全体玩家"也不该算它）
         payload = match_payload(conn, row, install)
         digest = _digest(payload)
         if sent.get(payload["k"]) != digest:
@@ -471,7 +475,7 @@ def _post(path, body, timeout=TIMEOUT):
     request = urllib.request.Request(STATS_URL + path, data=data, method="POST", headers={
         "Content-Type": "application/json", "User-Agent": f"Evo/{storage.APP_VERSION}"})
     try:
-        with urllib.request.urlopen(request, timeout=timeout) as response:
+        with net_route.urlopen(request, timeout=timeout) as response:
             reply = json.loads(response.read(MAX_REPLY).decode("utf-8"))
     except urllib.error.HTTPError as e:
         raise SendError(f"统计服务器拒绝了（{e.code}）") from e

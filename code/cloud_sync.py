@@ -2,7 +2,7 @@
 没绑定时一个请求都不发，和以前完全一样。
 
 - 身份：云开发的匿名登录。第一次绑定时随机生成一个设备编号（存在设置里），同一个编号永远是同一个匿名用户，
-  云端按它认电脑（云函数 miniprogram/cloud/pc）。Evo 里不放任何密钥
+  云端按它认电脑（云函数 evo_pc，在派圈助手仓库）。Evo 里不放任何密钥
 - 绑定：账户页点"绑定微信"→ 云端给一个绑定码（5 分钟内有效）→ Evo 画成二维码（qr.py）→ 小程序里"扫码绑定"。
   账户页每 2 秒问一次绑定好了没有（check_bind）；绑好后问一次绑定前记录的局要不要也传（choose_old，用户决定要问）
 - 上传：托盘程序启动 1 分钟（开机自启 3 分钟）后一次，之后每 2 分钟看一次（start）；只传没传过、或传过以后又变了的
@@ -30,6 +30,7 @@
 import hashlib
 import json
 import os
+import re
 import secrets
 import threading
 import time
@@ -43,7 +44,7 @@ import ranks
 import storage
 import telemetry
 from paths import DB_PATH
-from post_match import COUNTED_KILLS_NOTES, NO_SUMMARY_NOTES
+from post_match import COUNTED_KILLS_NOTES, NO_SUMMARY_NOTES, in_stats
 
 # 微信云开发的环境：2026-10-27 起是合作者的小程序「派圈助手」的环境（同那个仓库 miniprogram/app.js 的 CLOUD_ENV）；
 # 之前我们自己的 EVO Tracker 用的是 evo-tracker-d9gxbsamvb3e3b063（已搁置）
@@ -220,11 +221,13 @@ def pending(conn, sent):
     first_match, first_reading = (0, 0) if old else (start.get("match") or 0, start.get("reading") or 0)
     matches = []
     for row in conn.execute("SELECT * FROM matches WHERE match_id > ? ORDER BY match_id", (first_match,)):
+        if not in_stats(row):
+            continue  # 开局就退出、什么数据都没有的局不传（2026-12-02 用户定的：不算平均数；以前传过的下面当作删掉了）
         payload = match_payload(conn, row)
         digest = _digest(payload)
         if sent["m"].get(str(row["match_id"])) != digest:
             matches.append((str(row["match_id"]), digest, payload))
-    all_ids = {str(r[0]) for r in conn.execute("SELECT match_id FROM matches")}
+    all_ids = {str(r["match_id"]) for r in conn.execute("SELECT match_id, review_note FROM matches") if in_stats(r)}
     deleted = [int(k) for k in sent["m"] if k not in all_ids]
     lobby = []
     for row in conn.execute("SELECT * FROM lobby_readings WHERE reading_id > ? ORDER BY reading_id", (first_reading,)):
@@ -296,7 +299,8 @@ def start_bind():
     call("hello")
     reply = call("bind_code")
     url = BIND_URL.format(code=reply["code"])
-    image = reply.get("image") if isinstance(reply.get("image"), str) and reply.get("image") else None
+    raw_image = reply.get("image")
+    image = raw_image if isinstance(raw_image, str) and re.fullmatch(r"[A-Za-z0-9+/=]+", raw_image) else None
     svg = None
     if image is None:
         import qr  # 只有码池空了才用得到

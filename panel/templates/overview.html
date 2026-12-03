@@ -149,6 +149,16 @@
   </section>
 </div>
 
+{# 去素材池网站帮忙校准识别（2026-12-03 用户要的：段位卡片和场均那一行中间一张窄卡片）。网址做成和"关注我"里「派圈助手」一样的按钮：
+   Evo 原色图标 + "Evo Pool ↗"（用户定的名字），target="_blank" 交给系统浏览器打开 #}
+<div class="card pool-strip">
+  <span>Evo 的识别有问题？前往：</span>
+  <a class="btn pool-strip-btn" href="https://pool.evotracker.cn/" target="_blank" rel="noopener noreferrer">
+    <img class="partner-icon" src="{{ url_for('app_icon') }}" alt="" width="20" height="20"><span class="partner-name">Evo Pool</span> ↗
+  </a>
+  <span>帮助我快速校准模型！</span>
+</div>
+
 <div class="stat-row">
   {% for s in stats %}
   <div class="card stat">

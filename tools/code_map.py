@@ -40,6 +40,7 @@ SECTIONS = [
         "code/screens.py", "code/summary_page.py", "code/teammates.py", "code/xp_page.py",
         "code/eliminated.py", "code/match_start.py", "code/lobby.py", "code/player_name.py"]),
     ("模型", "对局中", ["code/in_match.py", "code/hud.py", "code/legends.py", "code/weapons.py"]),
+    ("模型", "素材池：对局中存的图（帮 Evo 变得更准开着时）", ["code/pool_capture.py"]),
     ("模型", "合并、校准、段位、赛季、留截图", [
         "code/post_match.py", "code/calibration.py", "code/ranks.py", "code/seasons.py", "code/screenshots.py"]),
     ("模型", "模式（排位、匹配、外卡……的名字和口径）", ["code/modes.py"]),
@@ -52,20 +53,23 @@ SECTIONS = [
     ("引擎", None, ["code/ocr.py"]),
     ("页面", "程序", [
         "code/panel_app.py", "code/panel_seasons.py", "code/app_window.py", "code/splash.py", "code/radar.py",
-        "code/global_stats.py", "code/map_rotation.py", "code/predator_line.py"]),
+        "code/global_stats.py", "code/map_rotation.py", "code/predator_line.py", "code/finance_data.py"]),
     ("页面", "赛事、看直播", ["code/panel_esports.py", "code/esports_data.py", "code/scrims_data.py", "code/follows.py", "code/follow_alerts.py", "code/live_status.py", "code/abogus.py",
                               "code/watch_douyu.py", "code/flv_relay.py", "code/watch_douyin.py", "code/watch_bilibili.py", "code/watch_twitch.py", "code/hls_relay.py", "code/danmaku.py", "code/douyin_chat.py", "code/bili_login.py", "code/douyu_login.py", "code/login_window.py",
                               "code/secret_store.py", "code/qr.py"]),
     ("页面", "反馈版", ["code/panel_feedback.py", "code/feedback.py"]),
+    ("页面", "工具（百宝箱）", ["code/panel_tools.py", "code/launch_options.py", "code/community.py", "tools/community_options.py"]),
     ("页面", "Evo 账户和云备份", ["code/panel_account.py", "code/account.py", "code/cloud_backup.py"]),
+    ("页面", "素材池（帮 Evo 变得更准）", ["code/panel_pool.py", "code/pool_upload.py"]),
     ("页面", "模板（panel/templates/）", ["panel/templates/*.html", "panel/templates/share/*.svg"]),
     ("页面", "图片、字体", [
-        ("panel/static/", "样式表 style.css、字体，图标（legends/ 传奇头像由 tools/legend_icons.py 生成、ranks/ 段位、"
+        ("panel/static/", "样式表 style.css、字体、finance_water.js（设置页收支公示卡片里的水池），图标（legends/ 传奇头像由 tools/legend_icons.py 生成、ranks/ 段位、"
                           "brands/ 关注我、partner/ 派圈助手、support/ 收款码），vendor/ 别人写的脚本（mpegts.js，看直播页的播放器，许可证在旁边）"),
         ("panel/prototype/", "最早的界面设计稿（只作参考，程序不用）")]),
     ("底座", None, [
         "code/evo_app.py", "code/paths.py", "code/source_run.py", "code/storage.py", "code/app_settings.py",
-        "code/data_move.py", "code/autostart.py", "code/process_info.py", "code/evo_usage.py", "code/icons.py",
+        "code/data_move.py", "code/old_data.py", "code/autostart.py", "code/process_info.py", "code/evo_usage.py",
+        "code/icons.py",
         "code/sounds.py",
         "code/webview2.py", "code/update_check.py", "code/update_patch.py", "code/updater.py", "code/mirrorchyan.py",
         "code/telemetry.py", "code/pc_info.py", "code/notice_check.py", "code/net_route.py", "code/send_logs.py",
@@ -79,12 +83,26 @@ SECTIONS = [
                          "auth.js 成员、邀请链接、登录，store.js 读写存储桶里的 JSON，data.js 选手库、赛程、改动记录（换队、并队、批量修改、主舞台记下的直播间），teams.js 战队的赛区（ALGS 四个大区）、整队删、一次删几位，"
                          "esports.js 检查和生成 esports.json（照 tools/esports.py），publish.js 发布、平台开关、有改动还没发布的提醒，"
                          "liquipedia.js 问 Liquipedia、整理数据，lpsync.js 定时抓（额度、失败重试）和待确认，"
-                         "overrides.js 手动修正 Liquipedia 的资料，manualpros.js Liquipedia 上没有页面的选手手动建资料，lpimport.js 从 Liquipedia 一键加进选手库，logos.js 战队队徽（队标库、挑选、上传、一键配队徽），statsroll.js 从匿名统计的数据库增量算「数据」页的数，feedback.js「反馈」页的数据（回复、改状态、藏、删、下载附带的日志），"
-                         "pages.js / pages_esports.js / pages_teams.js / pages_lp.js / pages_pros.js / pages_logos.js / pages_stats.js / pages_feedback.js 页面，test.mjs 测试（node server/team/test.mjs；"
-                         "testkit、test_members、test_esports、test_lp、test_pros、test_logos、test_main、test_nostream、test_lpimport、test_tidy、test_manualpros、test_stats、test_observers、test_teams、test_feedback），wrangler.toml 部署配置"),
+                         "overrides.js 手动修正 Liquipedia 的资料，manualpros.js Liquipedia 上没有页面的选手手动建资料，lpimport.js 从 Liquipedia 一键加进选手库，logos.js 战队队徽（队标库、挑选、上传、一键配队徽），statsroll.js 从匿名统计的数据库增量算「数据」页的数，feedback.js「反馈」页的数据（回复、改状态、藏、删、下载附带的日志），presets.js「方案」页的数据（玩家分享的启动项方案：审名字、藏、删、拉黑，直接用 server/community/community.js），"
+                         "pages.js / pages_esports.js / pages_teams.js / pages_lp.js / pages_pros.js / pages_logos.js / pages_stats.js / pages_feedback.js / pages_presets.js 页面，test.mjs 测试（node server/team/test.mjs；"
+                         "testkit、test_members、test_esports、test_lp、test_pros、test_logos、test_main、test_nostream、test_lpimport、test_tidy、test_manualpros、test_stats、test_observers、test_teams、test_feedback、test_presets），wrangler.toml 部署配置"),
         ("server/account/", "Evo 账户的服务器 account.evotracker.cn（Cloudflare Worker + D1 + 不公开的 R2，2026-12-01）：worker.js 邮箱验证码登录、"
-                            "昵称、换邮箱、注销、云备份（每台电脑每天一份、留 7 份），schema.sql 建表，test.mjs 测试（node server/account/test.mjs），"
-                            "wrangler.toml 部署配置")]),
+                            "昵称、换邮箱、注销、云备份（每台电脑每天一份、留 7 份），Cloudflare 发信额度用完时换腾讯云邮件推送发验证码，"
+                            "schema.sql 建表，test.mjs 测试（node server/account/test.mjs），tencent_template.html 腾讯云的验证码模板，"
+                            "tencent_check.mjs 检查腾讯云配好没有（用户拿自己的密钥跑），wrangler.toml 部署配置"),
+        ("server/pool/", "素材池的服务器 pool.evotracker.cn（Cloudflare Worker + D1 + 不公开的 R2，2026-12-02 部署）：玩家贡献的截图、"
+                         "录像片段，pool.js 上传、征集清单、贡献榜、我的、网站登录（转给账户服务器）、注销时全删、后台用的函数，"
+                         "worker.js 外壳和只能经 service binding 调的 AccountHooks、Admin，schema.sql 建表（migrations/ 给已有的库加列），"
+                         "test.mjs 测试（node server/pool/test.mjs），web/ 素材池网站（index.html、app.css、app.js，和官网同一套样子），"
+                         "wrangler.toml 部署配置"),
+        ("server/community/", "启动项方案分享的服务器 community.evotracker.cn（Cloudflare Worker + D1，2026-12-02 写的，还没部署）：community.js 分享、"
+                              "列表、赞踩、我的、注销时全删、后台用的函数，worker.js 外壳和只能经 service binding 调的 AccountHooks，"
+                              "options.js 白名单（tools/community_options.py 从 launch_options.py 生成），schema.sql 建表，"
+                              "test.mjs 测试（node server/community/test.mjs），wrangler.toml 部署配置"),
+        ("server/relay/", "香港备用线路（阿里云香港轻量服务器上的 Caddy，2026-12-04 上线）：Caddyfile 把 *.cnevo.cn 的几个子域名转给 "
+                          "evotracker.cn 上对应的服务器（带上玩家的真实 IP 和口令，dl 只转几个小文件），relay.conf 让 systemd 读进口令，"
+                          "README.md 服务器、部署、查看、换口令；client_ip.js 给各个 Worker 用的「玩家的 IP」（口令对上才认香港带来的真实 IP，"
+                          "账户、素材池、方案分享、统计服务器 import 它），test.mjs 它的测试（node server/relay/test.mjs）")]),
     ("录像", None, ["code/recorder.py", "code/match_recording.py", "code/highlights.py",
                   "code/obs_control.py", "code/obs_engine.py", "code/panel_recordings.py"]),
     ("测试工具（给玩家的 Evo测试工具.exe）", None, [
@@ -96,14 +114,14 @@ SECTIONS = [
     ("小程序", "只在本机", "小程序本身在公开仓库 Evo-Apex/paiquan-miniprogram。这里只在本机、不进 git（见 docs/小程序.md）："
                        "`miniprogram/`（本机的副本、预览工具）、`docs/小程序.md`、`tools/cloud_ping.py`"),
     ("开发用的脚本（tools/）", "打包、安装、发布", [
-        "tools/build.py", "tools/evo.spec", "tools/build_ffmpeg.py", "tools/obs_lite.py", "tools/obs_stub.c", "tools/obs_evo_control.c", "tools/install.py", "tools/release.py", "tools/publish.py",
-        "tools/installer.py", "tools/evo.iss",
-        "tools/cos.py", "tools/notice.py", "tools/esports.py", "tools/team.py", "tools/team_logos.py", "tools/build_tester.py", "tools/tester.spec", "tools/code_path.py", "tools/mpegts_patch.py",
+        "tools/build.py", "tools/evo.spec", "tools/build_ffmpeg.py", "tools/obs_lite.py", "tools/obs_stub.c", "tools/obs_evo_control.c", "tools/install.py", "tools/release.py", "tools/publish.py", "tools/changelog.py",
+        "tools/installer.py", "tools/evo.iss", "tools/contributors.py",
+        "tools/cos.py", "tools/notice.py", "tools/esports.py", "tools/finance.py", "tools/team.py", "tools/team_logos.py", "tools/build_tester.py", "tools/tester.spec", "tools/code_path.py", "tools/mpegts_patch.py",
         (".github/workflows/", "GitHub Actions（Mirror酱 提的 PR #4）：发 GitHub Release 时把压缩包和更新日志传给 Mirror酱"
                                "（国内渠道）；读的是 tag 指向的那个提交里的这两个文件")]),
     ("开发用的脚本（tools/）", "做素材", [
         "tools/make_icon.py", "tools/make_sounds.py", "tools/splash_fonts.py", "tools/legend_icons.py", "tools/weapon_templates.py",
-        "tools/feature_cards.py", "tools/release_card.py", "tools/window_shots.py"]),
+        "tools/feature_cards.py", "tools/release_card.py", "tools/window_shots.py", "tools/pool_examples.py"]),
     ("开发用的脚本（tools/）", "查问题、看数据", [
         "tools/ocr_probe.py", "tools/frame_capture.py", "tools/legend_capture.py", "tools/log_speed.py",
         "tools/diag_report.py", "tools/fetch_logs.py", "tools/tester_preview.py", "tools/stats_report.py", "tools/audience_report.py", "tools/d1_usage.py", "tools/summary_check.py", "tools/demo_data.py", "tools/demo_seasons.py",
@@ -120,10 +138,16 @@ SECTIONS = [
         ("release/", "发版用：更新内容.txt、使用说明.txt（随安装包）、做图流程.md + 宣传图.json（新功能配图）"),
         ("docs/", "说明文档（什么时候读哪一份见 AGENTS.md），images/ 是 README 的截图"),
         ("claude/", "进度和待办：progress.md、todo.md、progress_archive.md"),
-        ("README.md", "GitHub 上的介绍"), ("PRIVACY.md", "隐私说明"), ("LICENSE", "AGPL-3.0 许可证"),
+        ("README.md", "GitHub 上的介绍"), ("CHANGELOG.md", "各正式版本的玩家向更新记录（tools/changelog.py 同步）"),
+        ("CONTRIBUTING.md", "外部贡献者指南（分支规范、PR 标题、红线原则与本地测试）"),
+        ("SECURITY.md", "安全政策与私密漏洞上报渠道"), ("PRIVACY.md", "隐私说明"), ("LICENSE", "AGPL-3.0 许可证"),
         (".github/CODEOWNERS", "代码负责人：所有 PR 要 AugustHuangMX 批准才能合并进 main"),
+        (".github/ISSUE_TEMPLATE/", "GitHub Issue 表单模板（Bug 反馈、OCR 适配、功能建议与分流配置）"),
+        (".github/PULL_REQUEST_TEMPLATE.md", "GitHub PR 模板（标题规范、关联 Issue、原则红线与验证自检清单）"),
+        (".github/labels.yml", "GitHub 标签清单：Issue 表单用到的 bug、enhancement 和等截图用的 waiting-screenshots"),
         ("AGENTS.md", "项目说明（给 Claude、Antigravity 等 AI 编程助手的）"),
-        ("CLAUDE.md", "Claude 的入口：引用 AGENTS.md，再加几条只有 Claude 用得上的"), (".gitignore", "不进 git 的文件（每一项为什么不进写在旁边）")]),
+        ("CLAUDE.md", "Claude 的入口：引用 AGENTS.md，再加几条只有 Claude 用得上的"), (".gitignore", "不进 git 的文件（每一项为什么不进写在旁边）"),
+        (".gitattributes", "换行符规则：传到 Linux 服务器上的 server/relay/ 一直用 LF（这台电脑 core.autocrlf=true，检出时会换成 CRLF）")]),
 ]
 
 HEADER = """# 代码地图

@@ -75,7 +75,7 @@ def fake_page_checks():
 
 
 def real_site_checks():
-    index = ROOT / "site" / "index.html"
+    index = publish.INDEX  # 官网仓库在 Evo 仓库旁边（E:\Evo-Apex\site）
     if not index.is_file():
         print("  ⏭ 没有 site/index.html（官网只在开发电脑上）：不查真的官网")
         return {}

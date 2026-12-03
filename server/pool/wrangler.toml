@@ -1,0 +1,45 @@
+# 素材池（server/pool，2026-12-02 用户定的，见 pool.js 开头）。部署前都先问用户：
+# ① wrangler d1 create evo-pool --location apac，把 database_id 填到下面
+# ② wrangler d1 execute evo-pool --remote --file schema.sql
+# ③ wrangler r2 bucket create evo-pool --location apac（不设生命周期：用户定的暂时不删）
+# ④ cd server/pool && wrangler deploy（pool.evotracker.cn 自定义域名）
+# ⑤ 之后账户服务器（server/account）再接 AccountHooks、重新部署（先部署这个，再部署账户服务器）
+# 网站上的 Turnstile：wrangler secret put TURNSTILE_SECRET（没设就不查）
+name = "evo-pool"
+main = "worker.js"
+compatibility_date = "2026-06-01"
+workers_dev = false  # 只用自己的域名（国内连不上 workers.dev）
+preview_urls = false
+
+routes = [
+  { pattern = "pool.evotracker.cn", custom_domain = true },
+]
+
+# 素材池网站（第 ④ 步，2026-12-02）：web/ 里的网页文件由 Cloudflare 直接发（缓存在边缘，不经过下面的代码）；
+# /v1/ 开头的是接口，先交给 worker.js。网站和接口同一个域名，网站登录的 Cookie 才用得上（pool.js 不回 CORS 头）
+[assets]
+directory = "./web"
+run_worker_first = ["/v1/*"]
+
+[[d1_databases]]
+binding = "DB"
+database_name = "evo-pool"
+database_id = "4fb8346b-31ef-4521-92fb-daacbaf57b8c"  # 2026-12-02 建的，在亚太地区（APAC）
+
+[[r2_buckets]]
+binding = "FILES"
+bucket_name = "evo-pool"
+
+# 认人：问 Evo 账户服务器（GET /v1/me），网站登录也转给它
+[[services]]
+binding = "ACCOUNT"
+service = "evo-account"
+
+# 同一个账户一分钟最多传几份（只在 Cloudflare 那边短时间计数，不存下来）
+[[ratelimits]]
+name = "UPLOAD_LIMITER"
+namespace_id = "3001"
+simple = { limit = 120, period = 60 }
+
+[observability]
+enabled = false  # 不记请求日志（里面会有登录钥匙、IP 地址）

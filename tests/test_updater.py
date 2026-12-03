@@ -5,6 +5,8 @@
 - latest.json 从 dl.evotracker.cn 读不到（或格式不对）时改读 COS 上的
 - 下载：下载好、核对、解压后显示"已下载好"；SHA-256 对不上、服务器上没有（404）、压缩包里的路径往外跑、
   没有 Evo.exe 都报错并删掉下了一半的文件；下载中可以取消；不是打包版、没接上托盘、没有安装包信息时只能去官网
+- 刚解压的文件被别的程序开着（像杀毒软件在检查，反馈版 #76）：照样下载好（不改文件夹名）；解压时写不进：
+  报错写明原因，下载好的包留着，重试不重新下载；留着的包对不上就重新下；清理时删掉旧版本留着的包
 - 点"立即更新"先重新查一次最新版本：查到更新的就改下新的，没查到就照旧下点的那个，最新不比现在装的新就不下；
   查的这一步可以取消；正在下旧版本时点"立即更新"会停掉旧的、改下新的（新旧两个下载线程互不影响）
 - 备用线路：主线路 404、中途断了、太慢都换到备用线路，从断的地方接着下（那边不支持接着下就从头下）；
@@ -336,6 +338,126 @@ def download_checks(base):
         updater._hooks = None
         out["没接上托盘程序（单独运行面板）：只能去官网"] = updater.state(good)["phase"] == "manual"
     out["没有新版本：不显示"] = updater.state(None) is None
+    return out
+
+
+def _hold_open(path, seconds):
+    """像杀毒软件检查新文件那样把 path 开着 seconds 秒（另一个线程里关）。"""
+    f = open(path, "rb")  # noqa: SIM115  要一直开着
+    threading.Timer(seconds, f.close).start()
+
+
+def locked_checks(base):
+    """2026-12-02 反馈版 #76：刚解压出来的文件被杀毒软件开着检查时，以前"先解压到 .tmp 再改名"一步过不去
+    （[WinError 5] 拒绝访问），玩家每点一次重试都重新下 154 MB。"""
+    out = {}
+    real_extractall = zipfile.ZipFile.extractall
+    real_apply = update_patch.apply
+
+    def extractall_then_scanned(self, path=None, *args, **kwargs):
+        real_extractall(self, path, *args, **kwargs)
+        _hold_open(Path(path) / "Evo" / "_internal" / "new.txt", 1.5)
+
+    with App("locked-full") as app, mock.patch.object(zipfile.ZipFile, "extractall", extractall_then_scanned):
+        good = latest_for(base, "/locked-9.6.0.zip", package(GOOD_FILES), "9.6.0")
+        updater.start_download(good)
+        state = wait_done(good)
+        out["解压完有文件被别的程序开着（像杀毒软件在检查）：照样下载好，不改文件夹名、不留 .tmp"] = (
+            state["phase"] == "ready" and updater.staged("9.6.0")
+            and not list((app.dir / "_update").glob("*.tmp")))
+
+    def apply_then_scanned(patch_zip, current, target, *args):
+        result = real_apply(patch_zip, current, target, *args)
+        _hold_open(Path(target) / "Evo" / "Evo.exe", 1.5)
+        return result
+
+    old_zip, new_zip = FOLDER / "locked-old.zip", FOLDER / "locked-new.zip"
+    old_zip.write_bytes(package(OLD_FILES, stored=True))
+    new_zip.write_bytes(package(NEW_FILES, stored=True))
+    def with_patch(version):
+        patch_file = FOLDER / f"locked-patch-{version}-{time.monotonic_ns()}.zip"
+        update_patch.make(old_zip, new_zip, patch_file, storage.APP_VERSION, version)
+        patch_data = patch_file.read_bytes()
+        latest = latest_for(base, f"/locked-{version}-full.zip", new_zip.read_bytes(), version)
+        Handler.files[f"/locked-{version}-patch.zip"] = patch_data
+        latest["download"]["patches"] = {storage.APP_VERSION: {
+            "url": f"{base}/locked-{version}-patch.zip", "size": len(patch_data), "mirrors": [],
+            "sha256": hashlib.sha256(patch_data).hexdigest()}}
+        return latest
+
+    with App("locked-patch") as app, mock.patch.object(update_patch, "apply", apply_then_scanned):
+        make_tree(app.dir, {name.removeprefix("Evo/"): body for name, body in OLD_FILES.items()})
+        latest = with_patch("9.6.1")
+        updater.start_download(latest)
+        state = wait_done(latest)
+        out["补丁包拼好后有文件被开着：照样下载好"] = state["phase"] == "ready" and updater.staged("9.6.1")
+
+    real_extract = updater.extract
+    calls = []
+
+    def locked_once(zip_path, target, version):
+        calls.append(version)
+        if len(calls) == 1:
+            raise PermissionError(13, "拒绝访问。")
+        return real_extract(zip_path, target, version)
+
+    with App("locked-retry") as app, mock.patch.object(updater, "extract", locked_once):
+        Handler.requests.clear()
+        good = latest_for(base, "/locked-9.6.2.zip", package(GOOD_FILES), "9.6.2")
+        kept = updater._kept_path(good["download"], "9.6.2")
+        updater.start_download(good)
+        first = wait_done(good)
+        kept_after_fail = kept.is_file()
+        updater.start_download(good)
+        second = wait_done(good)
+        downloads = sum(1 for path, _ in Handler.requests if path == "/locked-9.6.2.zip")
+        out["解压时文件被占着：报错写明多半是杀毒软件、重试不用重新下载，下载好的包留着"] = (
+            first["phase"] == "failed" and "杀毒软件" in first["error"] and "不用重新下载" in first["error"]
+            and kept_after_fail and not list((app.dir / "_update").glob("*.part")))
+        out["再点重试：用留着的包，不再下载，照样装好；留着的包用掉了"] = (
+            second["phase"] == "ready" and updater.staged("9.6.2") and downloads == 1 and not kept.exists()
+            and any("不再重新下载" in m for m in app.logs))
+
+    apply_calls = []
+
+    def apply_locked_once(*args):
+        apply_calls.append(1)
+        if len(apply_calls) == 1:
+            raise PermissionError(13, "拒绝访问。")
+        return real_apply(*args)
+
+    with App("locked-patch-retry") as app, mock.patch.object(update_patch, "apply", apply_locked_once):
+        make_tree(app.dir, {name.removeprefix("Evo/"): body for name, body in OLD_FILES.items()})
+        Handler.requests.clear()
+        latest = with_patch("9.6.3")
+        updater.start_download(latest)
+        first = wait_done(latest)
+        updater.start_download(latest)
+        second = wait_done(latest)
+        reqs = [path for path, _ in Handler.requests]
+        out["补丁包拼的时候被占着：报错；重试用留着的补丁包，不重新下载、不改下完整的"] = (
+            first["phase"] == "failed" and "杀毒软件" in first["error"] and second["phase"] == "ready"
+            and reqs == ["/locked-9.6.3-patch.zip"])
+
+    with App("locked-bad-kept") as app:
+        Handler.requests.clear()
+        good = latest_for(base, "/locked-9.6.4.zip", package(GOOD_FILES), "9.6.4")
+        kept = updater._kept_path(good["download"], "9.6.4")
+        kept.parent.mkdir(parents=True, exist_ok=True)
+        kept.write_bytes(b"x" * good["download"]["size"])  # 大小一样、内容被改过
+        updater.start_download(good)
+        state = wait_done(good)
+        out["留着的包对不上（被改过）：删掉、重新下载，照样装好"] = (
+            state["phase"] == "ready" and not kept.exists()
+            and [path for path, _ in Handler.requests] == ["/locked-9.6.4.zip"])
+
+        work = app.dir / "_update"
+        make_tree(app.dir, {"_update/0.0.2.tmp/Evo/Evo.exe": b"x", "_update/kept-0.0.2-0123456789abcdef.zip": b"x",
+                            "_update/kept-99.0.1-0123456789abcdef.zip": b"x", "_update/notes.txt": b"x"})
+        updater.cleanup()
+        out["清理：删掉旧版本留着的包和以前留下的 .tmp，更新的版本留着的包不动、别的文件不动"] = (
+            not (work / "0.0.2.tmp").exists() and not (work / "kept-0.0.2-0123456789abcdef.zip").exists()
+            and (work / "kept-99.0.1-0123456789abcdef.zip").exists() and (work / "notes.txt").exists())
     return out
 
 
@@ -956,6 +1078,7 @@ def main():
         checks.update(version_checks())
         checks.update(latest_checks(base))
         checks.update(download_checks(base))
+        checks.update(locked_checks(base))
         checks.update(start_guard_checks(base))
         checks.update(recheck_checks(base))
         checks.update(switch_checks(base))

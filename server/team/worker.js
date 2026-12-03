@@ -1,6 +1,7 @@
 // Evo 后台（2026-11-17 用户决定，原来叫"赛事数据的协作网页"，11-19 改名）：Cloudflare Worker，地址 https://team.evotracker.cn。
 // 11-19 起也是 Evo 的数据中心：「数据」页显示日活、对局等趋势（statsroll.js 每 3 小时从匿名统计的数据库增量算好，pages_stats.js）。
 // 11-30 起「反馈」页：回复、管理玩家在 Evo 反馈版发的反馈（feedback.js、pages_feedback.js）。
+// 12-02 起「方案」页：玩家在 Evo 工具页「启动项」分享的方案，审方案名、藏、删、拉黑（presets.js、pages_presets.js）。
 // 几个人一起管选手库、赛程和从 Liquipedia 抓来的选手资料，管好了发布成 Evo 赛事页读的 esports.json。
 // 计划和用户定的做法见 claude/todo.md「赛事数据管理网页」；部署、怎么用见 docs/底座.md"协作网页"。
 //
@@ -41,6 +42,8 @@ import { manualProPage, newProPage, proHref, proPage, prosPage, teamProfilePage 
 import { statsPage } from "./pages_stats.js";
 import { VIEWS, deleteFeedback, feedbackCounts, feedbackList, hideFeedback, logFile as feedbackLog, saveFeedback } from "./feedback.js";
 import { feedbackPage } from "./pages_feedback.js";
+import { VIEWS as PRESET_VIEWS, authorAction, presetAction, presetCounts, presetList } from "./presets.js";
+import { presetsPage } from "./pages_presets.js";
 import { daily, isoDay, rollup } from "./statsroll.js";
 import { createPro, deletePro, manualPros, onLiquipedia, savePro, visible } from "./manualpros.js";
 import { merged, overrides, removeOverride, resolveConflict, setOverride } from "./overrides.js";
@@ -267,6 +270,39 @@ export async function handle(request, env, now = Date.now()) {
     } catch (error) {
       if (!(error instanceof Refuse)) throw error;
       return show(params, { error: error.message, ok: "" }, 400);
+    }
+  }
+
+  // ---------- 方案（12-02；玩家在 Evo 工具页「启动项」分享的，数据在方案分享服务器的数据库里，见 presets.js） ----------
+  if (path === "/presets" || path.startsWith("/presets/")) {
+    const viewOf = (value) => (Object.hasOwn(PRESET_VIEWS, value) ? value : "pending");
+    const show = async (view, options = {}, status = 200) => {
+      const [rows, counts] = await Promise.all([presetList(env, view), presetCounts(env)]);
+      return respond(presetsPage(me, { rows, counts, view, now, ...options }), { status });
+    };
+    if (path === "/presets" && method === "GET") {
+      try {
+        return await show(viewOf(url.searchParams.get("view")), { ok: url.searchParams.get("ok") ?? "" });
+      } catch (error) {
+        if (!(error instanceof Refuse)) throw error;
+        return respond(messagePage("打不开", error.message, me), { status: 400 });
+      }
+    }
+    const one = path.match(/^\/presets\/(\d{1,9})\/(approve|reject|hide|unhide|show|unshow|delete)$/);
+    const author = path.match(/^\/presets\/author\/([0-9a-f]{32})\/(ban|unban|hidename|showname)$/);
+    if (!one && !author) return notFound();
+    if (method !== "POST") return notFound();
+    if (!can(me, "edit")) return readOnly();
+    const form = await readFields(request);
+    const view = viewOf(form.back);
+    try {
+      if (one) await presetAction(env, Number(one[1]), one[2]);
+      else await authorAction(env, author[1], author[2]);
+      const action = one ? one[2] : author[2];
+      return redirect(`/presets?view=${view}&ok=${action}${one && action !== "delete" ? `#p${one[1]}` : ""}`);
+    } catch (error) {
+      if (!(error instanceof Refuse)) throw error;
+      return show(view, { error: error.message }, 400);
     }
   }
 

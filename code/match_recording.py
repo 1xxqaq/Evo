@@ -29,7 +29,8 @@
 - 录制策略"OBS"（obs_control.py，2026-11-29）：用玩家自己的 OBS 录（obs_control.ObsRecording，用法和内置 OBS 的
   一样，事件照样记）。记录程序一开始（看到 Apex 启动）OBS 没开着就帮玩家打开（缩在托盘里），开局时就准备好了
 - 录制策略"Evo"用 Evo 带的精简 OBS 录（obs_engine.py，2026-11-30 用户定的；以前 Evo 自己用 ffmpeg 抓画面、编码）：
-  obs_engine.EmbeddedRecording，用法一样。记录程序一开始在后台先探一遍这台电脑的 OBS 能用哪些编码器；
+  obs_engine.EmbeddedRecording，用法一样。第一次认出大厅时（或开始记录 WARM_UP_SECONDS 秒后）在后台先探一遍这台电脑的
+  OBS 能用哪些编码器（不在 Apex 刚启动、显卡正忙时探；探的结果靠不住时开录时再探，见 obs_engine.unsure）；
   第一次开录前在后台把上次 Evo 崩了时 OBS 录到一半的文件转成 MP4（obs_engine.recover_leftovers）
 """
 
@@ -58,6 +59,9 @@ DEFAULT_LIMIT_GB = 30
 PENDING_DIR = "recording_pending"  # 数据文件夹里：停止记录时还没读完击杀的几局（下次记录时接着读，见 _save_pending）
 CLOSE_SECONDS = 30  # 停止记录时最多读多久（config 的 kills.close_seconds；托盘等记录程序 60 秒就强制结束它）
 POLL_SECONDS = 1.0  # 多久看一次 ffmpeg 还在不在录
+# 内置 OBS 在后台先探编码器：第一次认出大厅时探，开始记录这么久还没认出大厅也探。以前一开始记录（看到 Apex 启动）就探：
+# 那几秒显卡正忙，N 卡插件的检测程序（只等 2.5 秒）会超时（2026-12-02 反馈版 #71，见 obs_engine.UNSURE_NVENC）
+WARM_UP_SECONDS = 60
 BANNER = object()  # 在开局画面试过开录、还不知道是哪一局（见 _new_match）
 TRANSITIONS = {  # (之前的状态, 现在的状态) → 事件
     (STATE_ALIVE, STATE_KNOCKED): "knocked",
@@ -170,13 +174,13 @@ class MatchRecorder:
         self.genuine = False  # 正在录的这一段看到过开局画面或结算画面（是正式的一局）；都没看到的多半是靶场，录完不留
         self.banner_at = None  # 录制起点是"跳伞时"：这一局看到开局画面的时刻（等认出左下角再开录，到时候没认出就兜底开录）
         self.fallback = False  # 这一次开录是兜底的（开局画面以后很久没认出左下角）
+        self.warm_at = None  # 内置 OBS：到这个时刻（或第一次认出大厅）在后台先探编码器（_warm_up）；None = 不用探了
         self._load_pending()
         settings = self.settings()
         if settings.get(SETTING, False) and obs_control.strategy(settings) == "obs":
             self._ensure_obs(settings)  # 记录程序是看到 Apex 启动才开的：这时打开 OBS，开局时就准备好了
-        elif settings.get(SETTING, False):  # 内置 OBS：先探编码器（约 1–6 秒），开局时就不用等
-            threading.Thread(target=self.engine.warm_up, kwargs={"log": self.log}, name="内置 OBS 探编码器",
-                             daemon=True).start()
+        elif settings.get(SETTING, False):  # 内置 OBS：先探编码器（约 1–6 秒），开局时就不用等；等到大厅再探（_warm_up）
+            self.warm_at = self.clock() + WARM_UP_SECONDS
 
     # ---------- 记录程序调用的 ----------
 
@@ -184,6 +188,7 @@ class MatchRecorder:
         """frame：这一张截图（认"击倒"用；不给就不认）。"""
         tick = self.clock()
         self.hud = in_match.hud
+        self._warm_up(screen, tick)
         if self.rec is not None:
             if screen == "match_start" and not self.genuine:  # 靶场里直接排进了一局：靶场那段收尾（不留），这一局重新开录
                 self._finish()
@@ -260,6 +265,19 @@ class MatchRecorder:
         self.rules = self.rules or recorder.load_rules()
         return float(self.rules.get("drop_fallback_seconds", 120))
 
+    def _warm_up(self, screen, tick):
+        """内置 OBS：在后台先探编码器（约 1–6 秒），开局时就不用等。等第一次认出大厅、或开始记录 WARM_UP_SECONDS 秒以后才探，
+        不在看到 Apex 启动那一刻探（2026-12-02 反馈版 #71：那几秒显卡正忙，N 卡插件的检测程序超时，只探出 x264）。
+        只探一次；已经试过开录（开录时自己会探）、或者录像关了、换成了录制策略 OBS，就不探了。"""
+        if self.warm_at is None or (screen != "lobby" and tick < self.warm_at):
+            return
+        self.warm_at = None
+        settings = self.settings()
+        if not settings.get(SETTING, False) or obs_control.strategy(settings) == "obs":
+            return
+        threading.Thread(target=self.engine.warm_up, kwargs={"log": self.log}, name="内置 OBS 探编码器",
+                         daemon=True).start()
+
     def _say_once(self, text):
         if text not in self.said:
             self.said.add(text)
@@ -282,6 +300,7 @@ class MatchRecorder:
 
     def _start(self, in_match):
         settings = self.settings()
+        self.warm_at = None  # 开录时内置 OBS 自己会探编码器，后台不用再先探
         fallback, self.fallback, self.banner_at = self.fallback, False, None
         # 这一局试过了：开局画面时还不知道是哪一局（BANNER），看到自己的界面以后在 _follow 里换成 InMatchWatcher.started
         self.covered = BANNER if in_match.started is None else in_match.started

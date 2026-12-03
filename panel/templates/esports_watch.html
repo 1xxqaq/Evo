@@ -1256,7 +1256,7 @@
         if (!window.mpegts || !mpegts.getFeatureList().mseLivePlayback) throw new Error("这个窗口放不了这种视频");
         var wanted = saved("evo-watch-q-" + p.platform, "");
         // s：第几格（后台每格一路中转，这一格开新的一路才停它上一路）
-        return fetch(p.play + "?s=" + cell.index + (wanted ? "&q=" + encodeURIComponent(wanted) : ""), { cache: "no-store" }).then(function (r) { return r.json(); });
+        return fetch(p.play + "?s=" + cell.index + (wanted ? "&q=" + encodeURIComponent(wanted) : "") + "&t=" + encodeURIComponent(data.token), { cache: "no-store" }).then(function (r) { return r.json(); });
       }).then(function (info) {
         if (seq !== cell.seq) return;
         if (!info.ok) {

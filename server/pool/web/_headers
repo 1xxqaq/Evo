@@ -1,0 +1,12 @@
+# 素材池网站的响应头（Workers 静态文件认这个文件；/v1 接口的回答不经过它，见 pool.js）。
+# 安全：只用本站自己的文件（脚本、样式、图片、字体），不加载任何外部资源；不许别的网站把本站嵌进去。
+# 图片和录像只从本站的 /v1/my/items/…/file 读，上传前的预览是本机的 blob: 地址。
+# 缓存：字体不会再变，缓存一年；app.css、app.js 改了就换 index.html 里的 ?v=（evotracker.cn 的浏览器缓存是 4 小时）
+/*
+  Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' blob:; media-src 'self' blob:; connect-src 'self'; font-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: strict-origin-when-cross-origin
+  Permissions-Policy: camera=(), microphone=(), geolocation=()
+
+/fonts/*
+  Cache-Control: public, max-age=31536000, immutable

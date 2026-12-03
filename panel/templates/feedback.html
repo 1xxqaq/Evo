@@ -336,7 +336,7 @@
     });
   }
   function load(force, then) {
-    return fetch(URLS.list + (force ? "?force=1" : "")).then(function (r) { return r.json(); }).then(function (res) {
+    return fetch(URLS.list + (force ? "?force=1&t=" + encodeURIComponent(TOKEN) : "")).then(function (r) { return r.json(); }).then(function (res) {
       if (!res.ok) throw res;
       data = res;
       voted = setOf(res.voted); mine = setOf(res.mine); reported = setOf(res.reported);

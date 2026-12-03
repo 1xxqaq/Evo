@@ -1,0 +1,36 @@
+# 启动项方案分享（server/community，2026-12-02 用户定的，见 community.js 开头）。部署前都先问用户：
+# ① wrangler d1 create evo-community --location apac，把 database_id 填到下面
+# ② wrangler d1 execute evo-community --remote --file schema.sql
+# ③ cd server/community && wrangler deploy（community.evotracker.cn 自定义域名）
+# ④ 之后账户服务器（server/account）再接 AccountHooks、重新部署（「账号系统长线规划」窗口改；先部署这个，再部署账户服务器）
+# ⑤ 后台（server/team）绑同一个 D1、重新部署，才有「方案」页
+# 改了 code/launch_options.py 的清单：python tools/community_options.py 重新生成 options.js，再部署这里
+name = "evo-community"
+main = "worker.js"
+compatibility_date = "2026-06-01"
+workers_dev = false  # 只用自己的域名（国内连不上 workers.dev）
+preview_urls = false
+
+routes = [
+  { pattern = "community.evotracker.cn", custom_domain = true },
+]
+
+[[d1_databases]]
+binding = "DB"
+database_name = "evo-community"
+database_id = "49fe54e6-0b22-4edd-a723-191e4e3f8fa4"  # 2026-12-03 建的，在亚太地区（APAC）
+
+# 认人：问 Evo 账户服务器（GET /v1/me）
+[[services]]
+binding = "ACCOUNT"
+service = "evo-account"
+
+# 同一个账户一分钟最多分享、投票几次（只在 Cloudflare 那边短时间计数，不存下来）
+[[ratelimits]]
+name = "WRITE_LIMITER"
+namespace_id = "4001"  # 账户服务器用 200x、素材池用 300x
+simple = { limit = 30, period = 60 }
+
+# 不写日志：不存 IP、请求内容
+[observability]
+enabled = false

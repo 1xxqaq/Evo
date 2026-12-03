@@ -1,7 +1,14 @@
-"""记录程序的截屏：Windows 11 上只抓 Apex 的窗口（Windows Graphics Capture），用不了时退回截整个主显示器（capture.py）。
+"""记录程序的截屏：默认截整个主显示器（capture.py：dxcam，再不行 mss），设置页"截屏方式"可以改成只抓 Apex 的窗口（Windows Graphics Capture）。
 
-2026-11-30 用户定的（群友把截屏改成只抓窗口打了十几局：开局开小窗看视频时，截整个屏幕截到的是小窗，开局画面、
-结算画面常认不出；只抓窗口截到的是游戏自己画的画面，挡住了也照样有）。只抓窗口还有这些好处：
+截屏方式（设置 capture_method，SCREEN / WINDOW，2026-12-02 用户定的）：
+- 默认截整个屏幕：0.7.7、0.8.0 默认只抓窗口时，反馈版 #67、#78 两位（Apex 全屏、165 / 240 Hz 屏）一开 Evo 游戏就卡、
+  关掉就好；#67 那台 0.7.6 用 dxcam 连打一晚没事。只抓窗口要一直开着一个抓这个窗口的会话（不管取不取图），
+  推断是它让全屏游戏没法直接送上屏幕（见 docs/识别经验.md"只抓窗口让游戏卡"）
+- 玩家可以自己选只抓窗口（开小窗盖住游戏时也认得出）；记录中途改了，几秒内就换过去（CHECK_SECONDS 看一眼设置）
+- 选截整个屏幕时和 0.7.6 一样：dxcam，建不起来先把 Evo.exe 设成「节能」重开，再不行 mss（capture.open_camera），不偷偷换成只抓窗口
+
+只抓窗口（2026-11-30 用户定的：群友把截屏改成只抓窗口打了十几局，开局开小窗看视频时，截整个屏幕截到的是小窗，开局画面、
+结算画面常认不出；只抓窗口截到的是游戏自己画的画面，挡住了也照样有）的好处：
 - 不管游戏开在哪块显示器上、是不是窗口模式（窗口模式只给画游戏的那一块，标题栏、边框裁掉），截到的都是游戏画面
 - 不走桌面复制（DXGI），没有"访问丢失"（2026-11-30 日志 2FEPU3：一次访问丢失以后 dxcam 截到的不再是游戏，
   卡了 82 分钟），双显卡的笔记本上屏幕接在哪块显卡上都截得到（dxcam 会报 DXGI_ERROR_UNSUPPORTED，见 capture.py）
@@ -12,7 +19,7 @@
 只向 Windows 要这个窗口合成好的画面（和截图工具、Xbox Game Bar、录像的 gfxcapture 一样），不打开游戏进程（原则 1）；
 窗口按"归哪个进程"找（recorder.find_window）。
 
-什么时候退回截整个主显示器（GameCamera，日志里写清楚为什么）：
+选了只抓窗口时，什么时候退回截整个主显示器（GameCamera，日志里写清楚为什么）：
 - Windows 10（版本号 20348 以前）：抓的时候 Windows 在窗口外面画一圈黄框，关不掉（和 0.7.6 录像的决定一样，见 docs/录像.md）
 - 还没找到 Apex 的窗口（刚启动）、窗口没了：先截整个屏幕，每隔几秒再找
 - 只抓窗口出错；或者 Apex 在前台、却很久一张新画面都没有 / 一直全黑（可能是勾了"禁用全屏优化"的独占全屏）：
@@ -46,8 +53,11 @@ B8G8R8A8 = 87  # DirectXPixelFormat_B8G8R8A8UIntNormalized（= DXGI_FORMAT_B8G8R
 POOL_SIZE = 2  # 帧池里几张：取的时候留下最新的一张、空出一格等更新的
 MIN_UPDATE_MS = 100  # 限频：两张之间至少隔多久（Evo 最快 0.3 秒要一张）
 FRESH_WAIT = 0.05  # 帧池里最新的那张可能是上次取完以后的第一张（最多旧一个截屏间隔）：再等这么久看有没有更新的（秒）
-BLACK = 16  # 抽样的点最亮也不到这么亮：算全黑
 DWMWA_EXTENDED_FRAME_BOUNDS = 9
+SETTING_KEY = game_window.CAPTURE_KEY  # 设置页"截屏方式"（数据文件夹的 settings.json；定义在 game_window，面板也读）
+SCREEN, WINDOW = game_window.CAPTURE_SCREEN, game_window.CAPTURE_WINDOW  # 截整个屏幕（dxcam，再不行 mss）、只抓 Apex 的窗口
+CHOICES = game_window.CAPTURE_CHOICES
+DEFAULT = SCREEN
 
 
 class WindowGone(Exception):
@@ -192,6 +202,11 @@ def supported(build=None):
     if build < BORDERLESS_BUILD:
         return False, "Windows 10 上只抓窗口时屏幕上会有一圈黄框（系统画的，关不掉）"
     return True, None
+
+
+def choice():
+    """设置页选的截屏方式：SCREEN（默认）或 WINDOW（game_window.capture_choice）。"""
+    return game_window.capture_choice()
 
 
 def client_box(bounds, client, size):
@@ -363,25 +378,30 @@ def _game_in_front():
 
 
 class GameCamera:
-    """记录程序用的截屏对象：能只抓 Apex 的窗口就只抓窗口，不能就截整个主显示器（capture.open_camera：dxcam，
-    再不行 mss）。用法和 capture.open_camera 给的一样（width、height、grab、release），外加：
+    """记录程序用的截屏对象，按设置页的截屏方式（prefer() 给 SCREEN / WINDOW）：
+    - SCREEN（默认）：截整个主显示器（capture.open_camera：dxcam，再不行 mss）
+    - WINDOW：能只抓 Apex 的窗口就只抓窗口，不能就截整个主显示器
+    记录中途改了设置：每隔 CHECK_SECONDS 看一眼，几秒内换过去（日志写一行）。
+    用法和 capture.open_camera 给的一样（width、height、grab、release），外加：
     method（"wgc" / "dxcam" / "mss"）、label（日志里怎么写这种截法）、reset(为什么)、summary()。
     log：写日志；restart：同 capture.open_camera（第一次截整个屏幕时 dxcam 建不起来、刚设成「节能」→ 抛出 NeedRestart）。
-    find_window、in_front、clock、build、open_window、open_screen：测试换成假的。"""
+    prefer、find_window、in_front、clock、build、open_window、open_screen：测试换成假的。"""
 
-    CHECK_SECONDS = 5  # 每隔几秒看一眼 Apex 的窗口：换了、没了，或者截整个屏幕时窗口出来了
+    CHECK_SECONDS = 5  # 每隔几秒看一眼设置和 Apex 的窗口：截屏方式改了；只抓窗口时窗口换了、没了、出来了
     NO_FRAME_SECONDS = 20  # 只抓窗口时，Apex 在前台、却这么久没有一张像样的新画面（没有新画面或全黑）：这次记录不再用
     MAX_FAILURES = 3  # 只抓窗口出错这么多次：这次记录不再用
 
-    def __init__(self, log, restart=True, find_window=None, in_front=None, clock=time.monotonic, build=None,
-                 open_window=None, open_screen=None):
+    def __init__(self, log, restart=True, prefer=None, find_window=None, in_front=None, clock=time.monotonic,
+                 build=None, open_window=None, open_screen=None):
         self.log, self.restart, self.clock = log, restart, clock
+        self.prefer = prefer or choice
         self.find_window = find_window or game_window_handle
         self.in_front = in_front or _game_in_front
         self.open_window = open_window or WgcWindowCamera
         self.open_screen = open_screen or capture.open_camera
         ok, why = supported(build)
-        self.blocked = None if ok else why  # 这次记录不用只抓窗口的原因
+        self.unsupported = None if ok else why  # 这台电脑不能只抓窗口的原因（Windows 10 等）
+        self.blocked = self.unsupported  # 这次记录不用只抓窗口的原因（还有出错太多、一直没画面）
         self.wgc = self.hwnd = self.screen = None
         self.screen_method = None
         self.starting = True  # 还在建：只有这时截整个屏幕可以要求新开记录程序（capture.NeedRestart），记录中途不行
@@ -389,12 +409,46 @@ class GameCamera:
         self.last_good = None  # 只抓窗口时最近一张像样的新画面（不是空、不是全黑）的时刻
         self.front_since = self.next_front_check = None  # 没有像样的画面时：Apex 从什么时候起一直在前台
         self.used = set()  # 这次记录用过哪些截法（"本次记录"一行写）
+        self.want = DEFAULT
+        self.want = self._ask()  # 设置页选的截屏方式
         self.next_check = clock() + self.CHECK_SECONDS
-        self._find()
-        if self.wgc is None and self.screen is None:
+        if self.want == WINDOW:
+            self._find()
+            if self.wgc is None and self.screen is None:
+                self._open_screen()
+                self.log(f"截屏：没有只抓 Apex 的窗口（{self.blocked or '还没找到 Apex 的窗口，过几秒再找'}），截整个主显示器")
+        else:
             self._open_screen()
-            self.log(f"截屏：没有只抓 Apex 的窗口（{self.blocked or '还没找到 Apex 的窗口，过几秒再找'}），截整个主显示器")
+            self.log(f"截屏：截整个主显示器（{self.screen_method}；设置页的截屏方式是\"截整个屏幕\"）")
         self.starting = False
+
+    def _ask(self):
+        """设置页现在选的截屏方式；读设置出错时照旧。"""
+        try:
+            value = self.prefer()
+        except Exception:  # noqa: BLE001 读设置出什么错都不能让截屏停下
+            return self.want
+        return value if value in CHOICES else DEFAULT
+
+    def _apply_choice(self):
+        """记录中途设置页改了截屏方式：换过去，写一行日志。"""
+        want = self._ask()
+        if want == self.want:
+            return
+        self.want = want
+        if want == SCREEN:
+            self._close_wgc()
+            self._open_screen()
+            self.log(f"截屏：设置页改成了\"截整个屏幕\"，换成截整个主显示器（{self.screen_method}）")
+            return
+        if self.unsupported:
+            self.log(f"截屏：设置页改成了\"只抓 Apex 的窗口\"，但 {self.unsupported}，照旧截整个主显示器")
+            return
+        self.blocked, self.failures = None, 0  # 玩家自己选的：这次记录里出过错、退回过也再试
+        self.log("截屏：设置页改成了\"只抓 Apex 的窗口\"")
+        self._find()
+        if self.wgc is None and not self.failures:
+            self.log("截屏：还没找到 Apex 的窗口，先照旧截整个主显示器，过几秒再找")
 
     # ---------- 现在用的是哪种 ----------
 
@@ -497,7 +551,8 @@ class GameCamera:
             return
         self._close_screen()
         self.log(f"截屏：{why}，重新建截屏对象")
-        self._find()
+        if self.want == WINDOW:
+            self._find()
         if self.wgc is None:
             self._open_screen()
 
@@ -507,7 +562,9 @@ class GameCamera:
         now = self.clock()
         if now >= self.next_check:
             self.next_check = now + self.CHECK_SECONDS
-            self._find()
+            self._apply_choice()
+            if self.want == WINDOW:
+                self._find()
         if self.wgc is not None:
             try:
                 frame = self.wgc.grab(new_frame_only=True)
@@ -521,7 +578,7 @@ class GameCamera:
             except Exception as e:  # noqa: BLE001 显卡重置等：退回截整个屏幕
                 self._failed(f"出错（{type(e).__name__}: {e}）")
             else:
-                if frame is not None and frame[::16, ::16].max() > BLACK:
+                if frame is not None and not capture.is_black(frame):
                     self.last_good, self.front_since = now, None
                 elif self._stuck(now):
                     self._failed(f"已经 {self.NO_FRAME_SECONDS} 秒没截到画面（Apex 一直在前台，可能是独占全屏）",

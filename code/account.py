@@ -40,7 +40,7 @@ ERRORS = {
     "bad_email": "邮箱格式不对",
     "too_often": "太频繁了，过一会儿再试",
     "send_failed": "验证码没发出去，过一会儿再试",
-    "busy": "今天发的验证码太多了，晚点再试",
+    "busy": "今天的验证码名额用完了，明天再来登录",  # 12-03 改的：原来"晚点再试"让玩家一直白点；额度不一定在固定时间恢复，不写几点
     "no_code": "先点\"发送验证码\"",
     "expired": "验证码过期了，重新发一个",
     "bad_code": "验证码不对",
@@ -53,6 +53,8 @@ ERRORS = {
     "email_taken": "这个邮箱已经是别的 Evo 账户了",
     "too_big": "备份太大，传不上去",
     "not_found": "云端没有这份备份",
+    "cleanup_failed": "没注销成功（服务器那边出错了），账户还在，过一会儿再试",
+    "pool_failed": "没注销成功（服务器那边出错了），账户还在，过一会儿再试",  # 12-03 以前的服务器（cd38c9c1）回的名字
 }
 
 
@@ -156,7 +158,7 @@ def call(method, path, body=None, data=None, headers=None, raw=False, timeout=TI
         head["Authorization"] = f"Bearer {key}"
     request = urllib.request.Request(ACCOUNT_URL + path, data=data, method=method, headers=head)
     try:
-        with urllib.request.urlopen(request, timeout=timeout) as response:
+        with net_route.urlopen(request, timeout=timeout) as response:
             content = response.read() if raw else response.read(MAX_REPLY)
     except urllib.error.HTTPError as e:
         try:

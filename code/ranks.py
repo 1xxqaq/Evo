@@ -64,6 +64,27 @@ def rank_at(total):
     return found
 
 
+def neighbor_divisions(tier, division):
+    """同一个段位里和 division 挨着的段（白银 III → II、IV）。不分段的、读不全的返回空列表。"""
+    if tier not in _BY_NAME or not has_divisions(tier) or division not in DIVISIONS:
+        return []
+    i = DIVISIONS.index(division)
+    return [DIVISIONS[j] for j in (i - 1, i + 1) if 0 <= j < len(DIVISIONS)]
+
+
+def misread_division(tier, division, progress, expected):
+    """经验值页读到的段位和按前后推出来的总分 expected 比：同一个段位、段正好差一段、段内进度一样 → 是段数读错了
+    （"▶ 白银 Ⅱ"读成"ⅡI"，当前段位往回推成白银 IV；2026-12-01 日志 SYWKJG，白银 III 的 8 局全错），返回应该是哪一段；
+    对得上、差得不是这样（升段奖励、降段保护、中间有没记下的局）都返回 None。只看分段的段位。"""
+    near = neighbor_divisions(tier, division)
+    if expected is None or progress is None or not near:
+        return None
+    got = rank_at(expected)
+    if got is None or got[0] != tier or got[2] != progress or got[1] not in near:
+        return None
+    return got[1]
+
+
 def division_size(tier, division):
     """这一段满分多少（白银 II：750）= 分数线上下一段的起点 - 这一段的起点。不分段的、读不全的、最高一段返回 None。"""
     start = score(tier, division, 0)
