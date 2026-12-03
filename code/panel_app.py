@@ -165,15 +165,20 @@ def range_titles(range_key=None):
 # 范围键写成 起始日期~结束日期（都含），放进网址的 range 里，和别的范围一样一路带着走（翻到完整表格、六维图……）。
 # 每天和"今日"一样从早上 5 点算起（DAY_START_HOUR）：打到凌晨的局仍算前一天。
 CUSTOM_SEP = "~"
+# 认的年份：超出的当作日期写错了（手改网址写成 9999-12-31 时，结束那天再加一天会超出 Python 能表示的日期，页面报错）
+CUSTOM_YEARS = (2000, 2099)
 
 
 def custom_dates(range_key):
-    """自选日期的范围键 → (起始日期, 结束日期)；不是自选日期、日期写错了返回 None。前后写反了照样认。"""
+    """自选日期的范围键 → (起始日期, 结束日期)；不是自选日期、日期写错了（含年份不在 CUSTOM_YEARS 里）返回 None。
+    前后写反了照样认。"""
     if not range_key or range_key.count(CUSTOM_SEP) != 1:
         return None
     try:
         first, last = (date.fromisoformat(part.strip()) for part in range_key.split(CUSTOM_SEP))
     except ValueError:
+        return None
+    if not all(CUSTOM_YEARS[0] <= d.year <= CUSTOM_YEARS[1] for d in (first, last)):
         return None
     return (first, last) if first <= last else (last, first)
 

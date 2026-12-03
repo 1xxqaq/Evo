@@ -225,6 +225,12 @@ def custom_range_checks():
     out["这段时间没有对局：写明没有对局、没有读到段位，给出去别的范围的链接"] = (
         "还没有对局" in empty and "没有读到段位" in empty and stat(empty, "统计局数") == "0")
     out["日期写错了：当作默认的本赛季"] = on(get("/?range=2026-13-01~2026-10-01")) == ["本赛季"]
+    # 手改网址写成很远的年份：以前结束那天再加一天超出 Python 的日期范围，总览页、数据页、六维图都报 500
+    far = [client.get(url) for url in ("/?range=2026-01-01~9999-12-31", "/stats?range=0001-01-01~2026-10-24",
+                                       "/radar?range=2026-01-01~9999-12-31")]
+    out[f"年份太早、太晚（9999-12-31、0001-01-01）：当作写错了、回到本赛季，不报错（{[r.status_code for r in far]}）"] = (
+        all(r.status_code == 200 for r in far) and panel_app.custom_dates("2026-01-01~9999-12-31") is None
+        and panel_app.custom_dates("0001-01-01~2026-10-24") is None and on(far[0].get_data(as_text=True)) == ["本赛季"])
 
     moved = client.get("/?from=2026-11-04&to=2026-11-03")
     moved_stats = client.get("/stats/legends?from=2026-11-03&to=2026-11-04&mode=ranked")
