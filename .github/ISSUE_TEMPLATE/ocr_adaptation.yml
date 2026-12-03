@@ -1,0 +1,91 @@
+name: "🎯 识别适配 / OCR Adaptation"
+description: 提交新赛季界面、画面比例、分辨率或语言的识别适配需求与真实截图素材
+title: "[OCR]: "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        根据 `AGENTS.md` 项目原则：**「识别是重中之重，不勉强适配」**——新的分辨率、画面比例、语言或赛季界面变化，必须先有**真实、未裁剪的游戏截图**量清坐标后才会适配，不凭猜测硬改规则。
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: 跟哪部分有关 / Where
+      description: 大致选一个就行，不清楚可以不选（可多选）
+      multiple: true
+      options:
+        - 战绩识别（总结页、经验值页、大厅、对局中）
+        - 页面上的显示
+        - 录像里的事件
+        - 截屏（抓不到画面、黑屏）
+    validations:
+      required: false
+
+  - type: dropdown
+    id: adaptation_type
+    attributes:
+      label: 适配类型 / Adaptation Type
+      multiple: true
+      options:
+        - 新赛季界面变化（总结页 / 经验值页 / 大厅 / 武器图标）
+        - 新分辨率或画面比例（如 21:9 / 5:4 / 拉伸分辨率）
+        - 游戏语言规则修正（简体中文 / 繁体中文 / 英文）
+        - 新模式 / 横幅 / 其他界面元素
+        - 其他
+    validations:
+      required: true
+
+  - type: input
+    id: evo_version
+    attributes:
+      label: 测试时的 Evo 版本号 / Evo Version
+      placeholder: "0.8.1"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: game_lang
+    attributes:
+      label: 游戏界面语言 / Game Language
+      options:
+        - 简体中文
+        - 繁体中文
+        - 英文
+    validations:
+      required: true
+
+  - type: input
+    id: resolution_aspect
+    attributes:
+      label: 屏幕与游戏分辨率 / Resolution & Aspect Ratio
+      description: 请写明显示器分辨率、游戏内分辨率、画面比例，以及全屏 / 无边框窗口模式
+      placeholder: "例如：显示器 2560×1440，游戏 1920×1440（4:3 拉伸），全屏"
+    validations:
+      required: true
+
+  - type: textarea
+    id: scene_description
+    attributes:
+      label: 识别偏差说明 / Recognition Details
+      description: 说明具体是哪个画面（开局横幅 / 对局中 / 总结页 / 经验值页 / 大厅 / 赛季数据页），以及哪些字段漏读、错读或被标成「待确认」。
+    validations:
+      required: true
+
+  - type: textarea
+    id: screenshots
+    attributes:
+      label: 真实未裁剪截图素材 / Uncropped Screenshots
+      description: |
+        请直接将完整、未裁剪的游戏截图拖入此框（或提供下载链接）。不要裁剪画面边缘，也不要用手机拍屏，否则无法准确量取识别区域。
+    validations:
+      required: true
+
+  - type: checkboxes
+    id: asset_checks
+    attributes:
+      label: 素材确认 / Screenshot Checklist
+      options:
+        - label: 我提供的截图为完整未裁剪的游戏原始画面（非手机拍屏、非局部截图）
+          required: true
+        - label: 我知晓 GitHub Issue 为公开内容，若截图中包含不愿公开的隐私信息已做必要遮盖处理（同时保留完整画面比例与未遮挡的关键识别区）
+          required: true
