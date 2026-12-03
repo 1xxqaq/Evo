@@ -1,7 +1,7 @@
 name: "✨ 功能建议 / Feature Request"
 description: 提出新功能、交互改进或工具扩展建议 / Propose a new feature or enhancement
 title: "[Feature]: "
-labels: ["type/feature"]
+labels: ["enhancement"]
 body:
   - type: markdown
     attributes:
@@ -13,19 +13,20 @@ body:
   - type: dropdown
     id: area
     attributes:
-      label: 所属模块 / Area
+      label: 跟哪部分有关 / Where
+      description: 大致选一个就行，不清楚可以不选（可多选）
       multiple: true
       options:
-        - area/model（模型 / OCR 识别）
-        - area/panel（页面面板）
-        - area/core（底座 / 托盘 / 一键更新 / 账户）
-        - area/recording（录像 / OBS）
-        - area/server（服务端 / 云备份 / 反馈板）
-        - area/release（打包 / 安装 / 发布）
-        - area/docs（文档）
+        - 战绩识别、记录
+        - 页面（显示、操作）
+        - 托盘、启动、一键更新、账户
+        - 录像
+        - 云备份、反馈版
+        - 安装、卸载
+        - 文档
         - 其他
     validations:
-      required: true
+      required: false
 
   - type: textarea
     id: problem

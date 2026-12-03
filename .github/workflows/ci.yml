@@ -101,8 +101,8 @@ jobs:
           legacy_pattern = re.compile(r"^[^：:]{1,24}[：:]\s*\S+")
           if not (structured_pattern.match(title) or legacy_pattern.match(title)):
               print(
-                  f"::warning title=PR 标题格式建议::PR 标题建议使用 `type(scope): <说明>` 或 `<模块>：<说明>` 格式（当前：{title!r}）。"
-                  "示例：fix(panel): 修复设置页按钮错位 / Apex 设置：修复按钮错位。当前仅提示不阻断合入。"
+                  f"::warning title=PR 标题格式建议::PR 标题建议使用 `<模块>：<说明>`（也可以用 `type(scope): <说明>`）格式（当前：{title!r}）。"
+                  "示例：战绩页：修复按赛季筛选时的空值处理 / fix(panel): 修复设置页按钮错位。只是提示，不影响合并。"
               )
               sys.exit(0)
           print(f"OK: PR title matches convention: {title!r}")

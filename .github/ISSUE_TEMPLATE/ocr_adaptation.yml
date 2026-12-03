@@ -1,7 +1,6 @@
 name: "🎯 识别适配 / OCR Adaptation"
 description: 提交新赛季界面、画面比例、分辨率或语言的识别适配需求与真实截图素材
 title: "[OCR]: "
-labels: ["type/ocr", "area/model"]
 body:
   - type: markdown
     attributes:
@@ -11,15 +10,16 @@ body:
   - type: dropdown
     id: area
     attributes:
-      label: 所属模块 / Area
+      label: 跟哪部分有关 / Where
+      description: 大致选一个就行，不清楚可以不选（可多选）
       multiple: true
       options:
-        - area/model（模型 / OCR 识别）
-        - area/panel（页面面板展示）
-        - area/recording（录像事件识别）
-        - area/core（底座 / 截屏兼容）
+        - 战绩识别（总结页、经验值页、大厅、对局中）
+        - 页面上的显示
+        - 录像里的事件
+        - 截屏（抓不到画面、黑屏）
     validations:
-      required: true
+      required: false
 
   - type: dropdown
     id: adaptation_type

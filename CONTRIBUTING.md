@@ -117,15 +117,13 @@ node server/team/test.mjs
 2. **目标分支**：
    - **外部贡献者**：从自己的 fork 向 `Evo-Apex/Evo` 的 `main` 分支提交 PR。
    - **仓库协作者（`wzxlll33`）**：功能分支先合入 `beta` 验证，再由 `beta` 整体提 PR 合入 `main`；`SCHEMA_VERSION` 数据库结构变更仅可在 `beta` 上进行，避免版本号冲突。
-3. **PR 标题格式（CI 自动校验）**：
-   - 推荐使用 `type(scope): <简要中文或英文说明>`（括号内 `scope` 建议填写，也可省略），同时也支持项目既有的中文 `<模块>：<说明>` 格式，例如：
-     - `fix(panel): 修复设置页按钮错位`
-     - `feat(ocr): 新增 21:9 结算页识别适配`
-     - `test(server): 补充账号云备份单测`
-     - `chore(github): 新增社区表单与只读 CI`
+3. **PR 标题格式（CI 只提示、不拦）**：
+   - 推荐用项目一直用的中文 `<模块>：<说明>`，例如：
      - `战绩页：修复按赛季筛选时的空值处理`
-   - 允许的 `type`：`feat`、`fix`、`perf`、`refactor`、`test`、`docs`、`build`、`ci`、`chore`。
-   - 推荐的 `scope`：`model`、`ocr`、`panel`、`core`、`recording`、`server`、`cloud`、`release`、`docs`、`github`、`tests`。
+     - `设置页：修复按钮错位`
+     - `识别：适配 21:9 的结算页`
+     - `看直播：修复 B站清晰度切换异常`
+   - 也可以用英文的 `type(scope): <说明>`（如 `fix(panel): 修复设置页按钮错位`），`type` 取 `feat`、`fix`、`perf`、`refactor`、`test`、`docs`、`build`、`ci`、`chore` 之一。
 4. **Git 提交信息风格**：
    - 仓库直接提交保持项目惯用的中文 `<模块>：<说明>` 格式（如 `战绩页：修复按赛季筛选时的空值处理`），**不强制要求**提交历史使用英文或 Conventional Commits。
    - 一个 PR 尽量聚焦一件逻辑改动，不要把无关格式化、重构或本地临时文件混入同一提交。
@@ -134,16 +132,17 @@ node server/team/test.mjs
 
 ---
 
-## 六、多维度标签体系（Labels）
+## 六、标签（Labels）
 
-为了便于筛选积压的 Issue 与 PR，仓库采用多维度标签规范（完整清单见 [.github/labels.yml](.github/labels.yml)）：
+现在只用几个标签（清单见 [.github/labels.yml](.github/labels.yml)），Issue 多起来以后再细分：
 
-| 维度 | 标签示例 | 说明 |
-|---|---|---|
-| **类型 (`type/*`)** | `type/bug`、`type/feature`、`type/ocr`、`type/docs`、`type/perf`、`type/security` | 对应问题或改动性质；Issue 表单会自动附加对应 `type/*` 标签 |
-| **模块 (`area/*`)** | `area/model`、`area/panel`、`area/core`、`area/recording`、`area/server`、`area/release`、`area/docs` | 对应影响的代码或文档模块 |
-| **优先级 (`P0`–`P3`)** | `P0`（阻塞/红线/损坏数据）→ `P1`（核心体验/新赛季）→ `P2`（常规）→ `P3`（长尾） | 维护者评估排期用 |
-| **状态与协作** | `waiting-screenshots`、`good first issue`、`help wanted`、`duplicate`、`wontfix` | 等待玩家补传未裁剪原始截图时使用 `waiting-screenshots`，避免误关需要素材的 OCR Issue |
+| 标签 | 什么时候用 |
+|---|---|
+| `bug` | 程序出错、崩溃、战绩记错或没记（「问题反馈」表单自动加） |
+| `enhancement` | 新功能、改进建议（「功能建议」表单自动加） |
+| `waiting-screenshots` | 识别适配在等玩家补完整、未裁剪的截图（维护者手动加；没有真实截图不改识别规则） |
+
+仓库里原有的 `documentation`、`duplicate`、`good first issue`、`help wanted`、`wontfix` 等照常可用。
 
 ---
 

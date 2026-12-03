@@ -1,7 +1,7 @@
 name: "🐛 问题反馈 / Bug Report"
 description: 报告 Evo 运行异常、崩溃、识别错误或界面问题 / Report a bug, crash, or OCR mismatch
 title: "[Bug]: "
-labels: ["type/bug"]
+labels: ["bug"]
 body:
   - type: markdown
     attributes:
@@ -15,7 +15,7 @@ body:
       options:
         - label: 我已在 [现有 Issues](https://github.com/Evo-Apex/Evo/issues) 中搜索过，没有找到同样的问题
           required: false
-        - label: 如果是安装使用疑问或想先交流排查，可前往 QQ 群 **1128519951** 或使用软件内「反馈」页
+        - label: 如果是安装使用疑问或想先交流排查，可前往 QQ 群 **1128519951** 或在 Evo 里的反馈版发帖
           required: false
 
   - type: textarea
@@ -24,7 +24,7 @@ body:
       label: 问题描述 / Bug Description
       description: 简明说明遇到了什么问题。如果有弹窗报错（如 Unhandled exception in script），请把弹窗提示一并写上。
       placeholder: |
-        例如：开启 WGC 截屏打一局排位后，总结页停留 2 秒仍未自动记录，或弹出异常提示……
+        例如：截屏方式选了「只抓 Apex 的窗口」，打完一局排位后总结页停了 2 秒还是没记下来，或者弹出了报错……
     validations:
       required: true
 
@@ -128,12 +128,11 @@ body:
     id: capture_mode
     attributes:
       label: 截屏方式 / Capture Mode
-      description: 在 Evo 窗口「设置 → 识别 / 截屏方式」查看
+      description: 在 Evo【设置】→「识别」→「截屏方式」查看
       options:
-        - 默认（dxcam 截取主显示器）
-        - 只抓 Apex 窗口（WGC）
-        - 兼容模式（mss）
-        - 未修改 / 不清楚
+        - 截整个屏幕（推荐）
+        - 只抓 Apex 的窗口
+        - 没改过 / 不清楚
     validations:
       required: false
 
@@ -142,8 +141,8 @@ body:
     attributes:
       label: 相关日志或反馈编号（可选）/ Logs or In-App Feedback ID
       description: |
-        最省事的办法：在 Evo【设置】点「发送日志」发给开发者，再在这里说一声已发送。
-        也可以把 `数据文件夹\logs\evo.log` 或 `evo_crash.log` 的报错片段粘贴到下方（注意遮盖 Windows 用户名等隐私），或填写软件内反馈板编号。
+        最省事的办法：在 Evo【设置】→「关于 Evo」点「发送日志」，把得到的 6 位短码填在这里（开发者凭短码取日志）。
+        也可以把 `数据文件夹\logs\evo.log` 里的报错片段粘贴到下方（注意遮盖 Windows 用户名等隐私），或者填反馈版里的编号。
       render: shell
 
   - type: checkboxes
