@@ -7,6 +7,10 @@
   - GET  /tools/launch-options/presets?sort=hot|new&force=1：{ok, presets, me}（me：登录了才有，我分享的、我投过的、昵称能不能公开）
   - POST /tools/launch-options/presets（name、signed、items 是 JSON）：分享现在选的
   - POST /tools/launch-options/presets/编号/vote（value 1 / -1 / 0）、/tools/launch-options/presets/编号/delete
+  「自己配」最下面的「非官方」：网友启动项（2026-12-04 用户定的，先审后发、赞踩、开发者手动转正），打开页面时读一次：
+  - GET  /tools/launch-options/tips?force=1：{ok, tips, me}（me：登录了才有，我投稿的、给哪几条投过）
+  - POST /tools/launch-options/tips（args、effect）：投稿一条
+  - POST /tools/launch-options/tips/编号/vote（value 1 / -1 / 0）、/tools/launch-options/tips/编号/delete
   都回 JSON，没成功 {ok: false, error: 给玩家看的话, offline}
 子页上侧边栏的"工具"照样是选中的（_side.html）。规则见 docs/面板.md"工具页"。
 """
@@ -38,7 +42,9 @@ def launch():
     return render_template("tools_launch.html", groups=launch_options.GROUPS, where=launch_options.WHERE,
                            credit=launch_options.CREDIT, signed_in=me is not None,
                            nickname=me["nickname"] if me else "", name_max=community.NAME_MAX,
-                           per_account=community.PER_ACCOUNT, labels=_labels(), name_blocked=community.NAME_BLOCKED)
+                           per_account=community.PER_ACCOUNT, labels=_labels(), name_blocked=community.NAME_BLOCKED,
+                           tips_per_account=community.TIPS_PER_ACCOUNT, args_max=community.ARGS_MAX,
+                           effect_max=community.EFFECT_MAX, effect_min=community.EFFECT_MIN)
 
 
 def _labels():
@@ -51,23 +57,74 @@ def _fail(e):
     return jsonify({"ok": False, "error": str(e), "code": e.code, "offline": e.offline})
 
 
-@bp.route("/tools/launch-options/presets")
-def presets():
+def _force():
+    """force=1（重下、不用缓存）要带页面的口令：别的网页不能让 Evo 反复联网。"""
     force = request.args.get("force") == "1"
     if force and not secrets.compare_digest(str(request.args.get("t") or "").encode(), current_app.config["TOKEN"].encode()):
         abort(403)
+    return force
+
+
+def _mine():
+    """登录了：(我的, "")；没登录：(None, "")；读不到：(None, 原因)。"""
+    if account.state() is None:
+        return None, ""
+    try:
+        return community.mine(), ""
+    except community.CommunityError as e:
+        return None, str(e)
+
+
+@bp.route("/tools/launch-options/presets")
+def presets():
+    force = _force()
     try:
         items = community.presets(request.args.get("sort", "hot"), force=force)
     except community.CommunityError as e:
         return _fail(e)
-    me, me_error = None, ""
-    if account.state() is not None:
-        try:
-            me = community.mine()
-        except community.CommunityError as e:
-            me_error = str(e)
+    me, me_error = _mine()
     return jsonify({"ok": True, "presets": items, "me": me, "me_error": me_error, "signed_in": account.state() is not None,
                     "account_page": url_for("account.page")})
+
+
+@bp.route("/tools/launch-options/tips")
+def tips():
+    force = _force()
+    try:
+        items = community.tips(force=force)
+    except community.CommunityError as e:
+        return _fail(e)
+    me, me_error = _mine()
+    return jsonify({"ok": True, "tips": items, "me": me, "me_error": me_error, "signed_in": account.state() is not None})
+
+
+@bp.route("/tools/launch-options/tips", methods=["POST"])
+def submit_tip():
+    args = " ".join(request.form.get("args", "").split())
+    effect = " ".join(request.form.get("effect", "").split())
+    if not args or not effect:
+        return jsonify({"ok": False, "error": "启动项和效果说明都要写"})
+    try:
+        tip = community.submit_tip(args, effect)
+    except community.CommunityError as e:
+        return _fail(e)
+    return jsonify({"ok": True, "tip": tip})
+
+
+@bp.route("/tools/launch-options/tips/<int:tip_id>/<action>", methods=["POST"])
+def tip_act(tip_id, action):
+    try:
+        if action == "vote":
+            value = request.form.get("value", "")
+            if value not in ("1", "-1", "0"):
+                return jsonify({"ok": False, "error": "格式不对"}), 400
+            return jsonify({"ok": True, **community.vote_tip(tip_id, int(value))})
+        if action == "delete":
+            community.delete_tip(tip_id)
+            return jsonify({"ok": True})
+    except community.CommunityError as e:
+        return _fail(e)
+    return jsonify({"ok": False, "error": "格式不对"}), 400
 
 
 def _items(text):

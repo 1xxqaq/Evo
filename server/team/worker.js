@@ -2,6 +2,7 @@
 // 11-19 起也是 Evo 的数据中心：「数据」页显示日活、对局等趋势（statsroll.js 每 3 小时从匿名统计的数据库增量算好，pages_stats.js）。
 // 11-30 起「反馈」页：回复、管理玩家在 Evo 反馈版发的反馈（feedback.js、pages_feedback.js）。
 // 12-02 起「方案」页：玩家在 Evo 工具页「启动项」分享的方案，审方案名、藏、删、拉黑（presets.js、pages_presets.js）。
+// 12-04 起「网友启动项」页：启动项页「非官方」栏里网友投稿的启动项，审核、转正、藏、删（tips.js、pages_tips.js）。
 // 几个人一起管选手库、赛程和从 Liquipedia 抓来的选手资料，管好了发布成 Evo 赛事页读的 esports.json。
 // 计划和用户定的做法见 claude/todo.md「赛事数据管理网页」；部署、怎么用见 docs/底座.md"协作网页"。
 //
@@ -44,6 +45,8 @@ import { VIEWS, deleteFeedback, feedbackCounts, feedbackList, hideFeedback, logF
 import { feedbackPage } from "./pages_feedback.js";
 import { VIEWS as PRESET_VIEWS, authorAction, presetAction, presetCounts, presetList } from "./presets.js";
 import { presetsPage } from "./pages_presets.js";
+import { VIEWS as TIP_VIEWS, tipAction, tipCounts, tipList } from "./tips.js";
+import { tipsPage } from "./pages_tips.js";
 import { daily, isoDay, rollup } from "./statsroll.js";
 import { createPro, deletePro, manualPros, onLiquipedia, savePro, visible } from "./manualpros.js";
 import { merged, overrides, removeOverride, resolveConflict, setOverride } from "./overrides.js";
@@ -300,6 +303,39 @@ export async function handle(request, env, now = Date.now()) {
       else await authorAction(env, author[1], author[2]);
       const action = one ? one[2] : author[2];
       return redirect(`/presets?view=${view}&ok=${action}${one && action !== "delete" ? `#p${one[1]}` : ""}`);
+    } catch (error) {
+      if (!(error instanceof Refuse)) throw error;
+      return show(view, { error: error.message }, 400);
+    }
+  }
+
+  // ---------- 网友启动项（12-04；启动项页「非官方」栏的投稿，数据在方案分享服务器的数据库里，见 tips.js） ----------
+  if (path === "/tips" || path.startsWith("/tips/")) {
+    const viewOf = (value) => (Object.hasOwn(TIP_VIEWS, value) ? value : "pending");
+    const show = async (view, options = {}, status = 200) => {
+      const [rows, counts] = await Promise.all([tipList(env, view), tipCounts(env)]);
+      return respond(tipsPage(me, { rows, counts, view, now, ...options }), { status });
+    };
+    if (path === "/tips" && method === "GET") {
+      try {
+        return await show(viewOf(url.searchParams.get("view")), { ok: url.searchParams.get("ok") ?? "" });
+      } catch (error) {
+        if (!(error instanceof Refuse)) throw error;
+        return respond(messagePage("打不开", error.message, me), { status: 400 });
+      }
+    }
+    const one = path.match(/^\/tips\/(\d{1,9})\/(approve|reject|promote|unpromote|hide|unhide|show|unshow|delete)$/);
+    const author = path.match(/^\/tips\/author\/([0-9a-f]{32})\/(ban|unban)$/);
+    if (!one && !author) return notFound();
+    if (method !== "POST") return notFound();
+    if (!can(me, "edit")) return readOnly();
+    const form = await readFields(request);
+    const view = viewOf(form.back);
+    try {
+      if (one) await tipAction(env, Number(one[1]), one[2]);
+      else await authorAction(env, author[1], author[2]);
+      const action = one ? one[2] : author[2];
+      return redirect(`/tips?view=${view}&ok=${action}${one && action !== "delete" ? `#t${one[1]}` : ""}`);
     } catch (error) {
       if (!(error instanceof Refuse)) throw error;
       return show(view, { error: error.message }, 400);

@@ -85,9 +85,9 @@ SECTIONS = [
                          "auth.js 成员、邀请链接、登录，store.js 读写存储桶里的 JSON，data.js 选手库、赛程、改动记录（换队、并队、批量修改、主舞台记下的直播间），teams.js 战队的赛区（ALGS 四个大区）、整队删、一次删几位，"
                          "esports.js 检查和生成 esports.json（照 tools/esports.py），publish.js 发布、平台开关、有改动还没发布的提醒，"
                          "liquipedia.js 问 Liquipedia、整理数据，lpsync.js 定时抓（额度、失败重试）和待确认，"
-                         "overrides.js 手动修正 Liquipedia 的资料，manualpros.js Liquipedia 上没有页面的选手手动建资料，lpimport.js 从 Liquipedia 一键加进选手库，logos.js 战队队徽（队标库、挑选、上传、一键配队徽），statsroll.js 从匿名统计的数据库增量算「数据」页的数，feedback.js「反馈」页的数据（回复、改状态、藏、删、下载附带的日志），presets.js「方案」页的数据（玩家分享的启动项方案：审名字、藏、删、拉黑，直接用 server/community/community.js），"
-                         "pages.js / pages_esports.js / pages_teams.js / pages_lp.js / pages_pros.js / pages_logos.js / pages_stats.js / pages_feedback.js / pages_presets.js 页面，test.mjs 测试（node server/team/test.mjs；"
-                         "testkit、test_members、test_esports、test_lp、test_pros、test_logos、test_main、test_nostream、test_lpimport、test_tidy、test_manualpros、test_stats、test_observers、test_teams、test_feedback、test_presets），wrangler.toml 部署配置"),
+                         "overrides.js 手动修正 Liquipedia 的资料，manualpros.js Liquipedia 上没有页面的选手手动建资料，lpimport.js 从 Liquipedia 一键加进选手库，logos.js 战队队徽（队标库、挑选、上传、一键配队徽），statsroll.js 从匿名统计的数据库增量算「数据」页的数，feedback.js「反馈」页的数据（回复、改状态、藏、删、下载附带的日志），presets.js「方案」页的数据（玩家分享的启动项方案：审名字、藏、删、拉黑，直接用 server/community/community.js），tips.js「网友启动项」页的数据（启动项页「非官方」栏的投稿：审核、转正、藏、删），"
+                         "pages.js / pages_esports.js / pages_teams.js / pages_lp.js / pages_pros.js / pages_logos.js / pages_stats.js / pages_feedback.js / pages_presets.js / pages_tips.js 页面，test.mjs 测试（node server/team/test.mjs；"
+                         "testkit、test_members、test_esports、test_lp、test_pros、test_logos、test_main、test_nostream、test_lpimport、test_tidy、test_manualpros、test_stats、test_observers、test_teams、test_feedback、test_presets、test_tips），wrangler.toml 部署配置"),
         ("server/account/", "Evo 账户的服务器 account.evotracker.cn（Cloudflare Worker + D1 + 不公开的 R2，2026-12-01）：worker.js 邮箱验证码登录、"
                             "昵称、换邮箱、注销、云备份（每台电脑每天一份、留 7 份），Cloudflare 发信额度用完时换腾讯云邮件推送发验证码，"
                             "schema.sql 建表，test.mjs 测试（node server/account/test.mjs），tencent_template.html 腾讯云的验证码模板，"
@@ -97,9 +97,9 @@ SECTIONS = [
                          "worker.js 外壳和只能经 service binding 调的 AccountHooks、Admin，schema.sql 建表（migrations/ 给已有的库加列），"
                          "test.mjs 测试（node server/pool/test.mjs），web/ 素材池网站（index.html、app.css、app.js，和官网同一套样子），"
                          "wrangler.toml 部署配置"),
-        ("server/community/", "启动项方案分享的服务器 community.evotracker.cn（Cloudflare Worker + D1，2026-12-02 写的，还没部署）：community.js 分享、"
-                              "列表、赞踩、我的、注销时全删、后台用的函数，worker.js 外壳和只能经 service binding 调的 AccountHooks，"
-                              "options.js 白名单（tools/community_options.py 从 launch_options.py 生成），schema.sql 建表，"
+        ("server/community/", "启动项方案分享的服务器 community.evotracker.cn（Cloudflare Worker + D1，2026-12-03 部署）：community.js 分享、"
+                              "列表、赞踩、我的、「非官方」网友启动项（投稿、先审后发、赞踩、转正）、注销时全删、后台用的函数，worker.js 外壳和只能经 service binding 调的 AccountHooks，"
+                              "options.js 白名单（tools/community_options.py 从 launch_options.py 生成），schema.sql 建表（migrate_tips.sql 给线上的库加网友启动项的表），"
                               "test.mjs 测试（node server/community/test.mjs），wrangler.toml 部署配置"),
         ("server/relay/", "香港备用线路（阿里云香港轻量服务器上的 Caddy，2026-12-04 上线）：Caddyfile 把 *.cnevo.cn 的几个子域名转给 "
                           "evotracker.cn 上对应的服务器（带上玩家的真实 IP 和口令，dl 只转几个小文件），relay.conf 让 systemd 读进口令，"

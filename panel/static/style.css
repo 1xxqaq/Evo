@@ -2821,6 +2821,40 @@ button.watch-mate:focus-visible { outline: 2px solid var(--p3-bg); outline-offse
 .choice:has(input:disabled) { cursor: default; opacity: 0.7; }
 .lo-share-err { margin: 0; color: var(--bad); font-size: 13px; }
 .lo-share-err:empty { display: none; }
+/* 「非官方」：网友投稿的启动项（tools_launch.html，2026-12-04 用户定的）。没核实过：卡片和每一项用虚线框（同 .lo-chip-new 的"清单外"），
+   选上以后和正式的一样变成实线红框；最上面一句免责说明用提醒色 */
+.lo-tips { border-style: dashed; border-color: var(--dashed); }
+.lo-tips-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.lo-tip-open { min-height: 36px; padding: 4px 14px; }
+.lo-tips-note { margin: -4px 0 0; padding: 8px 12px; border-radius: 6px; background: var(--warn-bg); color: var(--warn-text); font-size: 13px; line-height: 1.6; }
+.lo-tips-mine { display: flex; flex-direction: column; gap: 8px; }
+.lo-tips-mine[hidden] { display: none; }
+.lo-tips-msg { margin: 0; color: var(--muted); font-size: 13px; line-height: 1.6; }
+.lo-tips-msg:empty { display: none; }
+.lo-tips-state { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+.lo-tips-state[hidden] { display: none; }
+.lo-tips-state p { margin: 0; font-size: 13px; }
+.lo-tip { border-style: dashed; border-color: var(--dashed); }
+.lo-tip.on { border-style: solid; }
+.lo-tip .lo-pick { grid-template-areas: "tick label" "note note"; }
+.lo-tip-args { padding: 0; border: 0; background: none; font-size: 13px; font-weight: 600; word-break: break-all; }
+.lo-mine-name.lo-tip-args { font-weight: 500; }
+.lo-tip-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 0 14px 12px; }
+.lo-tip-badge { padding: 0 8px; border: 1px solid var(--good); border-radius: 999px; color: var(--good); font-size: 11px; line-height: 18px; }
+.lo-tips-promoted { border-top: 1px solid var(--row-border); padding-top: 12px; }
+.lo-tips-promoted[hidden] { display: none; }
+.lo-tips-promoted summary { min-height: 32px; color: var(--muted); font-size: 13px; cursor: pointer; }
+.lo-tips-promoted summary:hover { color: var(--text); }
+.lo-tips-promoted .lo-grid { margin-top: 10px; }
+.lo-tip-open:focus-visible, .lo-tips-promoted summary:focus-visible, .lo-link-btn:focus-visible { outline: 2px solid var(--p3-bg); outline-offset: 2px; }
+.lo-link-btn { font: inherit; padding: 0 2px; border: 0; background: none; color: var(--p3-bg); cursor: pointer; }
+.lo-link-btn:hover { text-decoration: underline; }
+.lo-tip-field { display: flex; flex-direction: column; gap: 6px; }
+.lo-tip-field input:focus-visible { outline: 2px solid var(--p3-bg); outline-offset: 1px; }
+.lo-tip-field input[aria-invalid="true"] { border-color: var(--bad); }
+.lo-tip-args-input { font-family: Consolas, monospace; }
+.lo-tip-hint { color: var(--muted); font-size: 12px; }
+.lo-tip-field:has(.lo-err:not(:empty)) .lo-tip-hint { display: none; }  /* 出错时红字已经说了要求，灰字不重复 */
 @media (prefers-reduced-motion: reduce) { .lo-tabs button, .lo-vote { transition: none; } }
 
 /* ---------- 赞助位（_promo.html、panel_promo.py、promo_data.py；2026-12-03 用户定的两个位置）----------
