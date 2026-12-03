@@ -10,7 +10,8 @@
 - 图片下载到数据文件夹的 promo/ 里，按 SHA-256 核对过才存（文件名就是 SHA-256），**下好了下一次打开页面才显示**：
   不在页面打开以后再插进去（不让页面跳，docs/面板.md"显示规则"）。线上撤掉的图删掉；清单 404 时全部删掉
 - 显示：同一个位置有几条时按 weight 随机挑一条；只显示在日期范围（from–until，电脑上的日期）里、版本对得上（versions，
-  写法同公告）、玩家没关掉的。卡片上标"广告"（或"赞助""推荐"，清单里写），右上角 × 关掉这一条到第二天（早上 5 点，用户定的）
+  写法同公告）的。卡片上标"广告"（或"赞助""推荐"，清单里写）。用户 12-03 定的：侧边栏小卡**常驻、不能关**；
+  总览页卡片右上角 ×，关掉这一条在总览页 CLOSE_DAYS（7）天里不再显示（侧边栏照常）
 - 链接只认 https，在系统浏览器里打开（pywebview 把 target=_blank 交给浏览器），卡片上写着要去的网站。
   图片只从我们自己的服务器读（不加载广告商的图片、脚本），服务器回来的文字都只当纯文字显示
 - 计数：每条的展示、点击、关掉次数按天累加进匿名统计的使用情况（telemetry.add_activity 的 promo），跟日活一起发；
@@ -38,7 +39,7 @@ import threading
 import time
 import urllib.error
 import urllib.request
-from datetime import datetime, timedelta
+from datetime import datetime
 from pathlib import Path
 from urllib.parse import urljoin, urlparse
 
@@ -51,14 +52,15 @@ from paths import DB_PATH
 URL = os.environ.get("EVO_PROMO_URL", "https://dl.evotracker.cn/promo/promo.json")
 CACHE_DIR = DB_PATH.parent / "promo"
 LIST_PATH = CACHE_DIR / "promo.json"  # {"fetched": 读的时间（秒）, "data": 读到的原样}
-CLOSED_KEY = "promo_closed"  # 设置里：{id: 关到什么时候（秒）}
+CLOSED_KEY = "promo_closed"  # 设置里：{id: 总览页卡片关到什么时候（秒）}
 TIMEOUT = 10
 FRESH = 30 * 60  # 秒：这么久以内读过就不重读
 FORMAT = 1
 MAX_LIST = 64 * 1024
 MAX_IMAGE = 512 * 1024
 MAX_ITEMS = 10
-DAY_START_HOUR = 5  # 点 × 关到"第二天"：从早上 5 点算起（和总览页"今日"一样，打到凌晨关掉的，天亮前不会又冒出来）
+CLOSE_DAYS = 7  # 总览页卡片点 × 以后几天不再显示（用户 12-03 定的；侧边栏小卡常驻，不能关）
+CLOSABLE = ("card",)  # 能关的位置
 SLOTS = ("side", "card")
 TAGS = ("广告", "赞助", "推荐")
 TITLE_MAX, TEXT_MAX, SPONSOR_MAX, LINK_MAX = 20, 40, 30, 500
@@ -264,26 +266,19 @@ def _closed(now):
     return {k: v for k, v in value.items() if isinstance(k, str) and isinstance(v, (int, float)) and v > now}
 
 
-def next_day(now):
-    """"第二天"开始的时刻（秒）：下一个早上 5 点。凌晨 5 点前关掉的，到今天早上 5 点；5 点以后关掉的，到明天早上 5 点。"""
-    moment = datetime.fromtimestamp(now)
-    start = moment.replace(hour=DAY_START_HOUR, minute=0, second=0, microsecond=0)
-    return (start if moment < start else start + timedelta(days=1)).timestamp()
-
-
 def close(pid, now=None):
-    """玩家点了 ×：这一条今天两个位置都不再显示，第二天（早上 5 点起）照常显示（用户 12-03 定的）。id 不像样返回 False。"""
+    """玩家点了总览页卡片的 ×：这一条在总览页 CLOSE_DAYS 天里不再显示（侧边栏小卡常驻，不受影响）。id 不像样返回 False。"""
     if not (isinstance(pid, str) and ID_RE.fullmatch(pid)):
         return False
     now = time.time() if now is None else now
     closed = _closed(now)
-    closed[pid] = next_day(now)
+    closed[pid] = now + CLOSE_DAYS * 86400
     app_settings.set_value(CLOSED_KEY, dict(sorted(closed.items(), key=lambda kv: kv[1])[-50:]))
     return True
 
 
 def candidates(slot, now=None, today=None):
-    """这个位置现在能显示的几条（图片已经下载好、在日期范围里、版本对得上、没被关掉）。开关关着时是空的。"""
+    """这个位置现在能显示的几条（图片已经下载好、在日期范围里、版本对得上；总览页的还要没被关掉）。开关关着时是空的。"""
     if slot not in SLOTS or not enabled():
         return []
     saved = cached()
@@ -291,7 +286,7 @@ def candidates(slot, now=None, today=None):
         return []
     now = time.time() if now is None else now
     today = today or datetime.fromtimestamp(now).strftime("%Y-%m-%d")
-    closed = _closed(now)
+    closed = _closed(now) if slot in CLOSABLE else {}
     out = []
     for item in saved["items"]:
         if slot not in item["slots"] or item["id"] in closed:

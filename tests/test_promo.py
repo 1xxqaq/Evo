@@ -4,7 +4,7 @@
 - 清单格式：编号、图片名、SHA-256、https 链接、赞助商、标签、日期、版本、权重不对的那一条去掉；文字截短、只当纯文字
 - 和"自动检查新版本"共用开关：关着时不联网，存着的也不显示；请求只带"Evo/<版本号>"；FRESH 秒内不重读
 - 图片核对 SHA-256 才存（文件名就是 SHA-256）；对不上的不存、这一条不显示；清单里没有了的图删掉；清单 404 全部删掉
-- 挑哪一条：位置、日期范围、版本、关掉（今天不显示，第二天早上 5 点起照常）、图片下好了才显示；几条时按权重随机
+- 挑哪一条：位置、日期范围、版本、图片下好了才显示；几条时按权重随机。侧边栏小卡常驻、不能关；总览页卡片关掉 7 天（用户 12-03 定的）
 - 页面：清单空着时侧边栏、总览页都没有赞助位（看不出埋了位置）；有了：侧边栏「Evo 占用」下面的小卡（每一页），
   总览页右列「六维图」上面的卡片；标签、×、前往哪个网站；链接在浏览器里打开；读清单的脚本只在开关开着时有
 - 接口：图片只发存下来的（SHA-256 文件名）；关掉、读清单要口令
@@ -159,16 +159,11 @@ def pick_checks():
         sum(promo.pick("side", rng=random.Random(i))["id"] == "heavy" for i in range(50)) >= 45)
     now = time.time()
     promo.close("heavy", now=now)
-    until = promo.next_day(now)
-    out["关掉一条：今天两个位置都不显示，第二天（早上 5 点）起又显示"] = (
-        "heavy" not in ids("side") and "heavy" not in ids("card")
-        and "heavy" not in [i["id"] for i in promo.candidates("side", now=until - 1)]
-        and "heavy" in [i["id"] for i in promo.candidates("side", now=until + 1)])
-    at = lambda h, m=0: datetime(2026, 12, 3, h, m).timestamp()  # noqa: E731
-    out["\"第二天\"从早上 5 点算：晚上 23:50 关的到明天 5 点，凌晨 2 点关的到今天 5 点，5 点整关的到明天 5 点"] = (
-        promo.next_day(at(23, 50)) == datetime(2026, 12, 4, 5).timestamp()
-        and promo.next_day(at(2)) == datetime(2026, 12, 3, 5).timestamp()
-        and promo.next_day(at(5)) == datetime(2026, 12, 4, 5).timestamp())
+    card_ids = lambda t: [i["id"] for i in promo.candidates("card", now=t)]  # noqa: E731
+    out["关掉一条：总览页 7 天里不显示、过了 7 天又显示；侧边栏照常（常驻）"] = (
+        "heavy" not in ids("card") and "heavy" in ids("side")
+        and "heavy" not in card_ids(now + promo.CLOSE_DAYS * 86400 - 60)
+        and "heavy" in card_ids(now + promo.CLOSE_DAYS * 86400 + 1))
     out["关掉时编号不像样：不记"] = promo.close("../x") is False and promo.close(None) is False
     app_settings.set_value("update_auto", False)
     out["开关关着：存着的也不显示"] = promo.candidates("side") == [] and promo.pick("card") is None
@@ -195,11 +190,11 @@ def page_checks():
     promo.refresh(force=True)
     home, matches = client.get("/").get_data(as_text=True), client.get("/matches").get_data(as_text=True)
     side = re.findall(r'<header class="side" id="side">.*?</header>', home, re.S)[0]
-    out["侧边栏：「Evo 占用」下面一张小卡，每一页都有；标签、×、链接在浏览器里打开"] = (
+    out["侧边栏：「Evo 占用」下面一张小卡，每一页都有；标签、链接在浏览器里打开；常驻、没有 ×"] = (
         side.count('data-promo="acc_2612"') == 1 and side.index('id="usage-top"') < side.index('data-promo="acc_2612"')
         < side.index('id="side-toggle"') and 'data-promo="acc_2612" data-promo-slot="side"' in matches
         and '<span class="promo-tag" aria-hidden="true">广告</span>' in side
-        and 'target="_blank" rel="noopener noreferrer sponsored"' in side and "data-promo-close" in side
+        and 'target="_blank" rel="noopener noreferrer sponsored"' in side and "data-promo-close" not in side
         and f'/promo/image/{SHA}.png' in side)
     side_part = home[home.index('class="ov-side"'):]
     out["总览页：右列「六维图」上面的卡片：合作推荐、标签、图、标题、一句话、前往哪个网站"] = (
@@ -218,9 +213,13 @@ def page_checks():
     out["关掉、读清单要口令"] = (
         client.post("/promo/close", data={"id": "acc_2612"}).status_code == 403
         and client.post("/promo/refresh").status_code == 403)
+    card_x = re.search(r'data-promo-slot="card".*?</section>', home, re.S)
+    out["总览页卡片有 ×，说的是 7 天内不再显示"] = card_x is not None and "data-promo-close" in card_x.group(0) \
+        and "7 天内不再显示" in card_x.group(0)
     closed = client.post("/promo/close", data={"id": "acc_2612", "token": token})
-    out["点了 ×：这一条两个位置都不显示了"] = (
-        closed.status_code == 204 and "data-promo=" not in client.get("/").get_data(as_text=True))
+    after = client.get("/").get_data(as_text=True)
+    out["点了 ×：总览页这张卡片不显示了，侧边栏小卡还在"] = (
+        closed.status_code == 204 and 'data-promo-slot="card"' not in after and 'data-promo-slot="side"' in after)
     out["关掉时编号不像样：400"] = client.post("/promo/close", data={"id": "A B", "token": token}).status_code == 400
     app_settings.set_value(promo.CLOSED_KEY, None)
 

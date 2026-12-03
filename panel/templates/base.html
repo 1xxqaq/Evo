@@ -717,7 +717,7 @@
 <script>
   // 赞助位（_promo.html、panel_promo.py；2026-12-03）：页面画好几秒以后读一次清单（"自动检查新版本"开着时；
   // 读到的新内容下次打开页面才显示，不往这一页插东西）。展示（看得见才算：侧边栏收起时小卡藏着）、点击、关掉都记一次，
-  // 开着匿名统计时跟页面时长一起报（上面的 evoActivity.promo）。点 × 两个位置的这一条都拿掉，今天不再显示（第二天早上 5 点起照常）
+  // 开着匿名统计时跟页面时长一起报（上面的 evoActivity.promo）。总览页卡片点 × 只拿掉那张卡片，7 天里不再显示（侧边栏小卡常驻，没有 ×）
   (function () {
     var token = {{ token|tojson }};
     function post(url, extra) {
@@ -740,7 +740,7 @@
       if (x) x.addEventListener("click", function () {
         count(id, 4);
         post({{ url_for('promo.close')|tojson }}, { id: id });
-        document.querySelectorAll("[data-promo]").forEach(function (el) { if (el.dataset.promo === id) el.remove(); });
+        box.remove();
       });
     });
   })();
