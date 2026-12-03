@@ -7,7 +7,8 @@
 Mirror酱 的账号不专门去掉。一样多时先合并的排前面。合进哪个分支都算（main、beta）。
 文件里是所有合并过 PR 的人（2026-12-04 用户要的"查看全部贡献者"，算法用户选了"合并过的都算"）：鸣谢卡片排行榜只列前五，
 其余的点"查看全部贡献者"展开成一排头像（前五名有几个由面板定，panel_app.CONTRIB_TOP）。
-不算的：开发者自己（SKIP，开发者那一栏已经有了），GitHub 的机器人账号（比如 dependabot，账号类型就是机器人）。
+不算的：开发者自己（SKIP，开发者那一栏已经有了），GitHub 的机器人账号（比如 dependabot，账号类型就是机器人），
+用户点名不列的人（EXCLUDE：合并过 PR 也不列，头像也不下载；按 GitHub 用户名认，他改了名会重新出现）。
 
 头像（2026-12-03 用户选了"排行榜"样式，带头像）：名单上所有人和开发者的 GitHub 头像，统一成 96×96 的 PNG
 （GitHub 上有的是 JPEG），存成 panel/static/avatars/<用户名>.png；不在名单上的旧头像删掉。
@@ -34,6 +35,9 @@ FILE = ROOT / "panel" / "static" / "contributors.json"
 AVATARS = ROOT / "panel" / "static" / "avatars"
 REPO = "Evo-Apex/Evo"
 SKIP = {"AugustHuangMX"}  # 开发者（panel_app.DEVELOPERS 里的 GitHub 用户名），不重复列进贡献者；tests/test_contributors.py 查两边对得上
+EXCLUDE = {  # 用户点名不列进贡献者的人（GitHub 用户名，不分大小写）。不要和 SKIP 合在一起：SKIP 里的人要下载头像、显示在开发者那一栏
+    "CuteLittleSky",  # 2026-12-03 用户要的
+}
 GH_PATHS = [Path(r"C:\Program Files\GitHub CLI\gh.exe")]  # 刚装好、终端还没重开时 PATH 里还没有它（同 publish.py）
 NOTE = "tools/contributors.py 生成的，不要手改：发版时 release.py 自动重新数一遍"
 AVATAR_URL = "https://github.com/{login}.png?size={size}"  # GitHub 跳转到 avatars.githubusercontent.com
@@ -45,10 +49,10 @@ class CountError(Exception):
     """没数成（没装 gh、没登录、没联网、一个都没数到、头像下不下来）：什么都不改。"""
 
 
-def rank(prs, top=None, skip=SKIP):
+def rank(prs, top=None, skip=SKIP | EXCLUDE):
     """prs：gh pr list --json author,mergedAt 的结果。按合并的 PR 数排，一样多时先合并的在前，返回
     [{"login": 用户名, "merged": 合并了几个}]（默认所有合并过的人，给了 top 就只要前 top 个）。
-    作者是机器人、开发者自己、账号已注销（author 是空的）的不算。"""
+    作者是机器人、开发者自己、点名不列的人、账号已注销（author 是空的）的不算。"""
     skip = {name.lower() for name in skip}
     people = {}
     for pr in prs:

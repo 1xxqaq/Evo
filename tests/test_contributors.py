@@ -2,14 +2,14 @@
 下载头像，panel_app.load_contributors 读）。不联网：GitHub 上的 PR、头像都用假的代替。页面上怎么显示在 test_follow.py 里查。
 
 - 排名：按合并的 PR 数，一样多时先合并的在前，合并过的都列上（排行榜列前五、其余展开看是面板的事，2026-12-04）；
-  机器人账号、开发者自己、已注销的账号（作者是空的）不算
+  机器人账号、开发者自己、点名不列的人（contributors.EXCLUDE，大小写不同也算）、已注销的账号（作者是空的）不算
 - 开发者自己（contributors.SKIP）和 panel_app.DEVELOPERS 里的 GitHub 用户名对得上
 - 更新：名单变了才改文件，没变不动；只看（check_only）不改；一个都没数到时报错、不把名单清空；没装 gh 时报错
 - 头像：GitHub 上的 JPEG、PNG、不是正方形的都统一成 96×96 的 PNG；名单上的人和开发者都下载，掉出前五的旧头像删掉；
   头像变了也算有变化；有一个下不下来就报错、名单和头像都不动
 - 面板读文件：主页地址、头像路径自己拼；没有头像图片时是 None（页面上显示名字的第一个字）；不像 GitHub 用户名的跳过；
   没有文件、读不懂时是空的（不显示这一栏）
-- 仓库里的名单（panel/static/contributors.json）读得出来，没有开发者自己，每个人（加上开发者）都有 96×96 的头像
+- 仓库里的名单（panel/static/contributors.json）读得出来，没有开发者自己、点名不列的人，每个人（加上开发者）都有 96×96 的头像
 
 运行：python tests/test_contributors.py
 """
@@ -37,15 +37,16 @@ def pr(login, merged_at, bot=False):
 
 PRS = [  # 和 GitHub 上 2026-12-03 的差不多，再加几种不算的
     pr("KellyCaesar", "2026-11-28T16:29:13Z"), pr("KellyCaesar", "2026-11-25T20:07:44Z"), pr("KellyCaesar", "2026-11-15T10:00:00Z"),
-    pr("CuteLittleSky", "2026-11-05T12:00:00Z"), pr("CuteLittleSky", "2026-11-06T12:00:00Z"),
-    pr("EvilScho1ar", "2026-11-25T20:09:58Z"), pr("EvilScho1ar", "2026-11-03T08:00:00Z"),  # 和 CuteLittleSky 一样多，但先合并
+    pr("Tied", "2026-11-05T12:00:00Z"), pr("Tied", "2026-11-06T12:00:00Z"),
+    pr("EvilScho1ar", "2026-11-25T20:09:58Z"), pr("EvilScho1ar", "2026-11-03T08:00:00Z"),  # 和 Tied 一样多，但先合并
     pr("MirrorChyanDesu", "2026-11-04T09:00:00Z"), pr("wzxlll33", "2026-11-18T09:00:00Z"),
     pr("Late", "2026-12-01T09:00:00Z"),  # 第六名：排行榜放不下，展开才看得到
     pr("dependabot", "2026-11-01T00:00:00Z", bot=True), pr("dependabot", "2026-11-02T00:00:00Z", bot=True),
     pr("AugustHuangMX", "2026-11-01T00:00:00Z"), pr("augusthuangmx", "2026-11-02T00:00:00Z"),  # 开发者自己（大小写不同也算）
+    pr("CuteLittleSky", "2026-11-05T12:00:00Z"), pr("cutelittlesky", "2026-11-06T12:00:00Z"),  # 用户点名不列的（EXCLUDE，大小写不同也算）
     {"number": 2, "author": None, "mergedAt": "2026-11-01T00:00:00Z"},  # 账号注销了
 ]
-EXPECTED = [{"login": "KellyCaesar", "merged": 3}, {"login": "EvilScho1ar", "merged": 2}, {"login": "CuteLittleSky", "merged": 2},
+EXPECTED = [{"login": "KellyCaesar", "merged": 3}, {"login": "EvilScho1ar", "merged": 2}, {"login": "Tied", "merged": 2},
             {"login": "MirrorChyanDesu", "merged": 1}, {"login": "wzxlll33", "merged": 1}]
 ALL = EXPECTED + [{"login": "Late", "merged": 1}]  # 合并过的都在文件里
 
@@ -56,6 +57,9 @@ def rank_checks():
         "给了 top 就只要前几个": contributors.rank(PRS, top=5) == EXPECTED,
         "机器人账号、开发者自己、已注销的账号不算": not {"dependabot", "AugustHuangMX", "augusthuangmx"}
             & {r["login"] for r in contributors.rank(PRS, top=99)},
+        "点名不列的人（EXCLUDE）合并过 PR 也不算，大小写不同也认得": "CuteLittleSky" in contributors.EXCLUDE
+            and not {"cutelittlesky"} & {r["login"].lower() for r in contributors.rank(PRS, top=99)},
+        "点名不列的人和开发者分开放（不然会下载他的头像、和 DEVELOPERS 对不上）": not contributors.EXCLUDE & contributors.SKIP,
         "Mirror酱 的账号照样算（用户说不用专门去掉）": "MirrorChyanDesu" in {r["login"] for r in contributors.rank(PRS)},
         "一个都没有时是空的": contributors.rank([]) == [],
         "开发者自己（SKIP）和 panel_app.DEVELOPERS 里的 GitHub 用户名对得上":
@@ -175,8 +179,9 @@ def panel_checks():
                 {"login": "wzxlll33", "merged": 1, "url": "https://github.com/wzxlll33", "avatar": None}),
         "没有文件、读不懂时是空的（不显示这一栏）": panel_app.load_contributors(TEMP / "没有.json") == ()
             and panel_app.load_contributors(bad) == (),
-        "仓库里的名单读得出来，没有开发者自己": len(shipped) > 0
-            and not contributors.SKIP & {c["login"] for c in shipped} and panel_app.CONTRIBUTORS == shipped,
+        "仓库里的名单读得出来，没有开发者自己、点名不列的人": len(shipped) > 0
+            and not {u.lower() for u in contributors.SKIP | contributors.EXCLUDE} & {c["login"].lower() for c in shipped}
+            and panel_app.CONTRIBUTORS == shipped,
         "仓库里每个人（加上开发者）都有 96×96 的 PNG 头像，没有多余的": all(
             p.is_file() and Image.open(p).format == "PNG" and Image.open(p).size == (96, 96) for p in shipped_pics)
             and sorted(panel_app.AVATAR_DIR.glob("*.png")) == sorted(shipped_pics)
