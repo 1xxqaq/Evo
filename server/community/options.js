@@ -78,6 +78,20 @@ export const OPTIONS = [
     "fields": []
   },
   {
+    "id": "fov_120",
+    "set": "fov",
+    "label": "视野约 120",
+    "args": "+cl_fovScale 1.7",
+    "fields": []
+  },
+  {
+    "id": "fov_116",
+    "set": "fov",
+    "label": "视野约 116",
+    "args": "+cl_fovScale 1.6325",
+    "fields": []
+  },
+  {
     "id": "res",
     "set": null,
     "label": "分辨率",

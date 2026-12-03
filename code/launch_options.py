@@ -41,6 +41,10 @@ GROUPS = (
             {"id": "windowed", "label": "窗口", "args": "-window", "note": "用带边框的窗口启动"},
             {"id": "borderless", "label": "无边框窗口", "args": "-window -noborder", "note": "用不带边框的窗口启动"},
         )},
+        {"id": "fov", "title": "视野（FOV）", "note": "游戏设置里最多调到 110，这两个都比它大：看得更宽，远处的东西显得更小", "options": (
+            {"id": "fov_120", "label": "视野约 120", "args": "+cl_fovScale 1.7", "note": "相当于设置里调到约 120"},
+            {"id": "fov_116", "label": "视野约 116", "args": "+cl_fovScale 1.6325", "note": "相当于设置里调到约 116"},
+        )},
     ), "items": (
         {"id": "res", "label": "分辨率", "args": "-w {w} -h {h}",
          "note": "游戏画面用这个分辨率；4:3 拉伸常见 1440×1080、1920×1440、2560×1920，16:10 常见 1920×1200、2560×1600",
