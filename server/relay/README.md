@@ -25,7 +25,17 @@ ssh -i $HOME\.ssh\evo_hk root@47.242.57.106
 
 别的子域名、直接用 IP 访问：没有证书，握手就失败，不转发。**以后新加连 evotracker.cn 的功能，在 `Caddyfile` 里加上它的子域名（或 dl 上的文件）再部署**（AGENTS.md 的规矩）。DNS 是 `*`，不用另加记录；Caddy 重新加载以后会自己给新的子域名申请证书。
 
-每个转出去的请求带两个头：`X-Evo-Client-IP`（玩家的真实 IP）、`X-Evo-Relay`（口令）。玩家自己带了这两个头也会被换掉；`X-Forwarded-*` 去掉。Worker 那边认不认这两个头见 `docs/底座.md`（第 2 步）。
+每个转出去的请求带两个头：`X-Evo-Client-IP`（玩家的真实 IP）、`X-Evo-Relay`（口令）。玩家自己带了这两个头也会被换掉；`X-Forwarded-*` 去掉。
+
+## Worker 那边（第 2 步，2026-12-04 部署）
+
+按 IP 限速的 Worker 不能直接用 `CF-Connecting-IP`：经香港来的都是这台服务器的 IP，会互相挡住。它们都 import 这里的 `client_ip.js`：口令和 Worker 的 secret `RELAY_SECRET` 对上时用 `X-Evo-Client-IP`，否则（直连、口令不对、没设口令）照旧用 `CF-Connecting-IP`。用它的：`evo-account`（发验证码、登录、其余接口的限速）、`evo-pool`、`evo-community`（转给账户服务器时带上玩家的 IP，素材池的人机验证）、`evo-stats`（反馈版、发送日志的限速）。**以后新的 Worker 要按 IP 限速，也用它、也存 `RELAY_SECRET`**。测试 `node server/relay/test.mjs`。
+
+四个 Worker 的 `RELAY_SECRET` 是直接从服务器读出来存进去的（不经过屏幕），在 `server\<名字>` 里：
+
+```bash
+ssh -i ~/.ssh/evo_hk root@47.242.57.106 "sed -n 's/^EVO_RELAY_SECRET=//p' /etc/caddy/relay.env | tr -d '\n'" | wrangler secret put RELAY_SECRET
+```
 
 ## 服务器上的文件
 
@@ -60,4 +70,8 @@ ssh -i $HOME\.ssh\evo_hk root@47.242.57.106 "caddy validate --config /etc/caddy/
 
 ## 换口令
 
-服务器上 `echo "EVO_RELAY_SECRET=$(openssl rand -hex 32)" > /etc/caddy/relay.env && chmod 600 /etc/caddy/relay.env && systemctl restart caddy`，再把新口令存进认它的几个 Worker（第 2 步做了以后才有；先存 Worker、再换这里，中间那几秒经香港来的请求会被当成同一个 IP）。口令不要打印到屏幕、不要写进仓库。
+服务器上 `echo "EVO_RELAY_SECRET=$(openssl rand -hex 32)" > /etc/caddy/relay.env && chmod 600 /etc/caddy/relay.env && systemctl restart caddy`，再照上面那条命令把新口令存进四个 Worker。换的那一两分钟里口令对不上，经香港来的请求会被当成同一个 IP 限速（不会被拒绝）。口令不要打印到屏幕、不要写进仓库。
+
+## 怎么确认 Worker 认的是玩家的 IP（12-04 这样验的）
+
+Cloudflare 的限速换一条连接就重新数，单看"被限住了没有"说明不了问题。办法是让两个"玩家"都经这里转发：服务器本机 `curl --resolve account.cnevo.cn:443:127.0.0.1`（玩家 IP 是 127.0.0.1）在一条连接里连发 40 次空的 `POST /v1/login`，后 20 次回 429；同一分钟里开发电脑经 `account.cnevo.cn` 发照样回 400（`bad_email`），服务器本机再发还是 429。口令没对上的话两边都是这台服务器的 IP、会一起被限。`stats.cnevo.cn/v1/logs`（一分钟 3 次）同样。空的登录、坏的日志包都不会发信、不会存东西。

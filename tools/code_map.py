@@ -101,7 +101,8 @@ SECTIONS = [
                               "test.mjs 测试（node server/community/test.mjs），wrangler.toml 部署配置"),
         ("server/relay/", "香港备用线路（阿里云香港轻量服务器上的 Caddy，2026-12-04 上线）：Caddyfile 把 *.cnevo.cn 的几个子域名转给 "
                           "evotracker.cn 上对应的服务器（带上玩家的真实 IP 和口令，dl 只转几个小文件），relay.conf 让 systemd 读进口令，"
-                          "README.md 服务器、部署、查看、换口令")]),
+                          "README.md 服务器、部署、查看、换口令；client_ip.js 给各个 Worker 用的「玩家的 IP」（口令对上才认香港带来的真实 IP，"
+                          "账户、素材池、方案分享、统计服务器 import 它），test.mjs 它的测试（node server/relay/test.mjs）")]),
     ("录像", None, ["code/recorder.py", "code/match_recording.py", "code/highlights.py",
                   "code/obs_control.py", "code/obs_engine.py", "code/panel_recordings.py"]),
     ("测试工具（给玩家的 Evo测试工具.exe）", None, [

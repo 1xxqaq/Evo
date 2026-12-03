@@ -29,6 +29,7 @@
 //
 // 测试：node server/community/test.mjs（不用 wrangler、不联网）
 
+import { clientIp } from "../relay/client_ip.js";
 import { blocked, cleanText } from "../stats/feedback.js";
 import { OPTIONS } from "./options.js";
 
@@ -66,7 +67,8 @@ async function readJson(request) {
   }
 }
 
-const ipOf = (request) => request.headers.get("CF-Connecting-IP") || "";
+// 玩家的 IP：经香港备用线路来的认它带来的真实 IP（口令对上才认，server/relay/client_ip.js）
+const ipOf = (request, env) => clientIp(request, env, "");
 
 // 昵称能不能公开（同素材池）：空 = 能；email_prefix 就是邮箱 @ 前面那段（QQ 邮箱就是 QQ 号）；别的是词表的理由
 export function nameBlock(nickname, email) {
@@ -145,7 +147,7 @@ const VISIBLE = `p.hidden = 0 AND (p.shown = 1 OR p.down - p.up < ${HIDE_MARGIN}
 // 问账户服务器这把钥匙是谁。把玩家的 IP 原样带过去（账户服务器按 IP 限速）
 async function accountMe(env, request, token) {
   const res = await env.ACCOUNT.fetch(new Request(`${ACCOUNT_URL}/v1/me`, {
-    headers: { Authorization: `Bearer ${token}`, "CF-Connecting-IP": ipOf(request) },
+    headers: { Authorization: `Bearer ${token}`, "CF-Connecting-IP": ipOf(request, env) },
   }));
   if (res.status === 401) return { error: "signed_out", status: 401 };
   if (!res.ok) return { error: "account_unavailable", status: 503 };
