@@ -134,8 +134,12 @@ SECTIONS = [
         ("release/", "发版用：更新内容.txt、使用说明.txt（随安装包）、做图流程.md + 宣传图.json（新功能配图）"),
         ("docs/", "说明文档（什么时候读哪一份见 AGENTS.md），images/ 是 README 的截图"),
         ("claude/", "进度和待办：progress.md、todo.md、progress_archive.md"),
-        ("README.md", "GitHub 上的介绍"), ("PRIVACY.md", "隐私说明"), ("LICENSE", "AGPL-3.0 许可证"),
+        ("README.md", "GitHub 上的介绍"), ("CONTRIBUTING.md", "外部贡献者指南（分支规范、PR 标题、红线原则与本地测试）"),
+        ("SECURITY.md", "安全政策与私密漏洞上报渠道"), ("PRIVACY.md", "隐私说明"), ("LICENSE", "AGPL-3.0 许可证"),
         (".github/CODEOWNERS", "代码负责人：所有 PR 要 AugustHuangMX 批准才能合并进 main"),
+        (".github/ISSUE_TEMPLATE/", "GitHub Issue 表单模板（Bug 反馈、OCR 适配、功能建议与分流配置）"),
+        (".github/PULL_REQUEST_TEMPLATE.md", "GitHub PR 模板（标题规范、关联 Issue、原则红线与验证自检清单）"),
+        (".github/labels.yml", "GitHub 多维度标签清单（type/*、area/*、P0–P3、waiting-screenshots）"),
         ("AGENTS.md", "项目说明（给 Claude、Antigravity 等 AI 编程助手的）"),
         ("CLAUDE.md", "Claude 的入口：引用 AGENTS.md，再加几条只有 Claude 用得上的"), (".gitignore", "不进 git 的文件（每一项为什么不进写在旁边）")]),
 ]
