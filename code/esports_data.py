@@ -180,9 +180,13 @@ def clean_teams(raw, known):
 
 
 def logo_url(data, team):
-    """这支队的队徽图片地址；没有队徽返回 None。"""
+    """这支队的队徽图片地址；没有队徽返回 None。正在走香港备用线路时（net_route.prefer_hk）给香港的地址：
+    图片是页面直接去拿的，不经过 net_route.urlopen。"""
     logo = ((data.get("teams") or {}).get(team) or {}).get("logo") if data else None
-    return live_status.CONFIG["logo_url"].format(file=logo) if logo and LOGO_RE.fullmatch(logo) else None
+    if not logo or not LOGO_RE.fullmatch(logo):
+        return None
+    url = live_status.CONFIG["logo_url"].format(file=logo)
+    return (net_route.hk_url(url) or url) if net_route.prefer_hk() else url
 
 
 def _unique(items, check):
@@ -249,7 +253,7 @@ def _fetch_routed(url=None, timeout=TIMEOUT):
     def primary():
         request = urllib.request.Request(address, headers={"User-Agent": f"Evo/{APP_VERSION}", "Cache-Control": "no-cache"})
         try:
-            with urllib.request.urlopen(request, timeout=timeout) as response:
+            with net_route.urlopen(request, timeout=timeout) as response:
                 return response.read(MAX_BYTES)
         except ValueError as e:
             raise EsportsError(f"连不上（{e}）") from e

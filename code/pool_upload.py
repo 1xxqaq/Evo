@@ -298,7 +298,7 @@ def _request(method, path, data=None, headers=None, timeout=TIMEOUT):
             **(headers or {})}
     request = urllib.request.Request(POOL_URL + path, data=data, method=method, headers=head)
     try:
-        with urllib.request.urlopen(request, timeout=timeout) as response:
+        with net_route.urlopen(request, timeout=timeout) as response:
             reply = json.loads(response.read(MAX_REPLY).decode("utf-8"))
     except urllib.error.HTTPError as e:
         try:

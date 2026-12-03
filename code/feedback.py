@@ -117,7 +117,7 @@ def _call(method, path, body=None, timeout=TIMEOUT):
         headers["Content-Type"] = "application/json"
     request = urllib.request.Request(telemetry.STATS_URL + path, data=data, method=method, headers=headers)
     try:
-        with urllib.request.urlopen(request, timeout=timeout) as response:
+        with net_route.urlopen(request, timeout=timeout) as response:
             reply = json.loads(response.read(MAX_REPLY).decode("utf-8"))
     except urllib.error.HTTPError as e:
         try:
