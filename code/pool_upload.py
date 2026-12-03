@@ -38,7 +38,7 @@ import game_lang
 import net_route
 import screenshots
 import storage
-from paths import CAPTURES_DIR, DB_PATH, data_absolute
+from paths import DB_PATH, data_absolute, in_captures
 
 POOL_URL = os.environ.get("EVO_POOL_URL", "https://pool.evotracker.cn").rstrip("/")
 ON_KEY = "pool_on"                 # True = 开着；False = 关了；没有 = 还没开过
@@ -181,15 +181,8 @@ def candidates(conn, now=None):
             if now - ended < timedelta(days=PENDING_DAYS):
                 continue  # 等玩家确认
         shot = data_absolute(row["evidence_path"])
-        try:
-            resolved_shot = shot.resolve()
-            captures_root = CAPTURES_DIR.resolve()
-        except OSError:
-            continue
-        if captures_root not in resolved_shot.parents:
-            continue
-        if resolved_shot.is_file() and resolved_shot.suffix.lower() in TYPES:
-            out.append((row, resolved_shot))
+        if in_captures(shot) and shot.is_file() and shot.suffix.lower() in TYPES:  # 只传截图文件夹里的
+            out.append((row, shot))
     return out
 
 

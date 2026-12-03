@@ -54,7 +54,7 @@ def _fail(e):
 @bp.route("/tools/launch-options/presets")
 def presets():
     force = request.args.get("force") == "1"
-    if force and not secrets.compare_digest(str(request.args.get("t") or ""), current_app.config["TOKEN"]):
+    if force and not secrets.compare_digest(str(request.args.get("t") or "").encode(), current_app.config["TOKEN"].encode()):
         abort(403)
     try:
         items = community.presets(request.args.get("sort", "hot"), force=force)

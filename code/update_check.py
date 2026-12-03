@@ -39,7 +39,6 @@ patches 是补丁包（0.4.0 起，2026-10-24 用户决定，见 update_patch.py
 import json
 import os
 import re
-import sys
 import threading
 import time
 import urllib.request
@@ -51,9 +50,7 @@ import mirrorchyan
 import net_route
 from storage import APP_VERSION
 
-_FROZEN = getattr(sys, "frozen", False)
-_ENV_UPDATE_URL = "" if _FROZEN else os.environ.get("EVO_UPDATE_URL", "")
-UPDATE_URL = _ENV_UPDATE_URL or "https://dl.evotracker.cn/latest.json"
+UPDATE_URL = os.environ.get("EVO_UPDATE_URL", "https://dl.evotracker.cn/latest.json")
 DEFAULT_PAGE = "https://evotracker.cn/#download"
 TRUSTED_HOSTS = {"evotracker.cn", "www.evotracker.cn", "dl.evotracker.cn"}  # 只打开自己网站上的链接
 DOWNLOAD_HOSTS = {"dl.evotracker.cn"}  # latest.json 里 download.url 只接受这里（Cloudflare R2）
@@ -66,7 +63,7 @@ MAX_MIRRORS = 3
 MAX_PATCHES = 5  # latest.json 里最多看几个补丁包（发布时做最近 3 个版本的）
 # 用 EVO_UPDATE_URL 换成本机的测试地址时，也接受从同一个地址下载安装包（http 也行），方便不上线就试一键更新；
 # 这时也不读 COS 上的 latest.json
-TEST_HOST = urlparse(UPDATE_URL).hostname if _ENV_UPDATE_URL else None
+TEST_HOST = urlparse(UPDATE_URL).hostname if os.environ.get("EVO_UPDATE_URL") else None
 # 先读 COS 上的（国内快），读不到再读 dl.evotracker.cn 的
 LATEST_URLS = ([f"{COS_BASE}/latest.json"] if COS_BASE and not TEST_HOST else []) + [UPDATE_URL]
 MAX_PACKAGE = 1024 ** 3  # 安装包现在约 105 MB，超过 1 GB 一定是写错了
@@ -116,7 +113,7 @@ def _parse(url):
 
 def _test_url(parsed):
     """设了 EVO_UPDATE_URL 时，和它同一个地址的 http / https 都接受（测试用）。"""
-    return not getattr(sys, "frozen", False) and TEST_HOST is not None and parsed.scheme in ("http", "https") and parsed.hostname == TEST_HOST
+    return TEST_HOST is not None and parsed.scheme in ("http", "https") and parsed.hostname == TEST_HOST
 
 
 def safe_mirror(url):

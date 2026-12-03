@@ -45,6 +45,11 @@ STREAMERS = [{"id": "douyu-901", "name": "大主播", "platform": "douyu", "room
              {"id": "bilibili-903", "name": "三主播", "platform": "bilibili", "room": "903"}]
 
 
+def play_url(path):
+    """取播放地址的网址带上面板的口令（t=；2026-12-03 起要带，别的网页不能让 Evo 去连平台）。"""
+    return path + ("&" if "?" in path else "?") + "t=" + panel_app.app.config["TOKEN"]
+
+
 def serve(folder, platforms=None, teams=None, main=None, off=False, streamers=None, observers=None, nobody=False):
     """observers：老文件里"观战的人"那一项（2026-11-21 去掉了，Evo 不再读；测试用它看是不是真的不读）。"""
     players = []
@@ -303,7 +308,7 @@ def main():
         panel_esports._status.update(at=0.0, found={})
         got = client.get("/esports/live/status").get_json()
         count = client.get("/esports/live").get_json()
-        gone = client.get("/esports/play/none-0123456789ab").status_code
+        gone = client.get(play_url("/esports/play/none-0123456789ab")).status_code
     finally:
         live_status.query = real_query
         panel_esports._status.update(at=0.0, found={})
@@ -385,8 +390,8 @@ def main():
         and got["players"]["douyu-901"]["state"] == "live" and got["players"]["douyu-901"]["title"] == "今晚上分"
         and got["players"]["huya-902"]["state"] == "offline")
     out["主播的直播间也能问播放地址（按 id 找得到）：能在窗口里播的平台不回 404，虎牙、名单外的回 404"] = (
-        panel_esports._player("douyu-901") == STREAMERS[0] and client.get("/esports/play/huya-902").status_code == 404
-        and client.get("/esports/play/douyu-999").status_code == 404)
+        panel_esports._player("douyu-901") == STREAMERS[0] and client.get(play_url("/esports/play/huya-902")).status_code == 404
+        and client.get(play_url("/esports/play/douyu-999")).status_code == 404)
     serve(folder)
     home = client.get("/esports").get_data(as_text=True)
     out["别的页面照旧有侧边栏（导航和主题按钮）"] = '<nav class="nav"' in home and 'id="theme-toggle"' in home and 'id="side"' in home

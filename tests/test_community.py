@@ -107,7 +107,9 @@ def checks(base):
         and "Authorization" not in Handler.requests[0][2] and len(res["presets"]) == 2)
     client.get("/tools/launch-options/presets?sort=hot")
     out["30 秒内再打开：不重下"] = len(Handler.requests) == 1
-    client.get("/tools/launch-options/presets?sort=hot&force=1")
+    refused = client.get("/tools/launch-options/presets?sort=hot&force=1").status_code
+    out["?force=1 要带面板的口令（别的网页不能让 Evo 一直去联网）"] = refused == 403 and len(Handler.requests) == 1
+    client.get(f"/tools/launch-options/presets?sort=hot&force=1&t={token}")
     client.get("/tools/launch-options/presets?sort=new")
     out["?force=1 重下；换成最新另外问"] = [p for _, p, _, _ in Handler.requests][1:] == ["/v1/presets?sort=hot", "/v1/presets?sort=new"]
     out["带上 Evo 的版本号"] = Handler.requests[0][2].get("User-Agent") == f"Evo/{storage.APP_VERSION}"

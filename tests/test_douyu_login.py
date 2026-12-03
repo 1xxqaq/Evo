@@ -292,7 +292,7 @@ def route_checks(out, folder, client):
                                                            "qualities": [{"id": "0", "name": "原画1080P60"}], "lines": [], "cdn": "", "ttl": None}
     watch_douyu.remember = lambda *args, **more: None
     try:
-        info = client.get("/esports/play/douyu-1").get_json()
+        info = client.get(f"/esports/play/douyu-1?t={token}").get_json()
     finally:
         watch_douyu.resolve, watch_douyu.remember = real_resolve, real_remember
     out["问播放地址：告诉页面这次是不是带着登录要到的（页面据此写\"不登录不给原画\"还是\"这次没给\"）"] = (

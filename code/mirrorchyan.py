@@ -36,7 +36,6 @@ CDK 是玩家花钱买的：只存在本机的设置里（settings.json），永
 import json
 import os
 import re
-import sys
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -45,12 +44,9 @@ from datetime import datetime
 import app_settings
 from storage import APP_VERSION
 
-_DEFAULT_API = "https://mirrorchyan.com/api/resources/Evo/latest"
-_FROZEN = getattr(sys, "frozen", False)
-_ENV_API = "" if _FROZEN else os.environ.get("EVO_MIRRORCHYAN_URL", "")
-API = _ENV_API or _DEFAULT_API
+API = os.environ.get("EVO_MIRRORCHYAN_URL", "https://mirrorchyan.com/api/resources/Evo/latest")
 # 用 EVO_MIRRORCHYAN_URL 换成本机的测试地址时，也接受从同一台主机（http 也行）下载，方便不联网测试
-TEST_HOST = urllib.parse.urlparse(API).hostname if _ENV_API else None
+TEST_HOST = urllib.parse.urlparse(API).hostname if os.environ.get("EVO_MIRRORCHYAN_URL") else None
 PARAMS = {"os": "windows", "arch": "amd64", "user_agent": "evo_desktop"}  # user_agent：Mirror酱 统计"从哪个客户端用的 CDK"
 # 设置页"了解 Mirror酱"：Mirror酱 上 Evo 的页面（source 让 Mirror酱 统计玩家从哪里点进去付费的）
 PAGE = "https://mirrorchyan.com/zh/projects?rid=Evo&source=evo_settings"
@@ -126,8 +122,7 @@ def latest(key=None, current=APP_VERSION, timeout=TIMEOUT):
     params = {"current_version": f"v{current}" if current else "", **PARAMS}
     if key:
         params["cdk"] = key
-    api = _DEFAULT_API if getattr(sys, "frozen", False) else API
-    request = urllib.request.Request(f"{api}?{urllib.parse.urlencode(params)}",
+    request = urllib.request.Request(f"{API}?{urllib.parse.urlencode(params)}",
                                      headers={"User-Agent": f"Evo/{APP_VERSION}"})
     try:
         with urllib.request.urlopen(request, timeout=timeout) as response:
@@ -172,7 +167,7 @@ def _download(info):
         parsed = urllib.parse.urlparse(str(url))
     except ValueError:
         return None
-    test = not getattr(sys, "frozen", False) and TEST_HOST is not None and parsed.scheme in ("http", "https") and parsed.hostname == TEST_HOST
+    test = TEST_HOST is not None and parsed.scheme in ("http", "https") and parsed.hostname == TEST_HOST
     if not (parsed.scheme == "https" or test) or not parsed.hostname or parsed.username or parsed.password:
         return None
     if not isinstance(digest, str) or not re.fullmatch(r"[0-9a-fA-F]{64}", digest):

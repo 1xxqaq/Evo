@@ -491,7 +491,7 @@ def _slot():
 
 
 def _valid_token():
-    return secrets.compare_digest(str(request.args.get("t") or ""), current_app.config["TOKEN"])
+    return secrets.compare_digest(str(request.args.get("t") or "").encode(), current_app.config["TOKEN"].encode())
 
 
 def _rate():

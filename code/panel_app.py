@@ -68,7 +68,7 @@ try:  # 账户页"微信小程序"一块（2026-12-01 以前在设置页）。�
     import panel_cloud  # ：没有就不显示这一块
 except ImportError:
     panel_cloud = None
-from paths import CAPTURES_DIR, CONFIG_DIR, PANEL_DIR, data_absolute
+from paths import CAPTURES_DIR, CONFIG_DIR, PANEL_DIR, data_absolute, in_captures
 from post_match import COUNTED_KILLS_NOTES, NO_SUMMARY_NOTES, in_stats
 
 # 面板文件的类型写死：Flask 按 Windows 注册表判断文件类型，有的软件会把 .css 改成 text/plain，
@@ -313,7 +313,7 @@ def security_checks():
         abort(403)
     # 修改、删除必须带上口令（防止别的网页偷偷替你提交）
     if request.method == "POST" and not secrets.compare_digest(
-        str(request.form.get("token") or ""), app.config["TOKEN"]
+        str(request.form.get("token") or "").encode(), app.config["TOKEN"].encode()
     ):
         abort(403)
     # 正在搬数据文件夹（data_move.py）：这时改的东西会留在旧位置、被删掉，所以先不让改。
@@ -1631,14 +1631,9 @@ def evidence(match_id):
     if row is None or not row["evidence_path"]:
         abort(404)
     path = data_absolute(row["evidence_path"])  # 相对路径按数据文件夹找
-    try:
-        resolved = path.resolve()
-        captures_root = CAPTURES_DIR.resolve()
-    except OSError:
+    if not in_captures(path) or not path.is_file():  # 只发截图文件夹里的文件
         abort(404)
-    if captures_root not in resolved.parents or not resolved.is_file():
-        abort(404)
-    return send_file(resolved)
+    return send_file(path.resolve())
 
 
 # ---------- 分享战绩：卡片图片（SVG）。网址里 name=0 时不写游戏名 ----------

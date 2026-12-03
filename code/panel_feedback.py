@@ -36,7 +36,7 @@ def page():
 @bp.route("/feedback/list")
 def posts():
     force = request.args.get("force") == "1"
-    if force and not secrets.compare_digest(str(request.args.get("t") or ""), current_app.config["TOKEN"]):
+    if force and not secrets.compare_digest(str(request.args.get("t") or "").encode(), current_app.config["TOKEN"].encode()):
         abort(403)
     return jsonify(feedback.view(force=force))
 
