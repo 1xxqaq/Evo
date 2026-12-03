@@ -1530,7 +1530,7 @@ def update(match_id):
             fields["player_name"] = player_name
 
     mate_updates = []
-    for mate in storage.teammates_of(db(), match_id):
+    for number, mate in enumerate(storage.teammates_of(db(), match_id), 1):  # number：表单上写的"队友 1 / 2"，顺序和页面一样
         slot = mate["slot"]
         name_key, id_key = f"mate_name_{slot}", f"mate_id_{slot}"
         if name_key not in request.form and id_key not in request.form:
@@ -1538,9 +1538,10 @@ def update(match_id):
         name = " ".join(request.form.get(name_key, "").split()) or None
         player_id = request.form.get(id_key, "").strip() or None
         if name and len(storage.name_key(name)) > 64:
-            errors.append(f"队友 {slot} 的游戏名最多 64 个字符")
-        if player_id and (not player_id.isdigit() or len(player_id) > 32):
-            errors.append(f"队友 {slot} 的 ID 必须是 32 位以内的数字")
+            errors.append(f"队友 {number} 的游戏名最多 64 个字符")
+        # 只认半角 0–9：isdigit() 也认全角数字（中文输入法全角时打的"０１６"），存进去和识别读到的"016"对不上，同一个人会被拆成两个
+        if player_id and not (player_id.isascii() and player_id.isdigit() and len(player_id) <= 32):
+            errors.append(f"队友 {number} 的 ID 只能填 0–9 的数字（半角，最多 32 位）")
         mate_updates.append((slot, {"name": name, "player_id": player_id}))
 
     if errors:

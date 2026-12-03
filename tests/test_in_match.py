@@ -362,11 +362,20 @@ def panel_checks():
     saved_name = storage.get_match(conn, match_id)["player_name"]
     saved_mates = [(m["slot"], m["name"], m["player_id"]) for m in storage.teammates_of(conn, match_id)]
     conn.close()
+    # 全角数字的 ID（中文输入法全角时打的）不收：整张不保存，提示写"队友 1"（和页面上一样），不写内部的 hud1
+    bad = {**form, "kills": "5", "mate_id_hud1": "０１１１"}
+    refused = client.post(f"/matches/{match_id}/update", data=bad, follow_redirects=True).get_data(as_text=True)
+    conn = storage.connect(path)
+    kept_kills = storage.get_match(conn, match_id)["kills"]
+    kept_id = storage.teammates_of(conn, match_id)[0]["player_id"]
+    conn.close()
     return {
         "战绩页：点开一局，队友那一行显示对局中认出的传奇": ">地平线<" in opened and "MateB" in opened,
         "详情：有老板分、RP 从哪来（对局中右上角）": "老板分 4" in detail and "RP 来自对局中右上角" in detail,
         "修改表单：能改老板分": 'name="participation"' in detail and saved == 6,
         "详情：能修改本人游戏名和队友名字、ID": saved_name == "MyMain" and saved_mates == [("hud1", "MateA-fixed", "0111"), ("hud2", "MateB-fixed", "0222")],
+        "详情：队友 ID 填了全角数字，整张不保存，提示写队友 1": (kept_kills == 2 and kept_id == "0111" and "队友 1 的 ID" in refused
+                                               and "队友 hud1" not in refused),
     }
 
 
