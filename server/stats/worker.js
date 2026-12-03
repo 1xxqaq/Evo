@@ -12,12 +12,9 @@
 // - GET /v1/summary：全体玩家的汇总（Evo 数据页"全体玩家"，2026-10-24 用户决定；格式见"全体玩家的汇总"那一节）。
 //   定时任务每天出一次存进 summary 表（每小时增量更新各天的部分和，见 refreshSummary），这里只读出来；还没算过就现算一次。
 //   只有汇总的数字，没有任何一个编号的数据。Evo 里只有开了匿名统计的人才下载（限制在 Evo 那边，这个地址本身是公开的）
-// - GET /v1/maps：地图轮换（Evo 总览页，2026-10-28 用户决定）：匹配、排位、轮换模式现在 / 下一张是什么图、什么时候换。
-//   数据来自 Apex Legends Status 的接口（用户自己申请的 API Key，是 Worker 的机密变量 ALS_API_KEY：
-//   wrangler secret put ALS_API_KEY，不进 git、不进 Evo；Key 要在对方网站上验证过 Discord 才能用，没验证时回 429）。
-//   只有定时任务去取（每分钟看一眼，到了换图的时间、或者存着的超过 15 分钟才取，见 refreshMaps），整理成自己的格式
-//   存进 summary 表（name = maps_v1）；这里只读出来，再多人打开也不会去上游（2026-10-28：原来每个 Cloudflare 机房
-//   各取各的，换图那一刻一起去取，撞上对方每秒 5 次的限额）。取不到时照旧给上一次存的
+// - GET /v1/maps：地图轮换（Evo 总览页，2026-10-28 用户决定）：匹配、排位、轮换模式现在 / 下一张是什么图、什么时候换，
+//   匹配、排位往后 48 小时的时间表（2026-12-04，反馈版 #41）。数据来自 Apex Legends Status 的接口（Worker 的机密变量
+//   ALS_API_KEY），只有定时任务去取，存进 summary 表（maps_v1、换图记录 maps_history_v1）。见 maps.js
 // - POST /v1/logs：玩家在 Evo 设置页点「发送日志」发来的日志压缩包（2026-11-29 用户决定），存进不公开的 R2 存储桶，
 //   和匿名统计无关、不进 D1。见 logs.js
 // - GET /v1/feedback、POST /v1/feedback（/vote、/report、/delete）：反馈版（2026-11-30 用户决定），玩家发、顶、举报，公开显示；
@@ -37,6 +34,7 @@
 
 import { LOGS_PATH, receiveLogs } from "./logs.js";
 import { handleFeedback, isFeedbackPath } from "./feedback.js";
+import { MAPS_PATH, maps, refreshMaps } from "./maps.js";
 import { PREDATOR_PATH, predator, refreshPredator } from "./predator.js";
 import { SCRIMS_PATH, refreshScrims, scrims } from "./scrims.js";
 
@@ -938,73 +936,6 @@ async function summary(env) {
   });
 }
 
-// ---------- 地图轮换（GET /v1/maps）----------
-
-const MAPS_UPSTREAM = "https://api.apexlegendsstatus.com/maprotation?version=2";  // version=2 才有排位和轮换模式
-const MAP_MODES = { pubs: "battle_royale", ranked: "ranked", mixtape: "ltm" };  // 我们的名字 → 上游的名字
-const MAPS_NAME = "maps_v1";  // 存在 summary 表的哪一行（body = {v, modes}，made_at = 取的时间，data_at = 最早换图的时间（秒））
-const MAPS_RECHECK = 15 * 60;  // 存着的超过这么久（秒），没到换图的时间也重新取一次
-
-// 上游的一场 → {map: 英文名, code, event: 轮换模式的玩法（如 "TDM"，别的模式是 null）, start, end}（时间是秒）；不像样返回 null
-function rotationSlot(o) {
-  if (!o || typeof o !== "object") return null;
-  const map = typeof o.map === "string" ? o.map.trim().slice(0, 60) : "";
-  const end = Number(o.end);
-  if (!map || !Number.isFinite(end) || end <= 0) return null;
-  const start = Number(o.start);
-  return {
-    map,
-    code: typeof o.code === "string" ? o.code.slice(0, 60) : null,
-    event: typeof o.eventName === "string" && o.eventName.trim() ? o.eventName.trim().slice(0, 60) : null,
-    start: Number.isFinite(start) && start > 0 ? start : null,
-    end,
-  };
-}
-
-// 去上游取一次，整理成 {pubs | ranked | mixtape: {current, next}}；取不到、格式不对返回 null
-async function fetchRotation(env) {
-  const upstream = await fetch(`${MAPS_UPSTREAM}&auth=${encodeURIComponent(env.ALS_API_KEY)}`);
-  if (!upstream.ok) return null;
-  let raw;
-  try {
-    raw = JSON.parse(await upstream.text());  // Key 不对时上游回 200 + 一句纯文字，不是 JSON
-  } catch (e) {
-    return null;
-  }
-  const modes = {};
-  for (const [name, field] of Object.entries(MAP_MODES)) {
-    const current = rotationSlot(raw?.[field]?.current);
-    if (current) modes[name] = { current, next: rotationSlot(raw[field].next) };
-  }
-  return Object.keys(modes).length ? modes : null;
-}
-
-// 定时任务每分钟一次：还没存过、到了换图的时间（上游晚几秒才换的话，下一分钟再取）、或者存着的超过 MAPS_RECHECK，
-// 才去上游取；取到了存起来，取不到就留着上一次的
-async function refreshMaps(env, now = Math.floor(Date.now() / 1000)) {
-  if (!env.ALS_API_KEY) return false;
-  const row = await env.DB.prepare("SELECT made_at, data_at FROM summary WHERE name = ?").bind(MAPS_NAME).first();
-  if (row && now < Number(row.data_at) && now - Math.floor(Date.parse(row.made_at) / 1000) < MAPS_RECHECK) return false;
-  const modes = await fetchRotation(env);
-  if (!modes) return false;
-  const soonest = Math.min(...Object.values(modes).map((m) => m.current.end));
-  await env.DB.prepare(
-    `INSERT INTO summary (name, body, made_at, data_at) VALUES (?, ?, ?, ?)
-     ON CONFLICT (name) DO UPDATE SET body = excluded.body, made_at = excluded.made_at, data_at = excluded.data_at`,
-  ).bind(MAPS_NAME, JSON.stringify({ v: 1, modes }), new Date(now * 1000).toISOString(), String(soonest)).run();
-  return true;
-}
-
-// 回给 Evo 的：{v: 1, now: 服务器现在的时间（秒，Evo 用来校正电脑时钟）, modes: {pubs | ranked | mixtape: {current, next}}}。
-// 只读存着的（不去上游）；还没存过（刚部署、定时任务还没跑）回 503
-async function maps(env) {
-  const row = await env.DB.prepare("SELECT body FROM summary WHERE name = ?").bind(MAPS_NAME).first();
-  if (!row) return reply({ ok: false, error: "not ready" }, 503);
-  return new Response(JSON.stringify({ ...JSON.parse(row.body), now: Math.floor(Date.now() / 1000) }), {
-    headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" },
-  });
-}
-
 export default {
   async fetch(request, env, ctx) {
     const { pathname } = new URL(request.url);
@@ -1019,7 +950,7 @@ export default {
         return reply({ ok: false, error: "server error" }, 500);
       }
     }
-    if (request.method === "GET" && pathname === "/v1/maps") {
+    if (request.method === "GET" && pathname === MAPS_PATH) {
       try {
         return await maps(env);
       } catch (e) {

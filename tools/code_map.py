@@ -79,7 +79,8 @@ SECTIONS = [
                           "test.mjs 汇总的测试（node server/stats/test.mjs），logs.js 收设置页「发送日志」发来的压缩包（存进不公开的 R2，"
                           "测试 node server/stats/test_logs.mjs），feedback.js 反馈版（发帖、顶、举报，列表有缓存；表在 feedback.sql，"
                           "测试 node server/stats/test_feedback.mjs），predator.js 猎杀线（定时去 Apex Legends Status 取、存每天的变化，"
-                          "测试 node server/stats/test_predator.mjs），wrangler.toml 部署配置"),
+                          "测试 node server/stats/test_predator.mjs），maps.js 地图轮换（定时去 Apex Legends Status 取现在 / 下一张，"
+                          "记下换图、摸出规律排 48 小时的时间表，测试 node server/stats/test_maps.mjs），wrangler.toml 部署配置"),
         ("server/team/", "Evo 后台 team.evotracker.cn（原来叫赛事数据的协作网页；Cloudflare Worker + 不公开的 R2）：worker.js 路由，"
                          "auth.js 成员、邀请链接、登录，store.js 读写存储桶里的 JSON，data.js 选手库、赛程、改动记录（换队、并队、批量修改、主舞台记下的直播间），teams.js 战队的赛区（ALGS 四个大区）、整队删、一次删几位，"
                          "esports.js 检查和生成 esports.json（照 tools/esports.py），publish.js 发布、平台开关、有改动还没发布的提醒，"
