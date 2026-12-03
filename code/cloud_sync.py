@@ -30,6 +30,7 @@
 import hashlib
 import json
 import os
+import re
 import secrets
 import threading
 import time
@@ -298,7 +299,8 @@ def start_bind():
     call("hello")
     reply = call("bind_code")
     url = BIND_URL.format(code=reply["code"])
-    image = reply.get("image") if isinstance(reply.get("image"), str) and reply.get("image") else None
+    raw_image = reply.get("image")
+    image = raw_image if isinstance(raw_image, str) and re.fullmatch(r"[A-Za-z0-9+/=]+", raw_image) else None
     svg = None
     if image is None:
         import qr  # 只有码池空了才用得到

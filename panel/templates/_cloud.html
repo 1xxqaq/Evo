@@ -209,7 +209,10 @@
           return;
         }
         if (s.image) {
-          qrBox.innerHTML = '<img src="data:image/png;base64,' + s.image + '" alt="小程序码，用微信扫一扫">';
+          var img = document.createElement("img");
+          img.src = "data:image/png;base64," + s.image;
+          img.alt = "小程序码，用微信扫一扫";
+          qrBox.replaceChildren(img);
         } else {
           qrBox.innerHTML = s.svg;
         }

@@ -295,6 +295,10 @@ def cache_fonts(response):
     不然问的这一会儿数字和英文先用系统字体画、回来再换成 Chakra Petch，宽窄不同，文字会跳一下（2026-11-02）。"""
     if request.path.startswith("/static/fonts/") and response.status_code in (200, 304):
         response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
+    response.headers.setdefault("X-Frame-Options", "DENY")
+    response.headers.setdefault("Content-Security-Policy", "frame-ancestors 'none'")
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("Referrer-Policy", "no-referrer")
     return response
 
 
@@ -305,8 +309,12 @@ def security_checks():
     # 只接受用本机地址访问（防止恶意网页通过"DNS 重绑定"冒充本机来读数据）
     if request.host.split(":")[0] not in ("127.0.0.1", "localhost"):
         abort(403)
+    if request.headers.get("Sec-Fetch-Site") == "cross-site":
+        abort(403)
     # 修改、删除必须带上口令（防止别的网页偷偷替你提交）
-    if request.method == "POST" and request.form.get("token") != app.config["TOKEN"]:
+    if request.method == "POST" and not secrets.compare_digest(
+        str(request.form.get("token") or ""), app.config["TOKEN"]
+    ):
         abort(403)
     # 正在搬数据文件夹（data_move.py）：这时改的东西会留在旧位置、被删掉，所以先不让改。
     # 页面在后台报的使用时长（匿名统计）不提示，悄悄丢掉
@@ -1623,9 +1631,14 @@ def evidence(match_id):
     if row is None or not row["evidence_path"]:
         abort(404)
     path = data_absolute(row["evidence_path"])  # 相对路径按数据文件夹找
-    if not path.is_file():
+    try:
+        resolved = path.resolve()
+        captures_root = CAPTURES_DIR.resolve()
+    except OSError:
         abort(404)
-    return send_file(path)
+    if captures_root not in resolved.parents or not resolved.is_file():
+        abort(404)
+    return send_file(resolved)
 
 
 # ---------- 分享战绩：卡片图片（SVG）。网址里 name=0 时不写游戏名 ----------

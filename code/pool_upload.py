@@ -38,7 +38,7 @@ import game_lang
 import net_route
 import screenshots
 import storage
-from paths import DB_PATH, data_absolute
+from paths import CAPTURES_DIR, DB_PATH, data_absolute
 
 POOL_URL = os.environ.get("EVO_POOL_URL", "https://pool.evotracker.cn").rstrip("/")
 ON_KEY = "pool_on"                 # True = 开着；False = 关了；没有 = 还没开过
@@ -181,8 +181,15 @@ def candidates(conn, now=None):
             if now - ended < timedelta(days=PENDING_DAYS):
                 continue  # 等玩家确认
         shot = data_absolute(row["evidence_path"])
-        if shot.is_file() and shot.suffix.lower() in TYPES:
-            out.append((row, shot))
+        try:
+            resolved_shot = shot.resolve()
+            captures_root = CAPTURES_DIR.resolve()
+        except OSError:
+            continue
+        if captures_root not in resolved_shot.parents:
+            continue
+        if resolved_shot.is_file() and resolved_shot.suffix.lower() in TYPES:
+            out.append((row, resolved_shot))
     return out
 
 
@@ -385,7 +392,14 @@ def run_once(log=None, stop=None, limit=PER_ROUND, gap=GAP, game_running=game_de
 def refresh_me():
     """问服务器我的份数、名次，记进 settings.json（侧边栏卡片点开时用）。出错抛 PoolError。"""
     reply = _request("GET", "/v1/me", timeout=15)
-    app_settings.set_value(ME_KEY, {**{k: reply.get(k) for k in ("items", "web_items", "rank")},
+    raw_rank = reply.get("rank")
+    try:
+        rank = int(raw_rank) if raw_rank is not None and not isinstance(raw_rank, bool) else None
+    except (TypeError, ValueError):
+        rank = None
+    if rank is not None and rank <= 0:
+        rank = None
+    app_settings.set_value(ME_KEY, {"items": reply.get("items"), "web_items": reply.get("web_items"), "rank": rank,
                                     "show_name": bool((reply.get("account") or {}).get("show_name")),
                                     "name_block": (reply.get("account") or {}).get("name_block") or "",
                                     "at": datetime.now().isoformat(timespec="seconds")})
