@@ -52,7 +52,9 @@ OBS_CONTROL_MAX = 200 * 1024  # 控制接口那个位置放的必须是 Evo 自�
 OBS_NOTE = """
 - obs\\（录像用）：OBS Studio {version}（https://obsproject.com），GNU GPL 2.0 或更新版本，按 GPL 的要求单独一个程序，
   许可证全文见 obs\\data\\obs-studio\\license\\gplv2.txt，源码：https://github.com/obsproject/obs-studio（标签 {tag}）。
-  是 Evo 的 tools/obs_lite.py 从官方程序精简的：只删了录像用不到的文件、没改 OBS 的程序，删了什么见 obs\\BUILD.txt。
+  是 Evo 的 tools/obs_lite.py 从官方程序精简的：删了录像用不到的文件；N 卡编码插件（core\\obs-nvenc\\obs-nvenc.dll、
+  bin\\64bit\\obs-nvenc-test.exe）用同一个版本的 OBS 源码配 NVIDIA 12.1 的头文件重新编（老一些的 N 卡驱动也能录），
+  OBS 的源码一行没改。删了什么、怎么编的见 obs\\BUILD.txt。
   里面有两种小插件是 Evo 写的：core\\obs-websocket\\obs-websocket.dll（控制插件：本机命名管道，开始、停止录像）、
   其余 core 里换下来的空壳插件，源码在 Evo 仓库的 tools/obs_evo_control.c、tools/obs_stub.c（GNU AGPL-3.0）
 """

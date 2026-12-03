@@ -59,12 +59,13 @@ LOCK_SECONDS = 60  # 等别的进程用完 OBS 的设置文件最多等多久
 CALM_SECONDS = 8  # 启动内置 OBS 以后这么久里看着它：别在任务栏上闪、别抢游戏的前台（calm_obs_windows，反馈版 #26）
 CALM_STEP = 0.05
 LEFTOVER_SUFFIX = "_未完成"  # Evo 崩了、OBS 录到一半的文件转成 MP4 时名字后面加的（和 Evo 自己录时拼回来的一样）
-# OBS 的 N 卡插件编译用的 NVENC 版本 → 要的最低驱动（NVIDIA 的 Video Codec SDK 说明）。OBS 33.0.1 是 13.0：驱动 570 以上
-# （2026-11-30 查的；Evo 自己的精简版 ffmpeg 当初特意用 12.1 的头文件，531.61 就行）
+# OBS 的 N 卡插件编译用的 NVENC 版本 → 要的最低驱动（NVIDIA 的 Video Codec SDK 说明）。OBS 33.0.1 原版是 13.0：驱动 570 以上
+# （2026-11-30 查的）；内置 OBS 的 N 卡插件 2026-12-03 起用 12.1 重新编（tools/obs_lite.py 的 build_nvenc），531.61 就行
 NVENC_MIN_DRIVER = {"13.0": "570.0", "12.2": "551.76", "12.1": "531.61", "12.0": "522.25"}
-# 内置 OBS（33.0.1）的 N 卡插件编译用的 NVENC 版本。探编码器时驱动太旧，N 卡插件的测试程序（obs-nvenc-test.exe）只回一句
-# "outdated_driver"，OBS 日志里没有"NVENC version: … (compiled)"那一行，就按这个换算（换 OBS 版本时跟着改）
-NVENC_COMPILED = "13.0"
+# 内置 OBS 的 N 卡插件编译用的 NVENC 版本（tools/obs_lite.py 重新编的，和 build_ffmpeg.NV_HEADERS 一样）。探编码器时驱动太旧，
+# N 卡插件的测试程序（obs-nvenc-test.exe）只回一句"outdated_driver"，OBS 日志里没有"NVENC version: … (compiled)"那一行，
+# 就按这个换算（换头文件版本时跟着改）
+NVENC_COMPILED = "12.1"
 # N 卡插件探显卡失败时 OBS 日志里写的（OBS 33 的 obs-nvenc.dll：测试程序回的原因，如 outdated_driver、no_devices、
 # no_supported_devices、nvenc_lib；测试程序崩了、启动不了另有一句）
 NVENC_TEST_FAILED = re.compile(r"\[NVENC\] Test process failed: (\S+)")

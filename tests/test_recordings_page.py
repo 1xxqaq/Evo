@@ -904,7 +904,7 @@ def encoder_check_checks(client, token):
             return {"encoders": ["obs_nvenc_av1_tex", "obs_nvenc_h264_tex", "h264_texture_amf", "obs_x264"],
                     "driver": None, "started": True}
         # 驱动太旧：OBS 不列 N 卡的编码器，只列核显的 AMF（反馈版 #102 那台：RTX 4070 笔记本 + AMD 610M）
-        return {"encoders": ["h264_texture_amf", "h265_texture_amf", "obs_x264"], "driver": "570.0", "started": True,
+        return {"encoders": ["h264_texture_amf", "h265_texture_amf", "obs_x264"], "driver": "531.61", "started": True,
                 "nvenc": "outdated_driver"}
     obs_engine.probe = fake_probe
     evo_log, lines = logging.getLogger("evo"), []
@@ -922,25 +922,25 @@ def encoder_check_checks(client, token):
             "AMD" not in box and asked == [] and "rec-blocked" not in box)
         box, said = note(client, "/settings/recording", {"on": "1"}, token)
         check = app_settings.get(panel_recordings.CHECK_KEY) or {}
-        out[f"打开：问内置 OBS，N 卡驱动太旧（OBS 要 570 以上）、只列出核显的 AMF → 不用 AMF（#102：OBS 在 N 卡上，"
+        out[f"打开：问内置 OBS，N 卡驱动太旧（内置 OBS 要 531.61 以上）、只列出核显的 AMF → 不用 AMF（#102：OBS 在 N 卡上，"
             f"交给核显编码游戏会卡），打不开，说要更新驱动（{said}）"] = (
-            said == "alert:无法开启：NVIDIA 显卡驱动太旧，请更新至 570.0 以上，更新以后请点击重新检测"
+            said == "alert:无法开启：NVIDIA 显卡驱动太旧，请更新至 531.61 以上，更新以后请点击重新检测"
             and app_settings.get("recording_enabled") is not True and check.get("h264") is None and asked == [True]
             and check.get("skipped") == ["h264_texture_amf", "h265_texture_amf"] and "AMD" not in section(
                 client.get("/settings").get_data(as_text=True)))
         said_log = lines[-1] if lines else ("", "")
         out[f"检测不过：evo.log 里写一行，原因、OBS 列出的编码器、N 卡插件说的原因、没用核显的 AMF（{said_log}）"] = (
-            said_log[0] == "WARNING" and "内置 OBS" in said_log[1] and "570.0" in said_log[1] and "obs_x264" in said_log[1]
+            said_log[0] == "WARNING" and "内置 OBS" in said_log[1] and "531.61" in said_log[1] and "obs_x264" in said_log[1]
             and "N 卡插件：outdated_driver" in said_log[1] and "没用 h264_texture_amf, h265_texture_amf" in said_log[1])
         blocked = re.findall(r'id="rec-blocked">([^<]*)<', box)
         switch = re.findall(r'<button type="submit" class="switch"[^>]*aria-labelledby="rec-name"[^>]*>', box)
         out[f"开关下面写原因（{blocked}），开关不能点，下面有\"重新检测\"按钮（点了显示\"正在检测…\"）"] = (
-            blocked == ["NVIDIA 显卡驱动太旧，请更新至 570.0 以上，更新以后请点击重新检测"]
+            blocked == ["NVIDIA 显卡驱动太旧，请更新至 531.61 以上，更新以后请点击重新检测"]
             and bool(switch) and "disabled" in switch[0]
             and 'action="/settings/recording/recheck"' in box and 'data-busy="正在检测…"' in box and ">重新检测</button>" in box)
         box, said = note(client, "/settings/recording/recheck", {}, token)
         out[f"驱动还没更新就点重新检测：依旧无法使用（{said}），原因和按钮照旧"] = (
-            said == "alert:重新检测了一遍，依旧无法使用" and ">重新检测</button>" in box and "570.0" in box)
+            said == "alert:重新检测了一遍，依旧无法使用" and ">重新检测</button>" in box and "531.61" in box)
         machine["driver_ok"] = True  # 玩家更新了驱动
         box, said = note(client, "/settings/recording/recheck", {}, token)
         switch = re.findall(r'<button type="submit" class="switch"[^>]*aria-labelledby="rec-name"[^>]*>', box)
