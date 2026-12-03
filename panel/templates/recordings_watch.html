@@ -45,7 +45,7 @@
       (function () {
         var video = document.getElementById("rec-video");
         var audioKey = "evo-recording-audio";
-        var volume = 0.5, muted = false;
+        var volume = 1, muted = false;
         try {
           var audio = JSON.parse(localStorage.getItem(audioKey));
           if (audio && Number.isFinite(audio.volume) && audio.volume >= 0 && audio.volume <= 1) {
