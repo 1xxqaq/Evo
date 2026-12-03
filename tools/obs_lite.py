@@ -12,21 +12,10 @@ Evo 的"Evo"录制策略改用一份内置的 OBS 录（obs_engine.py）：站�
    去掉的插件换成空壳（obs_stub.c 用 MSYS2 的 gcc 编，9.7 KB），OBS 找得到、初始化失败、跳过。
    OBS 自带的控制接口 obs-websocket 也不要（它监听所有网卡，Windows 会弹防火墙窗口），那个位置放 Evo 自己的小插件
    （tools/obs_evo_control.c：本机命名管道，开始、停止、问状态），obs_engine 用它控制 OBS
-3. N 卡编码插件（obs-nvenc.dll 和它的检测程序 obs-nvenc-test.exe）用同一个版本的 OBS 源码重新编（build_nvenc，
-   2026-12-03 用户定的，反馈版 #102、#28、#40、#75）：原版用 NVIDIA 的 NVENC 13.0 头文件编，玩家的 N 卡驱动要 570 以上，
-   很多笔记本的驱动没那么新，0.7.7 换成内置 OBS 以后录不了（0.7.6 Evo 自己的 ffmpeg 用 12.1，531.61 就行）。
-   改用 12.1 的头文件（和 tools/build_ffmpeg.py 同一份 nv-codec-headers），531.61 以上就行。OBS 的源码本来就支持
-   12.x（find_package(FFnvcodec 12)，新功能用 NVENC_12_2_OR_LATER 这类开关包着），少的只有 Evo 不用的：UHQ 调校、
-   前瞻等级、时域滤波、H.264 10 位（只有 RTX 50）、编码器往视频流里写的 HDR 亮度信息、四路分割编码。
-   HDR 本身照样能录（10 位 HEVC / AV1，Evo 现在录的是 SDR），MP4 文件里的亮度信息 OBS 的 MP4 输出自己写
-   （obs-outputs 的 mp4-mux.c：clli、mdcv）。源码一行不改：用 MSYS2 的 gcc 编，补几个 MSVC 内建函数
-   （tools/obs_nvenc_shim.h）。2026-12-03 实测（RTX 5060 Ti、驱动 621）：和原版录同一段 1080p60 H.264，编码设置一样、
-   都不丢帧，显卡编码器占用、OBS 的 CPU 占用在同一个范围，VMAF 一样，有一组画面数据逐字节相同（docs/录屏实测.md）
-4. 自检：obs.dll 里那份名单上的每个插件都有文件；录像要的插件（KEEP）都是真的；OBS 换了版本名单变了就停下
-5. 放 portable_mode.txt（便携模式：设置存在 OBS 自己的文件夹里，不碰玩家自己装的 OBS）、disable_updater（不自己更新）、
-   BUILD.txt（OBS 的版本、源码地址、去掉了哪些、空壳的源码在哪、N 卡插件怎么重新编的：OBS 是 GPL-2.0 或更新版本，要让拿到
-   程序的人拿得到源码）、evo_sources.json（两个小插件的源码、N 卡插件的补丁头文件和本脚本的 SHA-256：build.py 打包时
-   对一下，改了源码忘了重做就停下，见 stale）
+3. 自检：obs.dll 里那份名单上的每个插件都有文件；录像要的插件（KEEP）都是真的；OBS 换了版本名单变了就停下
+4. 放 portable_mode.txt（便携模式：设置存在 OBS 自己的文件夹里，不碰玩家自己装的 OBS）、disable_updater（不自己更新）、
+   BUILD.txt（OBS 的版本、源码地址、去掉了哪些、空壳的源码在哪：OBS 是 GPL-2.0 或更新版本，要让拿到程序的人拿得到源码）、
+   evo_sources.json（两个小插件的源码和本脚本的 SHA-256：build.py 打包时对一下，改了源码忘了重做就停下，见 stale）
 发版不用每次跑这个脚本（2026-11-30 用户定的）：build.py 停下时才跑。换 OBS 的版本是单独的决定，先问用户
 （Steam 版 OBS 会自己更新，每版重做可能悄悄换成没测过的 OBS，玩家一键更新还要多下约 40 MB）。
 build.py 打包时把 dist/obs 复制进 Evo\\obs（obs_engine.find_dir 找得到它；源码运行时直接用 dist/obs）。
@@ -44,7 +33,6 @@ import sys
 from datetime import date
 from pathlib import Path
 
-import build_ffmpeg  # N 卡插件用它下载、核对的那份 NVIDIA 头文件（NV_HEADERS）
 import code_path  # noqa: F401  （之后才能 import 程序代码）
 import obs_control
 
@@ -55,16 +43,8 @@ MSYS2 = Path(os.environ.get("MSYS2_ROOT", r"E:\msys64"))
 STUB_SOURCE = Path(__file__).with_name("obs_stub.c")
 CONTROL_SOURCE = Path(__file__).with_name("obs_evo_control.c")
 CONTROL_SLOT = "obs-websocket"  # Evo 的控制插件放在 OBS 自带的控制接口原来的位置（名单上的核心插件，OBS 一定加载）
-SHIM_SOURCE = Path(__file__).with_name("obs_nvenc_shim.h")  # 重新编 N 卡插件时补的 MSVC 内建函数（build_nvenc）
 FINGERPRINT_NAME = "evo_sources.json"  # 做精简版时这几个文件的 SHA-256（放在 dist/obs 里，build.py 打包时对）
-FINGERPRINT_FILES = [STUB_SOURCE, CONTROL_SOURCE, SHIM_SOURCE, Path(__file__)]
-# 重新编 N 卡插件用的 OBS 源码（build_nvenc）：版本标签 → 那个标签的提交（2026-12-03 下载时记的，下载后核对，对不上就停下）。
-# 只取编 N 卡插件要的几个文件夹。OBS 换了版本要在这里加一行（换版本本来就是单独的决定，先问用户）
-OBS_GIT = "https://github.com/obsproject/obs-studio.git"
-OBS_COMMITS = {"33.0.1": "65c320b46e1af5c7a555161aea6182cdf7a8c524"}
-OBS_PARTS = ["plugins/obs-nvenc", "libobs", "shared/opts-parser"]
-NVENC_FILES = ["nvenc-d3d11.c", "cuda-helpers.c", "nvenc-compat.c", "nvenc-cuda.c", "nvenc-helpers.c",
-               "nvenc-opts-parser.c", "nvenc-properties.c", "nvenc.c", "obs-nvenc.c"]  # plugins/obs-nvenc 的 CMakeLists（Windows）
+FINGERPRINT_FILES = [STUB_SOURCE, CONTROL_SOURCE, Path(__file__)]
 
 # 录像用不到的插件：换成空壳（名单上的）或者直接不要（不在名单上的）
 DROP_PLUGINS = {"obs-browser", "aja", "aja-output-ui", "decklink", "decklink-captions", "decklink-output-ui",
@@ -135,57 +115,6 @@ def build_dll(source):
     return dll
 
 
-def obs_source(tag):
-    """OBS 源码里编 N 卡插件要的几个文件夹（OBS_PARTS），放 build/obs/obs-studio-<标签>，返回这个文件夹。
-    用 git 只取这几个文件夹（--sparse），核对是 OBS_COMMITS 里记的那个提交。"""
-    commit = OBS_COMMITS.get(tag)
-    if not commit:
-        raise SystemExit(f"OBS {tag} 还没记源码的提交（OBS_COMMITS）：换 OBS 的版本先问用户，再在 OBS_COMMITS 里加一行")
-    git = shutil.which("git")
-    if not git:
-        raise SystemExit("找不到 git：重新编 N 卡插件要用它下载 OBS 的源码")
-    folder = WORK / f"obs-studio-{tag}"
-    if not (folder / ".git").is_dir():
-        if folder.exists():
-            shutil.rmtree(folder)
-        print(f"下载 OBS {tag} 的源码（{', '.join(OBS_PARTS)}）")
-        subprocess.run([git, "-c", "advice.detachedHead=false", "clone", "--quiet", "--depth", "1", "--branch", tag,
-                        "--filter=blob:none", "--sparse", OBS_GIT, str(folder)], check=True)
-        subprocess.run([git, "-C", str(folder), "sparse-checkout", "set", *OBS_PARTS], check=True)
-    head = subprocess.run([git, "-C", str(folder), "rev-parse", "HEAD"], capture_output=True, text=True, check=True).stdout.strip()
-    if head != commit:
-        raise SystemExit(f"OBS {tag} 的源码提交对不上（{head}，记的是 {commit}）：删掉 {folder} 重新下载；还不对就别用")
-    return folder
-
-
-def build_nvenc(tag, obs_dll):
-    """用 OBS 源码重新编 N 卡插件和它的检测程序，NVIDIA 头文件用 12.1（见文件开头第 3 步）。
-    返回 (obs-nvenc.dll, obs-nvenc-test.exe, NVIDIA 头文件的许可证)。每次都重编（约 15 秒，做精简版时才跑）。"""
-    src = obs_source(tag)
-    headers = build_ffmpeg.nv_headers()  # build/ffmpeg/nv-headers-12.1.14.0（下载、核对 SHA-256、装好）
-    work = WORK / f"nvenc-{tag}"
-    gen = work / "gen"
-    gen.mkdir(parents=True, exist_ok=True)
-    # libobs 的 obsconfig.h 是 CMake 生成的，插件只用到这两个
-    (gen / "obsconfig.h").write_text("#pragma once\n#define OBS_RELEASE_CANDIDATE 0\n#define OBS_BETA 0\n", encoding="utf-8")
-    bin_dir = MSYS2 / "ucrt64" / "bin"
-    if not (bin_dir / "gcc.exe").exists():
-        raise SystemExit(f"找不到 MSYS2 的 gcc（{bin_dir}）：先装 MSYS2 和 mingw-w64-ucrt-x86_64-gcc（见 tools/build_ffmpeg.py）")
-    env = {**os.environ, "PATH": f"{bin_dir};{os.environ.get('PATH', '')}"}
-    plugin = src / "plugins" / "obs-nvenc"
-    dll, exe = work / "obs-nvenc.dll", work / "obs-nvenc-test.exe"
-    # 和 OBS 的 CMakeLists 一样：Windows 用 d3d11 那个文件、注册 FFmpeg 的旧编码器名（REGISTER_FFMPEG_IDS）。
-    # MSVC 只警告的指针类型不一致，gcc 14 当成错误：照 MSVC 放过。直接链 obs.dll（不用导入库）
-    subprocess.run([str(bin_dir / "gcc.exe"), "-shared", "-s", "-O2", "-std=gnu17", "-DREGISTER_FFMPEG_IDS",
-                    "-include", str(SHIM_SOURCE), "-Wno-incompatible-pointer-types", "-Wno-unknown-pragmas",
-                    f"-I{gen}", f"-I{src / 'libobs'}", f"-I{src / 'shared' / 'opts-parser'}", f"-I{headers / 'include'}",
-                    "-o", str(dll), *[str(plugin / f) for f in NVENC_FILES], str(src / "shared" / "opts-parser" / "opts-parser.c"),
-                    str(obs_dll), "-static-libgcc", "-Wl,-Bstatic", "-lwinpthread", "-Wl,-Bdynamic"], check=True, env=env)
-    subprocess.run([str(bin_dir / "g++.exe"), "-s", "-O2", "-std=c++17", f"-I{headers / 'include'}", "-o", str(exe),
-                    str(plugin / "obs-nvenc-test" / "obs-nvenc-test.cpp"), "-static"], check=True, env=env)
-    return dll, exe, headers / "LICENSE"
-
-
 def fingerprint(files=None):
     """{文件名: SHA-256}：两个小插件的源码和本脚本（files 只给测试换）。"""
     return {Path(f).name: hashlib.sha256(Path(f).read_bytes()).hexdigest() for f in (files or FINGERPRINT_FILES)}
@@ -241,12 +170,6 @@ def make(src, out=OUT):
         shutil.copy2(stub, out / "core" / name / f"{name}.dll")
     (out / "core" / CONTROL_SLOT).mkdir(parents=True, exist_ok=True)
     shutil.copy2(control, out / "core" / CONTROL_SLOT / f"{CONTROL_SLOT}.dll")
-    version = file_version(exe) or "?"
-    tag = ".".join(version.split(".")[:3])
-    nvenc_dll, nvenc_test, nv_license = build_nvenc(tag, out / "bin" / "64bit" / "obs.dll")
-    shutil.copy2(nvenc_dll, out / "core" / "obs-nvenc" / "obs-nvenc.dll")
-    shutil.copy2(nvenc_test, out / "bin" / "64bit" / "obs-nvenc-test.exe")
-    shutil.copy2(nv_license, out / "data" / "obs-studio" / "license" / "nv-codec-headers-LICENSE.txt")
     (out / "portable_mode.txt").write_text("", encoding="utf-8")
     (out / FINGERPRINT_NAME).write_text(json.dumps({"made": date.today().isoformat(), "files": fingerprint()},
                                                    ensure_ascii=False, indent=1), encoding="utf-8")
@@ -263,19 +186,14 @@ def make(src, out=OUT):
     if hooks:
         raise SystemExit(f"精简版里还有游戏采集（注入游戏）用的文件：{hooks}（OBS 换了版本、挪了位置？加进 DROP_HOOK）")
     unknown = sorted(set(names) - DROP_PLUGINS - set(KEEP))
+    version = file_version(exe) or "?"
     (out / "BUILD.txt").write_text(f"""Evo 内置录像用的精简版 OBS Studio（tools/obs_lite.py 在 {date.today()} 做的）
 
 OBS Studio {version}，从这台电脑上装好的那一份复制：{src}
 OBS Studio 是 GPL-2.0 或更新版本（许可证全文在 data/obs-studio/license/gplv2.txt），
-源码：https://github.com/obsproject/obs-studio （这个版本的标签：{tag}）
+源码：https://github.com/obsproject/obs-studio （这个版本的标签：{'.'.join(version.split('.')[:3])}）
 
-改动（OBS 的源码一行不改）：
-- N 卡编码插件重新编了：core/obs-nvenc/obs-nvenc.dll 和 bin/64bit/obs-nvenc-test.exe 用同一个版本的 OBS 源码
-  （标签 {tag}，提交 {OBS_COMMITS[tag]}，plugins/obs-nvenc，没改）编，NVIDIA 的头文件用
-  nv-codec-headers {build_ffmpeg.NV_HEADERS}（{build_ffmpeg.NV_HEADERS_URL}，MIT 许可，
-  全文在 data/obs-studio/license/nv-codec-headers-LICENSE.txt）。原版用 13.0，N 卡驱动要 570 以上；
-  12.1 只要 {build_ffmpeg.NV_MIN_DRIVER} 以上。用 MSYS2 的 gcc 编，补了几个 MSVC 内建函数的写法
-  （tools/obs_nvenc_shim.h），编法见 tools/obs_lite.py 的 build_nvenc（Evo 仓库 https://github.com/Evo-Apex/Evo）
+改动（只删文件、不改 OBS 的程序）：
 - 去掉了调试文件（.pdb）、内置浏览器（Chromium）、脚本（Lua / Python）、Steam 的安装脚本
 - 去掉了"游戏采集"（往游戏里注入钩子）专用的文件：core/win-capture/data 里的
   {', '.join(sorted(DROP_HOOK))}

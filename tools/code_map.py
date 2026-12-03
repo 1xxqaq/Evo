@@ -4,7 +4,7 @@ python tools/code_map.py           重新生成（加、删、改名文件，或
 python tools/code_map.py --check   只检查地图是不是最新的、每个文件都分了组（tests/test_code_map.py 用）
 
 每个文件的那一行取自它自己开头的说明，地图里不另写一份（免得两边对不上）：
-- .py：开头的三引号说明；.spec、.toml：开头的 # 注释；.js：// 注释；.sql：-- 注释；.c、.h：开头的 /* */ 注释
+- .py：开头的三引号说明；.spec、.toml：开头的 # 注释；.js：// 注释；.sql：-- 注释；.c：开头的 /* */ 注释
 - config/ 里的 .json："_说明"
 - panel/templates/ 里的 .html、.svg：第一个 {# … #} 注释
 只取第一句（到第一个句号），去掉写着日期的括号（"（2026-10-28 用户决定）"这种，地图里用不上），太长的截短。
@@ -115,7 +115,7 @@ SECTIONS = [
     ("小程序", "只在本机", "小程序本身在公开仓库 Evo-Apex/paiquan-miniprogram。这里只在本机、不进 git（见 docs/小程序.md）："
                        "`miniprogram/`（本机的副本、预览工具）、`docs/小程序.md`、`tools/cloud_ping.py`"),
     ("开发用的脚本（tools/）", "打包、安装、发布", [
-        "tools/build.py", "tools/evo.spec", "tools/build_ffmpeg.py", "tools/obs_lite.py", "tools/obs_stub.c", "tools/obs_evo_control.c", "tools/obs_nvenc_shim.h", "tools/install.py", "tools/release.py", "tools/publish.py", "tools/changelog.py",
+        "tools/build.py", "tools/evo.spec", "tools/build_ffmpeg.py", "tools/obs_lite.py", "tools/obs_stub.c", "tools/obs_evo_control.c", "tools/install.py", "tools/release.py", "tools/publish.py", "tools/changelog.py",
         "tools/installer.py", "tools/evo.iss", "tools/contributors.py",
         "tools/cos.py", "tools/notice.py", "tools/esports.py", "tools/finance.py", "tools/team.py", "tools/team_logos.py", "tools/build_tester.py", "tools/tester.spec", "tools/code_path.py", "tools/mpegts_patch.py",
         (".github/workflows/", "GitHub Actions（Mirror酱 提的 PR #4）：发 GitHub Release 时把压缩包和更新日志传给 Mirror酱"
@@ -190,7 +190,7 @@ def raw_description(path):
     if suffix in (".html", ".svg"):
         found = re.search(r"\{#-?(.*?)-?#\}", text, re.S)
         return found.group(1) if found else None
-    if suffix in (".c", ".h"):
+    if suffix == ".c":
         found = re.match(r"\s*/\*(.*?)\*/", text, re.S)
         return found.group(1) if found else None
     mark = {".spec": "#", ".toml": "#", ".js": "//", ".sql": "--", ".iss": ";"}.get(suffix)

@@ -84,10 +84,8 @@ def unit_checks(tmp):
     # 反馈版 #28（GTX 1650 Ti 笔记本，0.7.6 用 ffmpeg 还能录）：探编码器时驱动太旧，N 卡插件的测试程序只回"outdated_driver"，
     # 日志里没有"NVENC version: … (compiled)"那一行，OBS 也不列 N 卡的编码器（他那份 evo.log 里 OBS 列的就是下面这三个）
     outdated = OLD_DRIVER_LOG
-    out["探编码器时驱动太旧（测试程序回 outdated_driver）：认出来，按内置 OBS 的 N 卡插件编译用的 NVENC 12.1"
-        "（2026-12-03 起 tools/obs_lite.py 重新编的）换算成要 531.61 以上"] = (
-        obs_engine.NVENC_COMPILED == "12.1"
-        and obs_engine.nvenc_driver_needed(outdated) == "531.61" and obs_engine.nvenc_failure(outdated) == "outdated_driver"
+    out["探编码器时驱动太旧（测试程序回 outdated_driver）：认出来，按内置 OBS 的 NVENC 13.0 换算成要 570 以上"] = (
+        obs_engine.nvenc_driver_needed(outdated) == "570.0" and obs_engine.nvenc_failure(outdated) == "outdated_driver"
         and obs_engine.parse_encoders(outdated) == ["ffmpeg_svt_av1", "ffmpeg_aom_av1", "obs_x264"])
     no_nv = OLD_DRIVER_LOG.replace("outdated_driver", "no_devices")
     out["N 卡插件别的原因（如没有 N 卡 no_devices）：不说驱动太旧，原因照样认出来写日志；测试程序崩了也认得；正常的日志没有原因"] = (
@@ -116,10 +114,10 @@ def unit_checks(tmp):
         and obs_engine.pick_encoder(rules, "h264", amd_only, None) == ("h264", "h264_texture_amf")
         and obs_engine.skipped_encoders(amd_only, "nvenc") == ["h264_texture_amf", "h265_texture_amf"]
         and obs_engine.skipped_encoders(amd_only, "amf") == [] and obs_engine.skipped_encoders(amd_only, None) == [])
-    old_amd = {"encoders": amd_only, "driver": "531.61", "started": True, "nvenc": "outdated_driver", "retry": False}
+    old_amd = {"encoders": amd_only, "driver": "570.0", "started": True, "nvenc": "outdated_driver", "retry": False}
     old_amd_text = obs_engine.no_encoder_text(old_amd, "nvenc")
-    out[f"#102 那种（N 卡驱动太旧、只有核显 AMF、OBS 在 N 卡上）录不了的原因：说驱动要多新，也说没用核显的 AMF（{old_amd_text}）"] = (
-        old_amd_text.startswith("NVIDIA 显卡驱动太旧，内置 OBS 要 531.61 以上") and "没用 h264_texture_amf, h265_texture_amf" in old_amd_text
+    out[f"#102 那种（N 卡驱动太旧、只有核显 AMF、OBS 在 N 卡上）录不了的原因：说驱动要 570，也说没用核显的 AMF（{old_amd_text}）"] = (
+        old_amd_text.startswith("NVIDIA 显卡驱动太旧，内置 OBS 要 570.0 以上") and "没用 h264_texture_amf, h265_texture_amf" in old_amd_text
         and "没用" not in obs_engine.no_encoder_text(old_amd, None))
     nv = obs_engine.encoder_settings(rules, "obs_nvenc_h264_tex", 5600)
     amd = obs_engine.encoder_settings(rules, "h264_texture_amf", 5600)
@@ -326,8 +324,8 @@ def probe_checks(tmp):
 
         got, lines, n = run("old_driver", [OLD_DRIVER_LOG], 3)
         old_text = obs_engine.no_encoder_text(got[0])
-        out[f"探编码器：驱动太旧是确定的，探一次就记住（启动 {n} 次）；录不了的原因写驱动要 531.61、N 卡插件的原因，不说再探（{old_text}）"] = (
-            n == 1 and not got[0]["retry"] and not obs_engine.unsure(got[0]) and "531.61" in old_text
+        out[f"探编码器：驱动太旧是确定的，探一次就记住（启动 {n} 次）；录不了的原因写驱动要 570、N 卡插件的原因，不说再探（{old_text}）"] = (
+            n == 1 and not got[0]["retry"] and not obs_engine.unsure(got[0]) and "570.0" in old_text
             and "N 卡插件：outdated_driver" in old_text and "再探" not in old_text)
 
         got, lines, n = run("fresh", [TIMEOUT_LOG], 2, fresh=True)
@@ -381,9 +379,9 @@ def probe_checks(tmp):
                 why[gpu] = str(e)
             finally:
                 obs_engine.gpu_for = real_gpu_for
-        out[f"开录（#102）：N 卡驱动太旧、只有核显 AMF，OBS 在 N 卡上 → 录不了，说驱动要 531.61、没用 AMF（{why['nvenc']}）；"
+        out[f"开录（#102）：N 卡驱动太旧、只有核显 AMF，OBS 在 N 卡上 → 录不了，说驱动要 570、没用 AMF（{why['nvenc']}）；"
             f"OBS 就在 A 卡上 → 用 AMF 往下录（{why['amf']}）"] = (
-            "驱动太旧，内置 OBS 要 531.61 以上" in why["nvenc"] and "没用 h264_texture_amf" in why["nvenc"]
+            "驱动太旧，内置 OBS 要 570.0 以上" in why["nvenc"] and "没用 h264_texture_amf" in why["nvenc"]
             and why["amf"] == "到这里就算挑好了编码器")
     finally:
         obs_engine.launch, obs_engine.quit_obs, obs_engine.write_config = real
@@ -671,29 +669,6 @@ def hook_free_checks():
         and (obs_dir / "core" / "win-capture" / "win-capture.dll").is_file())}
 
 
-def nvenc_rebuilt_checks():
-    """精简版 OBS 的 N 卡插件是用 NVENC 12.1 重新编的（2026-12-03 用户定的，tools/obs_lite.py 的 build_nvenc）：
-    BUILD.txt 写着怎么编的（GPL：拿到程序的人要拿得到源码）、NVIDIA 头文件的许可证在；有 N 卡的电脑上探编码器时
-    OBS 日志写着"NVENC version: 12.1 (compiled)"、列出 N 卡编码器。没有 dist/obs 就跳过。"""
-    obs_dir = obs_engine.find_dir()
-    if obs_dir is None:
-        return {}
-    build = (obs_dir / "BUILD.txt").read_text(encoding="utf-8") if (obs_dir / "BUILD.txt").is_file() else ""
-    out = {"精简版 OBS 的 BUILD.txt 写着 N 卡插件用 OBS 源码（提交号）和 nv-codec-headers 12.1 重新编、源码没改；头文件的许可证在": (
-        "nv-codec-headers 12.1.14.0" in build and "65c320b46e1af5c7a555161aea6182cdf7a8c524" in build
-        and "obs_nvenc_shim.h" in build and (obs_dir / "data" / "obs-studio" / "license" / "nv-codec-headers-LICENSE.txt").is_file())}
-    result = obs_engine.probe(obs_dir, log=print, fresh=True)
-    logs = sorted((obs_engine.config_dir(obs_dir) / "logs").glob("*.txt"), key=lambda p: p.stat().st_mtime)
-    text = logs[-1].read_text(encoding="utf-8", errors="replace") if logs else ""
-    compiled = re.search(r"NVENC version: (\S+) \(compiled\) / (\S+) \(driver\)", text)
-    if compiled or any(obs_engine.family(e) == "nvenc" for e in result["encoders"]):  # 有 N 卡的电脑
-        out[f"探编码器：OBS 日志写着 N 卡插件是 NVENC 12.1 编的（{compiled and compiled.group(0)}），列出了 N 卡编码器"
-            f"（{[e for e in result['encoders'] if obs_engine.family(e) == 'nvenc']}）"] = (
-            bool(compiled) and compiled.group(1) == obs_engine.NVENC_COMPILED
-            and "obs_nvenc_h264_tex" in result["encoders"])
-    return out
-
-
 def real_checks(tmp):
     out = {}
     obs_dir = obs_engine.find_dir()
@@ -792,7 +767,6 @@ def main():
         checks.update(lock_checks(tmp))
         checks.update(calm_checks())
         checks.update(hook_free_checks())
-        checks.update(nvenc_rebuilt_checks())
         checks.update(packaging_checks(tmp))
         checks.update(real_checks(tmp))
         shutil.rmtree(tmp, ignore_errors=True)
