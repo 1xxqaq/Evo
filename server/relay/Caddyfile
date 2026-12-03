@@ -45,8 +45,8 @@ stats.cnevo.cn {
 }
 
 dl.cnevo.cn {
-	# 公告、检查更新、赛程（和测试用的赛程）、收支公示、队徽
-	@public path /notice.json /latest.json /esports.json /esports_test.json /finance.json /esports/logos/*
+	# 公告、检查更新、赛程（和测试用的赛程）、收支公示、队徽、赞助位（清单和图片，2026-12-03）
+	@public path /notice.json /latest.json /esports.json /esports_test.json /finance.json /esports/logos/* /promo/*
 	handle @public {
 		import relay https://dl.evotracker.cn
 	}

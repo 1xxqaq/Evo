@@ -48,6 +48,7 @@ import panel_account
 import panel_esports
 import panel_feedback
 import panel_pool
+import panel_promo
 import panel_recordings
 import panel_seasons
 import panel_tools
@@ -287,6 +288,7 @@ if panel_cloud is not None:
 app.register_blueprint(panel_seasons.bp)  # 数据页的「赛季」标签：录入历史赛季数据（panel_seasons.py）
 app.register_blueprint(panel_account.bp)  # 账户页：Evo 账户、云备份、游戏账号、换头像（panel_account.py；从侧边栏的账户块进）
 app.register_blueprint(panel_pool.bp)  # 侧边栏常驻的「帮 Evo 变得更准」（素材池）：卡片、开关（panel_pool.py；传在托盘里，pool_upload.py）
+app.register_blueprint(panel_promo.bp)  # 赞助位：侧边栏小卡、总览页卡片（panel_promo.py；清单空着时不显示，promo_data.py）
 app.register_blueprint(panel_esports.bp)  # "电竞"页面：赛事列表，从这里进看直播页（panel_esports.py）
 app.register_blueprint(panel_feedback.bp)  # "反馈"页面：反馈版，玩家发反馈、顶、举报（panel_feedback.py）
 app.register_blueprint(panel_recordings.bp)  # "录像"页面：整局录像的列表和播放（panel_recordings.py；内测中）
@@ -345,8 +347,8 @@ def security_checks():
     ):
         abort(403)
     # 正在搬数据文件夹（data_move.py）：这时改的东西会留在旧位置、被删掉，所以先不让改。
-    # 页面在后台报的使用时长（匿名统计）不提示，悄悄丢掉
-    if request.method == "POST" and data_move.busy() and request.endpoint == "telemetry_activity":
+    # 页面在后台报的使用时长（匿名统计）、读赞助位清单不提示，悄悄丢掉
+    if request.method == "POST" and data_move.busy() and request.endpoint in ("telemetry_activity", "promo.refresh"):
         return "", 204
     if request.method == "POST" and data_move.busy():
         text = "正在搬数据文件夹，搬完 Evo 会重新打开，到时候再改。"
@@ -412,7 +414,7 @@ def template_globals():
         # 侧边栏的账户块和菜单（_side.html）：登录了的 Evo 账户和头像（panel_account.me_view；不联网）
         "me": panel_account.me_view(),
         "login_prompt": panel_account.login_prompt(),  # 没登录时提示登录（账户菜单里能关，设置页"常规"里能开）
-        # 侧边栏下面的「Evo 占用」（_usage.html）和「赛季倒计时」（_season_countdown.html），每一页都有：用到时才算
+        # 侧边栏下面的「Evo 占用」（_usage.html，每一页都有）、总览页的「赛季倒计时」（_season_countdown.html）：用到时才算
         "usage_card": usage_card,
         "season_countdown": seasons.countdown_card,
         # "Evo 官方合作小程序：派圈助手"（总览页"关注我"那一栏、设置页鸣谢卡片）：没有小程序码图片时是 None，不显示
@@ -2230,7 +2232,8 @@ def telemetry_source():
 @app.post("/telemetry/activity")
 def telemetry_activity():
     """Evo 窗口里的页面在后台报的（base.html、看直播页的脚本，每分钟一次、离开页面时一次）：这一页在前台的秒数、
-    是不是刚打开、看直播各平台播了几秒、跳到浏览器去哪个平台看了几次。累加进本机，跟日活一起发（telemetry.add_activity）。
+    是不是刚打开、看直播各平台播了几秒、跳到浏览器去哪个平台看了几次、赞助位的展示 / 点击 / 关掉次数。
+    累加进本机，跟日活一起发（telemetry.add_activity）。
     没开匿名统计时什么都不记。"""
     def numbers(field):  # {平台: 数字}，只留看直播页认识的平台（config/watch.json）
         try:
@@ -2243,8 +2246,12 @@ def telemetry_activity():
         seconds = int(request.form.get("seconds") or 0)
     except ValueError:
         seconds = 0
+    try:  # 赞助位每一条的 [侧边栏展示, 侧边栏点击, 总览页展示, 总览页点击, 关掉]（_promo.html；telemetry 查写法和范围）
+        promo_counts = json.loads(request.form.get("promo") or "{}")
+    except ValueError:
+        promo_counts = None
     telemetry.add_activity(page=request.form.get("page"), seconds=seconds, opened=request.form.get("open") == "1",
-                           live=numbers("live"), jump=numbers("jump"))
+                           live=numbers("live"), jump=numbers("jump"), promo=promo_counts)
     return "", 204
 
 

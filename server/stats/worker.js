@@ -72,18 +72,21 @@ const USAGE_MEMORY = [1, 65536];  // MB
 // - profile（跟日活一起，每天一份）：显卡、CPU 型号，内存档位（GB），主显示器刷新率，是不是笔记本，游戏语言，时区（比 UTC 快几分钟），
 //   录像开没开、录制策略、绑没绑派圈助手、开机自启，"你是从哪儿知道 Evo 的"的答案。写进 ping 那一天的那一行
 // - daily（那一天过完以后发）：pages {页面: [前台秒数, 打开次数]}、live {平台: 播了几秒}、jump {平台: 跳到浏览器几次}、
-//   hours {"0"–"23": 那个小时开了几局}。写进那一天的那一行；只改这几列，不动 profile 那几列（反过来也一样）
+//   hours {"0"–"23": 那个小时开了几局}、promo {赞助编号: [侧边栏展示, 侧边栏点击, 总览页展示, 总览页点击, 关掉]}（2026-12-03，
+//   Evo 的赞助位，给赞助商看的数）。写进那一天的那一行；只改这几列，不动 profile 那几列（反过来也一样）
 // 页面名、平台名只查写法不查名单（Evo 以后加页面、加平台不用改服务器）
 const MAX_DAILY = 31;
 const NAME_KEY = /^[a-z][a-z_]{0,23}$/;
 const HOUR_KEY = /^(1?[0-9]|2[0-3])$/;
+const PROMO_KEY = /^[a-z][a-z0-9_]{0,23}$/;  // 赞助的编号（Evo 的 promo_data.ID_RE）
+const PROMO_COUNT = [0, 100000];
 const SOURCES = new Set(["bilibili", "douyin", "xiaoheihe", "qq", "friend", "other"]);
 const LANG = /^(auto|[a-z]{2}(-[A-Z]{2})?)$/;
 const STRATEGY = /^[a-z]{1,16}$/;
 const DAY_SECONDS = [0, 86400];
 const PROFILE_COLUMNS = ["gpu", "cpu", "ram_gb", "refresh", "laptop", "lang", "tz", "recording", "rec_strategy", "paiquan",
                          "autostart", "source"];
-const ACTIVITY_COLUMNS = ["pages", "live", "jump", "hours"];
+const ACTIVITY_COLUMNS = ["pages", "live", "jump", "hours", "promo"];  // promo 2026-12-03 加的（server/stats/add_promo.sql）
 
 class Bad extends Error {}
 
@@ -181,7 +184,8 @@ function counts(value, keyRe, maxKeys, ranges) {
 function activity(d) {
   if (typeof d !== "object" || d === null || Array.isArray(d) || typeof d.day !== "string" || !DAY.test(d.day)) throw new Bad();
   return { day: d.day, pages: counts(d.pages, NAME_KEY, 40, [DAY_SECONDS, [0, 10000]]), live: counts(d.live, NAME_KEY, 16, [DAY_SECONDS]),
-           jump: counts(d.jump, NAME_KEY, 16, [[0, 1000]]), hours: counts(d.hours, HOUR_KEY, 24, [[0, 500]]) };
+           jump: counts(d.jump, NAME_KEY, 16, [[0, 1000]]), hours: counts(d.hours, HOUR_KEY, 24, [[0, 500]]),
+           promo: counts(d.promo, PROMO_KEY, 20, Array(5).fill(PROMO_COUNT)) };
 }
 
 function match(m) {
@@ -262,7 +266,7 @@ async function report(body, env) {
     }
     storedDays += 1;
     statements.push(env.DB.prepare(
-      `INSERT INTO daily (id, day, version, ${ACTIVITY_COLUMNS.join(", ")}, activity_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      `INSERT INTO daily (id, day, version, ${ACTIVITY_COLUMNS.join(", ")}, activity_at) VALUES (?, ?, ?, ${ACTIVITY_COLUMNS.map(() => "?").join(", ")}, ?)
        ON CONFLICT (id, day) DO UPDATE SET version = coalesce(daily.version, excluded.version),
          ${ACTIVITY_COLUMNS.map((c) => `${c} = excluded.${c}`).join(", ")}, activity_at = excluded.activity_at`,
     ).bind(body.id, d.day, version, ...ACTIVITY_COLUMNS.map((c) => d[c]), now));

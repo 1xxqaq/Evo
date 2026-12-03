@@ -647,7 +647,8 @@
   // 匿名统计开着时（2026-11-30）：这一页在前台的秒数——窗口在最前面、没最小化才算（document.hasFocus、visibilityState），
   // 每分钟报一次、离开这一页时报一次，托盘进程按天累加，跟日活一起发（telemetry.add_activity）。只报页面名和秒数。
   // "打开次数"：从别的页面换过来才算一次（同一页里的操作也会重新打开这一页，那些不算）。
-  // 看直播页另外报各平台播了几秒（window.evoLiveSeconds）、跳到浏览器的次数（evoActivity.jump）
+  // 看直播页另外报各平台播了几秒（window.evoLiveSeconds）、跳到浏览器的次数（evoActivity.jump）；
+  // 赞助位报每一条的 [侧边栏展示, 侧边栏点击, 总览页展示, 总览页点击, 关掉] 次数（evoActivity.promo，2026-12-03）
   (function () {
     var page = {{ activity_page|tojson }}, url = {{ url_for('telemetry_activity')|tojson }}, token = {{ token|tojson }};
     var opened = true;
@@ -655,7 +656,7 @@
       opened = sessionStorage.getItem("evo-act-page") !== page;
       sessionStorage.setItem("evo-act-page", page);
     } catch (e) {}
-    var spent = 0, since = null, jumps = {};
+    var spent = 0, since = null, jumps = {}, promos = {};
     function active() { return document.visibilityState === "visible" && document.hasFocus(); }
     function tick() {
       var now = Date.now();
@@ -665,8 +666,8 @@
     function flush(leaving) {
       tick();
       var seconds = Math.floor(spent / 1000), live = window.evoLiveSeconds ? window.evoLiveSeconds() : null;
-      var hasJump = Object.keys(jumps).length > 0;
-      if (!seconds && !opened && !live && !hasJump) return;
+      var hasJump = Object.keys(jumps).length > 0, hasPromo = Object.keys(promos).length > 0;
+      if (!seconds && !opened && !live && !hasJump && !hasPromo) return;
       spent -= seconds * 1000;
       var form = new FormData();
       form.append("token", token);
@@ -675,8 +676,10 @@
       form.append("open", opened ? "1" : "0");
       if (live) form.append("live", JSON.stringify(live));
       if (hasJump) form.append("jump", JSON.stringify(jumps));
+      if (hasPromo) form.append("promo", JSON.stringify(promos));
       opened = false;
       jumps = {};
+      promos = {};
       if (leaving && navigator.sendBeacon) navigator.sendBeacon(url, form);
       else fetch(url, { method: "POST", body: form, keepalive: true }).catch(function () {});
     }
@@ -686,10 +689,47 @@
     window.addEventListener("pagehide", function () { flush(true); });
     setInterval(function () { flush(false); }, 60000);
     tick();
-    window.evoActivity = { jump: function (platform) { jumps[platform] = (jumps[platform] || 0) + 1; } };
+    window.evoActivity = {
+      jump: function (platform) { jumps[platform] = (jumps[platform] || 0) + 1; },
+      promo: function (id, at) {  // 编号是清单里写的（如 "constructor" 也合写法），不借用对象自带的属性
+        if (!Object.prototype.hasOwnProperty.call(promos, id)) promos[id] = [0, 0, 0, 0, 0];
+        promos[id][at] += 1;
+      }
+    };
   })();
 </script>
 {% endif %}
+<script>
+  // 赞助位（_promo.html、panel_promo.py；2026-12-03）：页面画好几秒以后读一次清单（"自动检查新版本"开着时；
+  // 读到的新内容下次打开页面才显示，不往这一页插东西）。展示（看得见才算：侧边栏收起时小卡藏着）、点击、关掉都记一次，
+  // 开着匿名统计时跟页面时长一起报（上面的 evoActivity.promo）。点 × 两个位置的这一条都拿掉，7 天里不再显示
+  (function () {
+    var token = {{ token|tojson }};
+    function post(url, extra) {
+      var form = new FormData();
+      form.append("token", token);
+      Object.keys(extra || {}).forEach(function (k) { form.append(k, extra[k]); });
+      return fetch(url, { method: "POST", body: form }).catch(function () {});
+    }
+    {% if promo_auto() %}setTimeout(function () { post({{ url_for('promo.refresh')|tojson }}); }, 3000);{% endif %}
+    var FIRST = { side: 0, card: 2 };
+    function count(id, at) { if (window.evoActivity && window.evoActivity.promo) window.evoActivity.promo(id, at); }
+    document.querySelectorAll("[data-promo]").forEach(function (box) {
+      var id = box.dataset.promo, at = FIRST[box.dataset.promoSlot];
+      if (at === undefined) return;
+      if (box.getClientRects().length) count(id, at);
+      box.querySelectorAll("[data-promo-link]").forEach(function (link) {
+        link.addEventListener("click", function () { count(id, at + 1); });
+      });
+      var x = box.querySelector("[data-promo-close]");
+      if (x) x.addEventListener("click", function () {
+        count(id, 4);
+        post({{ url_for('promo.close')|tojson }}, { id: id });
+        document.querySelectorAll("[data-promo]").forEach(function (el) { if (el.dataset.promo === id) el.remove(); });
+      });
+    });
+  })();
+</script>
 {% if in_app %}
 <script>
   // Evo 窗口的标题栏按钮、拖动、改大小：交给 app_window.py 里的 WindowApi

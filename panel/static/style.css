@@ -2822,3 +2822,33 @@ button.watch-mate:focus-visible { outline: 2px solid var(--p3-bg); outline-offse
 .lo-share-err { margin: 0; color: var(--bad); font-size: 13px; }
 .lo-share-err:empty { display: none; }
 @media (prefers-reduced-motion: reduce) { .lo-tabs button, .lo-vote { transition: none; } }
+
+/* ---------- 赞助位（_promo.html、panel_promo.py、promo_data.py；2026-12-03 用户定的两个位置）----------
+   清单空着、图片没下载好时什么都不画。图都是 2:1 的静态图（aspect-ratio 先留好位置，图到了不跳）；
+   标签（广告 / 赞助 / 推荐）一直看得见，× 一直看得见（不靠鼠标悬停才出现） */
+.promo-img { display: block; width: 100%; height: auto; aspect-ratio: 2 / 1; object-fit: cover; background: var(--inset); }
+.promo-tag { display: inline-flex; align-items: center; height: 18px; padding: 0 6px; border-radius: 4px; font-size: 11px;
+  font-weight: 600; line-height: 1; white-space: nowrap; color: var(--muted); border: 1px solid var(--border); background: var(--card); }
+.promo-x { display: inline-grid; place-items: center; flex: none; width: 24px; height: 24px; padding: 0; border: 0; border-radius: 6px;
+  background: transparent; color: var(--muted); cursor: pointer; transition: background-color 0.15s, color 0.15s; }
+.promo-x:hover { background: var(--side-hover-bg); color: var(--text); }
+.promo-x:focus-visible, .promo-side-link:focus-visible, .promo-card-img:focus-visible { outline: 2px solid var(--p3-bg); outline-offset: 2px; }
+/* 侧边栏：「Evo 占用」下面一张小卡，只有图；收起（70px）时藏着 */
+.promo-side { position: relative; }
+.promo-side-link { display: block; overflow: hidden; border: 1px solid var(--border); border-radius: 8px; transition: border-color 0.15s; }
+.promo-side-link:hover { border-color: var(--muted); }
+.promo-side .promo-tag { position: absolute; left: 6px; top: 6px; pointer-events: none; }
+.promo-side .promo-x { position: absolute; right: 4px; top: 4px; width: 22px; height: 22px;
+  background: color-mix(in srgb, var(--card) 82%, transparent); }
+.promo-side .promo-x:hover { background: var(--card); }
+.side-collapsed .promo-side { display: none; }
+/* 总览页右列「六维图」上面的卡片 */
+.promo-card { padding: 24px; }
+.promo-card .card-head { justify-content: flex-start; gap: 8px; }
+.promo-card .card-head h2 { margin-right: auto; }
+/* 图最宽 400：窗口窄、总览页变成一列时卡片占满一行，不让广告图跟着放大到 600 多像素（两列时右列本来就比它窄） */
+.promo-card-img { display: block; max-width: 400px; overflow: hidden; border-radius: 6px; }
+.promo-title { margin: 12px 0 0; font-weight: 600; overflow-wrap: anywhere; }
+.promo-text { margin: 4px 0 0; color: var(--muted); font-size: 13px; line-height: 1.5; overflow-wrap: anywhere; }
+.promo-go { margin-top: 12px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@media (prefers-reduced-motion: reduce) { .promo-x, .promo-side-link { transition: none; } }

@@ -3,6 +3,7 @@
 {% from "_share.html" import share_button, share_dialog with context %}
 {% from "_radar.html" import radar_card, radar_script with context %}
 {% from "_range.html" import range_seg, range_empty_text with context %}
+{% from "_promo.html" import card_promo with context %}
 {% block title %}总览 · Evo{% endblock %}
 
 {# 总览页（/）：段位卡片和 RP 走势、统计数字、地图轮换、最近对局、猎杀线、关注我、六维图、传奇表现 #}
@@ -207,8 +208,9 @@
   {{ follow_card() }}
   </div>
 
-  {# 右边一列：六维图（小图，"详细"到数据页）、传奇表现 #}
+  {# 右边一列：赞助位（2026-12-03 用户定的：六维图上面；清单空着时不画，promo_data.py）、六维图（小图，"详细"到数据页）、传奇表现 #}
   <div class="ov-side">
+  {{ card_promo() }}
   {{ radar_card(radar, 'small', ranges[range_key]) }}
 
   {% if legends %}

@@ -47,10 +47,11 @@ HK_HOSTS = {
     "stats.evotracker.cn": "stats.cnevo.cn",
     "dl.evotracker.cn": "dl.cnevo.cn",
 }
-# 这些服务器上只有这几个地址走香港（以 / 结尾的是前缀）：公告、检查更新、赛程、收支公示、队徽；安装包、补丁包不走
+# 这些服务器上只有这几个地址走香港（以 / 结尾的是前缀）：公告、检查更新、赛程、收支公示、队徽、赞助位（清单和图片，
+# 2026-12-03，promo_data.py）；安装包、补丁包不走
 HK_PATHS = {
     "dl.evotracker.cn": ("/notice.json", "/latest.json", "/esports.json", "/esports_test.json", "/finance.json",
-                         "/esports/logos/"),
+                         "/esports/logos/", "/promo/"),
 }
 HK_PREFER_KEY = "hk_prefer_until"
 HK_REMOTE_KEY = "hk_first"

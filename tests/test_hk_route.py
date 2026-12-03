@@ -122,10 +122,10 @@ def mapping_checks(out):
         and h("https://pool.evotracker.cn/v1/needs") == "https://pool.cnevo.cn/v1/needs"
         and h("https://community.evotracker.cn/v1/presets?sort=hot") == "https://community.cnevo.cn/v1/presets?sort=hot"
         and h("https://stats.evotracker.cn/v1/maps") == "https://stats.cnevo.cn/v1/maps")
-    out["dl 上只换公告、检查更新、赛程、收支公示、队徽；安装包、补丁包、首页不换"] = (
+    out["dl 上只换公告、检查更新、赛程、收支公示、队徽、赞助位（2026-12-03）；安装包、补丁包、首页不换"] = (
         all(h(f"https://dl.evotracker.cn/{p}") == f"https://dl.cnevo.cn/{p}"
             for p in ("notice.json", "latest.json", "esports.json", "esports_test.json", "finance.json",
-                      "esports/logos/9048f587102c7593.webp"))
+                      "esports/logos/9048f587102c7593.webp", "promo/promo.json", "promo/acc_2612.webp"))
         and h("https://dl.evotracker.cn/Evo-0.8.1-win64.zip") is None
         and h("https://dl.evotracker.cn/Evo-0.8.1-patch-from-0.8.0.zip") is None
         and h("https://dl.evotracker.cn/") is None and h("https://dl.evotracker.cn/esports/other.json") is None)

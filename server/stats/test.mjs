@@ -273,6 +273,13 @@ check(Object.entries(aspects).every(([a, code]) => (a === "32:9" ? code === 400 
   check(status === 200 && got.daily === 1 && got.rejected === 6 && !row("2026-12-02")?.gpu
         && env2.DB.rows("SELECT 1 FROM pings WHERE id = ? AND day = '2026-12-02'", id).length === 1,
         `格式不对的 profile、每一天各自不存，日活和对的那天照收（${JSON.stringify(got)}）`);
+  [status, got] = await post({ ping: { ...ping, day: "2026-11-21" }, daily: [
+    { day: "2026-11-20", pages: { overview: [60, 1] }, promo: { acc_2612: [40, 2, 12, 1, 1] } },
+    { day: "2026-11-24", promo: { "Bad-Id": [1, 0, 0, 0, 0] } }, { day: "2026-11-23", promo: { acc: [1, 0, 0] } },
+    { day: "2026-11-22", promo: { acc: [-1, 0, 0, 0, 0] } }] });
+  check(status === 200 && got.daily === 1 && got.rejected === 3 && JSON.parse(row("2026-11-20").promo).acc_2612[0] === 40
+        && JSON.parse(row("2026-11-20").promo).acc_2612[4] === 1 && row("2026-11-30").promo === null,
+        `赞助位的计数（promo，2026-12-03）：写进那天的 promo 列；编号、个数、负数不对的那天不存（${JSON.stringify(got)}）`);
   [status, got] = await post({ daily: Array.from({ length: 32 }, (_, i) => ({ day: `2026-10-${String(i % 28 + 1).padStart(2, "0")}` })) });
   check(status === 400, "一次超过 31 天：整份格式不对（400）");
   [status] = await post({ profile: prof });

@@ -21,7 +21,7 @@ ssh -i $HOME\.ssh\evo_hk root@47.242.57.106
 | `pool.cnevo.cn` | `pool.evotracker.cn`（素材池） |
 | `community.cnevo.cn` | `community.evotracker.cn`（方案分享） |
 | `stats.cnevo.cn` | `stats.evotracker.cn`（地图轮换、全体玩家、猎杀线、训练赛积分、反馈版、发送日志、匿名统计） |
-| `dl.cnevo.cn` | `dl.evotracker.cn` 上的 `notice.json`、`latest.json`、`esports.json`、`esports_test.json`、`finance.json`、`esports/logos/*`；别的（安装包、补丁包）回 404 |
+| `dl.cnevo.cn` | `dl.evotracker.cn` 上的 `notice.json`、`latest.json`、`esports.json`、`esports_test.json`、`finance.json`、`esports/logos/*`、`promo/*`（赞助位的清单和图片，2026-12-03 加的）；别的（安装包、补丁包）回 404 |
 
 别的子域名、直接用 IP 访问：没有证书，握手就失败，不转发。**以后新加连 evotracker.cn 的功能，在 `Caddyfile` 里加上它的子域名（或 dl 上的文件）再部署**（AGENTS.md 的规矩）。DNS 是 `*`，不用另加记录；Caddy 重新加载以后会自己给新的子域名申请证书。
 
