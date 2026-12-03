@@ -9,17 +9,18 @@
 // - POST /v1/feedback：发一条 {id 反馈编号, kind, title, body, version, log 日志短码（可以没有）, contact QQ 号（选填）}
 //   → {ok, post: 编号, log: 带上了日志没有}。QQ 号（2026-11-30 用户要的）和日志短码一样不公开，只有后台看得到
 // - POST /v1/feedback/vote：{id, post, on}：顶 / 取消 → {ok, votes, on}
-// - POST /v1/feedback/report：{id, post}：举报，HIDE_AT 台电脑举报了先藏起来（后台点了"没问题"的不再自动藏）→ {ok}
+// - POST /v1/feedback/report：{id, post}：举报 → {ok}。只记下来，进后台「被举报的」等人看，不自动藏（2026-12-04 改的：
+//   原来 3 台电脑举报就藏，反馈编号是 Evo 自己随机生成的，一个人换几个编号就能把别人的帖子藏掉）
 // - POST /v1/feedback/delete：{id, post}：删掉自己发的 → {ok}
 //
 // 反馈编号（id）是 Evo 第一次打开反馈页时随机生成的 32 位十六进制，不是匿名统计的编号（那样公开的帖子能和统计数据对上）。
 // 这里只存它的 SHA-256：一台电脑一条一票、一台电脑一天最多发 DAILY_PER_DEVICE 条、只能删自己发的。
-// 不存 IP 地址：同一个 IP 发帖一分钟最多 2 次、顶和举报一分钟最多 30 次（Cloudflare 的限速绑定，只在那边短时间计数，同 logs.js）。
+// 不存 IP 地址：同一个 IP（IPv6 按 /64 算）发帖一分钟最多 2 次、顶和举报一分钟最多 30 次（Cloudflare 的限速绑定，只在那边短时间计数，同 logs.js）。
 // 发帖前查长度、敏感词、网址和联系方式（blocked），不合格的不收、告诉 Evo 是哪一种。
 // 回答里的 error 是代号，Evo 换成给玩家看的话（code/feedback.py 的 ERRORS）。
 // 测试：node server/stats/test_feedback.mjs
 
-import { clientIp } from "../relay/client_ip.js";
+import { rateKey } from "../relay/client_ip.js";
 import { CODE } from "./logs.js";
 
 export const FEEDBACK_PATH = "/v1/feedback";
@@ -34,7 +35,6 @@ export const MAX_OPEN = 300;
 export const MAX_CLOSED = 100;
 export const DAILY_PER_DEVICE = 5;
 export const DAILY_TOTAL = 300;  // 一天所有人加起来最多收几条（有人换着编号刷屏时兜底）
-export const HIDE_AT = 3;
 export const CACHE_SECONDS = 120;
 const MAX_BODY = 16 * 1024;
 const FID = /^[0-9a-f]{32}$/;
@@ -109,10 +109,10 @@ function postOf(body) {
   return body.post;
 }
 
-// 按玩家的 IP 限速：经香港备用线路来的认它带来的真实 IP（口令对上才认，server/relay/client_ip.js）
+// 按玩家的 IP 限速：经香港备用线路来的认它带来的真实 IP（口令对上才认），IPv6 按 /64 算（server/relay/client_ip.js 的 rateKey）
 async function limited(binding, request, env) {
   if (!binding) return false;
-  const { success } = await binding.limit({ key: clientIp(request, env) });
+  const { success } = await binding.limit({ key: rateKey(request, env) });
   return !success;
 }
 
@@ -239,15 +239,10 @@ async function report(body, request, env) {
     env.DB.prepare(`INSERT OR IGNORE INTO feedback_reports (post, reporter, created_at)
                     SELECT ?, ?, ? WHERE EXISTS (SELECT 1 FROM feedback WHERE id = ?)`).bind(post, reporter, new Date().toISOString(), post),
     env.DB.prepare(`UPDATE feedback SET reports = (SELECT COUNT(*) FROM feedback_reports WHERE post = ?)
-                    WHERE id = ? RETURNING reports, kept, hidden`).bind(post, post),
+                    WHERE id = ? RETURNING reports`).bind(post, post),
   ]);
-  const row = counted.results[0];
-  if (!row) return answer({ ok: false, error: "gone" }, 404);
-  if (!row.hidden && !row.kept && row.reports >= HIDE_AT) {
-    await env.DB.prepare("UPDATE feedback SET hidden = 1 WHERE id = ?").bind(post).run();
-    await forget(request);
-  }
-  return answer({ ok: true });
+  if (!counted.results[0]) return answer({ ok: false, error: "gone" }, 404);
+  return answer({ ok: true });  // 不自动藏：后台「被举报的」里有人看过再决定（server/team/feedback.js）
 }
 
 async function remove(body, request, env) {

@@ -8,7 +8,7 @@
 // LOG_LIMITER，按 IP 数次数，只在 Cloudflare 那边短时间计数，不存下来），挡住有人一直乱发。
 // 测试：node server/stats/test_logs.mjs
 
-import { clientIp } from "../relay/client_ip.js";
+import { rateKey } from "../relay/client_ip.js";
 
 export const LOGS_PATH = "/v1/logs";
 export const MAX_LOG_BYTES = 5 * 1024 * 1024;
@@ -71,7 +71,7 @@ export async function receiveLogs(request, env) {
     return answer({ ok: false, error: "too large" }, 413);
   }
   if (env.LOG_LIMITER) {
-    const { success } = await env.LOG_LIMITER.limit({ key: clientIp(request, env) });  // 经香港备用线路来的认真实 IP
+    const { success } = await env.LOG_LIMITER.limit({ key: rateKey(request, env) });  // 经香港备用线路来的认真实 IP；IPv6 按 /64 算
     if (!success) return answer({ ok: false, error: "too many" }, 429);
   }
   const body = await readCapped(request, MAX_LOG_BYTES);

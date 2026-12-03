@@ -24,6 +24,8 @@
 // - GET /v1/scrims：训练赛积分（Evo 电竞页的子页，2026-12-01 用户决定，和 APEX DATA TOOLBOX · 薄荷佬合作）：
 //   定时任务每 3 分钟去他网站问一次 Eternal 职业训练赛积分的文件（没变不重下），存进 summary 表（name = scrims_v1）。
 //   wrangler.toml 的 SCRIMS 不是 "on" 时不取、回 {off: true}。见 scrims.js
+// /v1/report、/v1/delete 同一个 IP（IPv6 按 /64 算）一分钟最多 30 次（REPORT_LIMITER，2026-12-04 安全修复：原来谁都能一直发，
+// 刷爆整个账号共用的 D1 写入额度）；超了回 429，Evo 留着没发出去的下次再发，不丢。
 // 只收认识的项，格式不对的那一局不存（整份格式不对就回 400）。不存 IP 地址、不写日志、不放 Cookie；
 // 不回 CORS 头，网页里的脚本没法往这里发。
 // 数据不自动删（2026-10-22 用户决定：留着做长期统计，比如看各赛季的变化）。
@@ -37,6 +39,7 @@ import { handleFeedback, isFeedbackPath } from "./feedback.js";
 import { MAPS_PATH, maps, refreshMaps } from "./maps.js";
 import { PREDATOR_PATH, predator, refreshPredator } from "./predator.js";
 import { SCRIMS_PATH, refreshScrims, scrims } from "./scrims.js";
+import { rateKey } from "../relay/client_ip.js";
 
 const MAX_BODY = 256 * 1024;
 const MAX_MATCHES = 100;
@@ -988,6 +991,10 @@ export default {
     const handler = { "/v1/report": report, "/v1/delete": remove }[pathname];
     if (handler === undefined) return reply({ ok: false, error: "not found" }, 404);
     if (request.method !== "POST") return reply({ ok: false, error: "method not allowed" }, 405);
+    if (env.REPORT_LIMITER) {  // 测试、本机运行时没有限速绑定
+      const { success } = await env.REPORT_LIMITER.limit({ key: rateKey(request, env) });
+      if (!success) return reply({ ok: false, error: "too many" }, 429);
+    }
     try {
       return await handler(await readJson(request), env);
     } catch (e) {
