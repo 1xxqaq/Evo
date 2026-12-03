@@ -26,7 +26,8 @@ finance/
 logs/
 # Evo 窗口（WebView2）的本地存储（记住主题等）
 webview/
-# 官网：先不上传 GitHub，只留在本机（2026-10-17 用户决定）。改写前含 site/ 的历史在本地分支 local/site-history
+# 官网：2026-12-03 起是 Evo 仓库旁边单独的仓库 E:\Evo-Apex\site（之前在这里、不进 git，2026-10-17 用户决定；
+# 更早含 site/ 的历史在本地分支 local/site-history）。留着这一条，免得哪个旧脚本又在这里建出 site/ 被提交
 site/
 # Wrangler（Cloudflare 命令行工具，上传网页用）在项目文件夹里留的缓存
 .wrangler/

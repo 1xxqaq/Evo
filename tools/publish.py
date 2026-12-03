@@ -76,8 +76,9 @@ from release import DIST, README_NAME, Stop, git, sha256
 from storage import APP_VERSION
 
 ROOT = Path(__file__).resolve().parent.parent  # 项目文件夹（本文件在 tools/ 里）
-INDEX = ROOT / "site" / "index.html"
-CHANGELOG = ROOT / "site" / "changelog.html"
+SITE = ROOT.parent / "site"  # 官网仓库：Evo 仓库旁边的 site（E:\Evo-Apex\site，2026-12-03 起从 Evo 里拆出来，只在开发电脑上）
+INDEX = SITE / "index.html"
+CHANGELOG = SITE / "changelog.html"
 BUCKET = "evotracker"         # R2 存储桶，公开地址是 dl.evotracker.cn
 PAGES_PROJECT = "evotracker"  # Cloudflare Pages 项目，网址是 evotracker.cn
 DL = "https://dl.evotracker.cn"
@@ -124,11 +125,11 @@ def md5(path):
     return digest.hexdigest()
 
 
-def wrangler(*args):
+def wrangler(*args, cwd=ROOT):
     exe = shutil.which("wrangler")
     if not exe:
         raise Stop("找不到 wrangler：先装 Node.js 和 Wrangler（npm install -g wrangler），再运行 wrangler login")
-    subprocess.run([exe, *args], cwd=ROOT, check=True)
+    subprocess.run([exe, *args], cwd=cwd, check=True)
 
 
 # ---------- 读线上的文件（地址后面加时间参数，绕过 CDN 缓存，读到的一定是刚传上去的） ----------
@@ -546,9 +547,11 @@ def publish(dry_run, changelog_ok):
     if site_is_new(digest):
         print("    线上的官网已经是新版本，跳过")
     elif dry_run:
-        print(f"    （试运行）会运行 wrangler pages deploy site --project-name {PAGES_PROJECT} --branch main")
+        print(f"    （试运行）会在 {SITE} 里运行 wrangler pages deploy . --project-name {PAGES_PROJECT} --branch main")
     else:
-        wrangler("pages", "deploy", "site", "--project-name", PAGES_PROJECT, "--branch", "main", "--commit-dirty=true")
+        # 在官网仓库里传：Cloudflare 上记下的是官网仓库的提交（刚改的下载区、更新日志还没提交，所以带 --commit-dirty）
+        wrangler("pages", "deploy", ".", "--project-name", PAGES_PROJECT, "--branch", "main", "--commit-dirty=true", cwd=SITE)
+        print(f"    传好了。官网仓库（{SITE}）里刚改的下载区、更新日志还没提交：发完版在那里提交一次")
 
     step(8, "确认官网已经是新版本")
     if dry_run:
