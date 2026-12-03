@@ -39,7 +39,9 @@ _kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
 
 
 def processes():
-    """当前所有进程：[(进程号, 名字（小写）), ...]，如 [(4321, "r5apex.exe"), ...]。"""
+    """当前所有仍在运行的进程：[(进程号, 名字（小写）), ...]，如 [(4321, "r5apex.exe"), ...]。
+    跳过线程数为 0 的残留进程：游戏退出或崩溃后若有其他程序仍握着句柄，Windows 进程快照里还会留着它（cntThreads=0），
+    实际已经不在运行了。"""
     snapshot = _kernel32.CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0)
     if snapshot in (None, INVALID_HANDLE_VALUE):
         return []
@@ -49,7 +51,8 @@ def processes():
         entry.dwSize = ctypes.sizeof(PROCESSENTRY32W)
         ok = _kernel32.Process32FirstW(snapshot, ctypes.byref(entry))
         while ok:
-            found.append((entry.th32ProcessID, entry.szExeFile.lower()))
+            if entry.cntThreads > 0:
+                found.append((entry.th32ProcessID, entry.szExeFile.lower()))
             ok = _kernel32.Process32NextW(snapshot, ctypes.byref(entry))
     finally:
         _kernel32.CloseHandle(snapshot)
