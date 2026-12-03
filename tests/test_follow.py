@@ -128,6 +128,16 @@ def credits_checks(client):
                       r'\s*<span class="contrib-name">([^<]+)</span>'
                       r'\s*<span class="contrib-count" aria-hidden="true"><span class="num">(\d+)</span>PR</span>', contrib_block)
     avatars = [re.search(r'src="([^"]+)"', av).group(1) if av.startswith("<img") else av for _, _, _, _, av, _, _ in rows]
+    # 合并过 PR 的人超过 5 个（2026-12-04 用户要的"查看全部贡献者"）：排行榜只列前五，其余点了展开一排头像
+    crowd = people + tuple({"login": u, "merged": 1, "url": f"https://github.com/{u}", "avatar": a} for u, a in
+                           (("MirrorChyanDesu", "avatars/MirrorChyanDesu.png"), ("C1ouD220", "avatars/C1ouD220.png"),
+                            ("Koi-leo", None), ("Late", "avatars/Late.png")))
+    _, many = card(partner_qr=lambda: panel_app.PARTNER_QR, CONTRIBUTORS=crowd)
+    more = re.search(r'<details class="contrib-more">.*?</details>', many, re.S)
+    more = more.group(0) if more else ""
+    many_rows = re.findall(r'<a class="contrib-row ', many)
+    wall = re.findall(r'<a class="contrib-wall-item" href="([^"]+)" ' + blank + r'\s+data-tip="([^"]+)"\s+aria-label="([^"]+)">'
+                      r'\s*(<img [^>]+>|<span [^>]+>[^<]*</span>)\s*</a>', more)
     thanks = re.search(r'<ul class="thanks-list">(.*?)</ul>', credits, re.S)
     thanks = re.findall(r"<li>([^<]+)</li>", thanks.group(1)) if thanks else []
     return {
@@ -153,6 +163,21 @@ def credits_checks(client):
             and all('alt=""' in av for _, _, _, _, av, _, _ in rows[:3]),
         "开发者没有头像图片时也显示名字的第一个字": '<span class="credit-av credit-av-letter credit-dev-av" aria-hidden="true">黄</span>' in no_avatar,
         "鸣谢卡片里鼠标在哪行哪行亮一圈光（页面上有改 --mx、--my 的脚本）": "credit-spot" in page and 'setProperty("--mx"' in page,
+        "合并过 PR 的不超过 5 人时没有\"查看全部贡献者\"": "contrib-more" not in credits,
+        "超过 5 人：排行榜只列前五，下面\"查看全部贡献者（还有 3 位）\"，展开以后是\"收起\"（details 自带展开收起，一开始收着）":
+            len(many_rows) == panel_app.CONTRIB_TOP == 5
+            and bool(re.search(r'<summary class="contrib-more-btn">\s*<span class="contrib-more-show">查看全部贡献者'
+                               r'<span class="contrib-more-n">（还有 3 位）</span></span>\s*<span class="contrib-more-hide">收起</span>', more))
+            and '<details class="contrib-more">' in more,
+        "展开的是一排头像，顺序接着排行榜（第 6 名起），点了用浏览器打开 GitHub 主页，鼠标放上去的提示写名字和 PR 数":
+            [(url, tip) for url, tip, _, _ in wall] == [
+                ("https://github.com/C1ouD220", "C1ouD220 · 1 PR"), ("https://github.com/Koi-leo", "Koi-leo · 1 PR"),
+                ("https://github.com/Late", "Late · 1 PR")],
+        "展开的头像：读屏念第几名、谁、几个 PR；没有头像图片的显示名字的第一个字":
+            [label for _, _, label, _ in wall][0] == "第 6 名 C1ouD220，合并了 1 个 PR，用浏览器打开 GitHub 主页"
+            and [label for _, _, label, _ in wall][-1].startswith("第 8 名 Late，")
+            and 'src="/static/avatars/C1ouD220.png"' in wall[0][3]
+            and wall[1][3] == '<span class="credit-av credit-av-letter contrib-wall-av" aria-hidden="true">K</span>',
         "贡献者名单空了不显示\"贡献者\"，开发者照样在": ">贡献者 <" not in no_contributors and "contrib-board" not in no_contributors
             and ">开发者<" in no_contributors,
         "官方合作：派圈助手按钮，点了弹出同一个小程序码": "data-partner-open" in credits and ">派圈助手<" in credits,

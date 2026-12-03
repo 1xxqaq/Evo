@@ -1,14 +1,15 @@
 """设置页鸣谢卡片的"贡献者"名单和头像（2026-12-03 用户要的：GitHub 上合并 PR 最多的前五名，tools/contributors.py 数、
 下载头像，panel_app.load_contributors 读）。不联网：GitHub 上的 PR、头像都用假的代替。页面上怎么显示在 test_follow.py 里查。
 
-- 排名：按合并的 PR 数，一样多时先合并的在前，只取前五；机器人账号、开发者自己、已注销的账号（作者是空的）不算
+- 排名：按合并的 PR 数，一样多时先合并的在前，合并过的都列上（排行榜列前五、其余展开看是面板的事，2026-12-04）；
+  机器人账号、开发者自己、已注销的账号（作者是空的）不算
 - 开发者自己（contributors.SKIP）和 panel_app.DEVELOPERS 里的 GitHub 用户名对得上
 - 更新：名单变了才改文件，没变不动；只看（check_only）不改；一个都没数到时报错、不把名单清空；没装 gh 时报错
 - 头像：GitHub 上的 JPEG、PNG、不是正方形的都统一成 96×96 的 PNG；名单上的人和开发者都下载，掉出前五的旧头像删掉；
   头像变了也算有变化；有一个下不下来就报错、名单和头像都不动
 - 面板读文件：主页地址、头像路径自己拼；没有头像图片时是 None（页面上显示名字的第一个字）；不像 GitHub 用户名的跳过；
   没有文件、读不懂时是空的（不显示这一栏）
-- 仓库里的名单（panel/static/contributors.json）读得出来，最多五个，没有开发者自己，每个人（加上开发者）都有 96×96 的头像
+- 仓库里的名单（panel/static/contributors.json）读得出来，没有开发者自己，每个人（加上开发者）都有 96×96 的头像
 
 运行：python tests/test_contributors.py
 """
@@ -39,18 +40,20 @@ PRS = [  # 和 GitHub 上 2026-12-03 的差不多，再加几种不算的
     pr("CuteLittleSky", "2026-11-05T12:00:00Z"), pr("CuteLittleSky", "2026-11-06T12:00:00Z"),
     pr("EvilScho1ar", "2026-11-25T20:09:58Z"), pr("EvilScho1ar", "2026-11-03T08:00:00Z"),  # 和 CuteLittleSky 一样多，但先合并
     pr("MirrorChyanDesu", "2026-11-04T09:00:00Z"), pr("wzxlll33", "2026-11-18T09:00:00Z"),
-    pr("Late", "2026-12-01T09:00:00Z"),  # 第六名：挤不进前五
+    pr("Late", "2026-12-01T09:00:00Z"),  # 第六名：排行榜放不下，展开才看得到
     pr("dependabot", "2026-11-01T00:00:00Z", bot=True), pr("dependabot", "2026-11-02T00:00:00Z", bot=True),
     pr("AugustHuangMX", "2026-11-01T00:00:00Z"), pr("augusthuangmx", "2026-11-02T00:00:00Z"),  # 开发者自己（大小写不同也算）
     {"number": 2, "author": None, "mergedAt": "2026-11-01T00:00:00Z"},  # 账号注销了
 ]
 EXPECTED = [{"login": "KellyCaesar", "merged": 3}, {"login": "EvilScho1ar", "merged": 2}, {"login": "CuteLittleSky", "merged": 2},
             {"login": "MirrorChyanDesu", "merged": 1}, {"login": "wzxlll33", "merged": 1}]
+ALL = EXPECTED + [{"login": "Late", "merged": 1}]  # 合并过的都在文件里
 
 
 def rank_checks():
     return {
-        "排名：按合并的 PR 数，一样多时先合并的在前，只取前五": contributors.rank(PRS) == EXPECTED,
+        "排名：按合并的 PR 数，一样多时先合并的在前，合并过的都列上（第六名也在）": contributors.rank(PRS) == ALL,
+        "给了 top 就只要前几个": contributors.rank(PRS, top=5) == EXPECTED,
         "机器人账号、开发者自己、已注销的账号不算": not {"dependabot", "AugustHuangMX", "augusthuangmx"}
             & {r["login"] for r in contributors.rank(PRS, top=99)},
         "Mirror酱 的账号照样算（用户说不用专门去掉）": "MirrorChyanDesu" in {r["login"] for r in contributors.rank(PRS)},
@@ -69,15 +72,15 @@ def update_checks():
     path, folder = TEMP / "contributors.json", TEMP / "avatars"
     folder.mkdir()
     (folder / "Gone.png").write_bytes(b"old")  # 以前在前五、现在掉出去的人
-    people = ["AugustHuangMX"] + [r["login"] for r in EXPECTED]
+    people = ["AugustHuangMX"] + [r["login"] for r in ALL]
     out = {}
     with mock.patch.object(contributors, "fetch", return_value=PRS), \
             mock.patch.object(contributors, "fetch_avatar", side_effect=fake_avatar()):
         rows, changed = contributors.update(path, folder=folder)
         saved = json.loads(path.read_text(encoding="utf-8"))
-        out["第一次：名单变了，写进文件（带一句不要手改）"] = (rows == EXPECTED and saved["contributors"] == EXPECTED
+        out["第一次：名单变了，写进文件（带一句不要手改）"] = (rows == ALL and saved["contributors"] == ALL
                                                and "不要手改" in saved["_说明"] and changed[0] == "contributors.json")
-        out["头像：名单上的人和开发者都存下来，掉出前五的旧头像删掉"] = (
+        out["头像：名单上的人和开发者都存下来，不在名单上的旧头像删掉"] = (
             sorted(p.name for p in folder.iterdir()) == sorted(f"{u}.png" for u in people)
             and (folder / "KellyCaesar.png").read_bytes() == b"PNG KellyCaesar v1" and "avatars/Gone.png" in changed)
         before = [p.stat().st_mtime_ns for p in sorted(folder.iterdir())] + [path.stat().st_mtime_ns]
@@ -89,17 +92,17 @@ def update_checks():
         _, changed = contributors.update(path, folder=folder)
         out["有人换了头像：也算有变化，只改那一张"] = (changed == ["avatars/KellyCaesar.png"]
                                            and (folder / "KellyCaesar.png").read_bytes() == b"PNG KellyCaesar v2")
-    more = PRS + [pr("Late", "2026-12-02T09:00:00Z"), pr("Late", "2026-12-03T09:00:00Z")]
+    more = PRS + [pr("Late", "2026-12-02T09:00:00Z"), pr("Late", "2026-12-03T09:00:00Z"), pr("Newbie", "2026-12-04T09:00:00Z")]
     with mock.patch.object(contributors, "fetch", return_value=more), \
             mock.patch.object(contributors, "fetch_avatar", side_effect=fake_avatar(2)):
         rows, changed = contributors.update(path, check_only=True, folder=folder)
         out["只看（--check）：说变了，但不改文件、不下新头像"] = (rows[1] == {"login": "Late", "merged": 3}
-            and "contributors.json" in changed and "avatars/Late.png" in changed
-            and contributors.read(path) == EXPECTED and not (folder / "Late.png").exists())
+            and "contributors.json" in changed and "avatars/Newbie.png" in changed
+            and contributors.read(path) == ALL and not (folder / "Newbie.png").exists())
 
     def broken(login):
-        if login == "Late":
-            raise contributors.CountError("Late 的头像没下载下来：404")
+        if login == "Newbie":
+            raise contributors.CountError("Newbie 的头像没下载下来：404")
         return fake_avatar(2)(login)
     with mock.patch.object(contributors, "fetch", return_value=more), \
             mock.patch.object(contributors, "fetch_avatar", side_effect=broken):
@@ -107,14 +110,14 @@ def update_checks():
             contributors.update(path, folder=folder)
             out["有一个头像下不下来：报错，名单和头像都不动"] = False
         except contributors.CountError as e:
-            out["有一个头像下不下来：报错，名单和头像都不动"] = ("Late" in str(e) and contributors.read(path) == EXPECTED
-                                                       and not (folder / "Late.png").exists())
+            out["有一个头像下不下来：报错，名单和头像都不动"] = ("Newbie" in str(e) and contributors.read(path) == ALL
+                                                       and not (folder / "Newbie.png").exists())
     with mock.patch.object(contributors, "fetch", return_value=[pr("dependabot", "2026-11-01T00:00:00Z", bot=True)]):
         try:
             contributors.update(path, folder=folder)
             out["一个都没数到：报错、不清空名单"] = False
         except contributors.CountError:
-            out["一个都没数到：报错、不清空名单"] = contributors.read(path) == EXPECTED
+            out["一个都没数到：报错、不清空名单"] = contributors.read(path) == ALL
     with mock.patch.object(contributors.shutil, "which", return_value=None), \
             mock.patch.object(contributors, "GH_PATHS", [TEMP / "没有这个" / "gh.exe"]):
         try:
@@ -172,7 +175,7 @@ def panel_checks():
                 {"login": "wzxlll33", "merged": 1, "url": "https://github.com/wzxlll33", "avatar": None}),
         "没有文件、读不懂时是空的（不显示这一栏）": panel_app.load_contributors(TEMP / "没有.json") == ()
             and panel_app.load_contributors(bad) == (),
-        "仓库里的名单读得出来，最多五个，没有开发者自己": 0 < len(shipped) <= contributors.TOP
+        "仓库里的名单读得出来，没有开发者自己": len(shipped) > 0
             and not contributors.SKIP & {c["login"] for c in shipped} and panel_app.CONTRIBUTORS == shipped,
         "仓库里每个人（加上开发者）都有 96×96 的 PNG 头像，没有多余的": all(
             p.is_file() and Image.open(p).format == "PNG" and Image.open(p).size == (96, 96) for p in shipped_pics)

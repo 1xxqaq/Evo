@@ -224,6 +224,7 @@ DEVELOPERS = (  # 2026-12-03 用户定的：只留用户自己，学弟 wzx 和�
 )
 CONTRIBUTORS_FILE = PANEL_DIR / "static" / "contributors.json"
 AVATAR_DIR = PANEL_DIR / "static" / "avatars"  # 鸣谢卡片的 GitHub 头像，发版时 tools/contributors.py 下载好（96×96 的 PNG）
+CONTRIB_TOP = 5  # 排行榜列几个人；其余合并过 PR 的人点"查看全部贡献者"展开成一排头像（2026-12-04 用户要的）
 
 
 def github_avatar(login, folder=AVATAR_DIR):
@@ -232,7 +233,7 @@ def github_avatar(login, folder=AVATAR_DIR):
 
 
 def load_contributors(path=CONTRIBUTORS_FILE, avatars=AVATAR_DIR):
-    """鸣谢卡片的"贡献者"（2026-12-03 用户要的）：GitHub 上合并 PR 最多的前五名。名单和头像是发版时 tools/contributors.py
+    """鸣谢卡片的"贡献者"（2026-12-03 用户要的）：GitHub 上合并过 PR 的人，按 PR 数排好。名单和头像是发版时 tools/contributors.py
     数好、打进安装包的，这里只读文件、不联网。返回 ({"login", "merged", "url", "avatar"}, ...)；没有文件、读不懂时是空的
     （不显示这一栏）。用户名只认 GitHub 允许的字母、数字、减号，主页地址、头像路径在这里拼，不用文件里写的。"""
     def valid(login):
@@ -1813,7 +1814,8 @@ def settings():
         feedback_group=FEEDBACK_GROUP,
         thanks=THANKS,
         developers=[{**dev, "avatar": github_avatar(dev["login"])} for dev in DEVELOPERS],
-        contributors=CONTRIBUTORS,
+        contributors=CONTRIBUTORS[:CONTRIB_TOP],
+        more_contributors=CONTRIBUTORS[CONTRIB_TOP:],
         data_partner=DATA_PARTNER,
         update_auto=app_settings.get("update_auto") is True,
         stats_on=telemetry.consent() is True,

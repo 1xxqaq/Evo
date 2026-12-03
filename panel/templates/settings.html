@@ -591,7 +591,9 @@
      APEX DATA TOOLBOX · 薄荷佬（2026-12-02 用户要的）点了用浏览器打开他的网站。
      贡献者（2026-12-03 用户要的）：GitHub 上合并 PR 最多的前五名（panel_app.CONTRIBUTORS，发版时数好打进安装包，不联网）；
      样子是用户从三种里选的"排行榜"（参考 React Bits 的 Spotlight Card、Animated List，代码自己写的）：一人一行 名次、头像、名字、
-     PR 数，前三名金银铜，鼠标在哪行哪行亮一圈光（下面脚本里的 credit-spot）。没有头像图片时显示名字的第一个字；名单空了不显示 #}
+     PR 数，前三名金银铜，鼠标在哪行哪行亮一圈光（下面脚本里的 credit-spot）。没有头像图片时显示名字的第一个字；名单空了不显示。
+     排行榜只列前 CONTRIB_TOP 名；合并过 PR 的人更多时下面一行"查看全部贡献者（还有 N 位）"（2026-12-04 用户要的），点了展开一排头像，
+     顺序接着排行榜，名字在鼠标放上去或 Tab 选中时的小提示里（读屏念名次、名字、PR 数）。用 details，不用脚本 #}
   {% macro credit_avatar(src, name, cls, size) -%}
     {%- if src -%}<img class="credit-av {{ cls }}" src="{{ url_for('static', filename=src) }}" alt="" width="{{ size }}" height="{{ size }}">
     {%- else -%}<span class="credit-av credit-av-letter {{ cls }}" aria-hidden="true">{{ name[:1] }}</span>{%- endif -%}
@@ -625,6 +627,26 @@
         </a></li>
         {% endfor %}
       </ol>
+      {% if more_contributors %}
+      <details class="contrib-more">
+        <summary class="contrib-more-btn">
+          <span class="contrib-more-show">查看全部贡献者<span class="contrib-more-n">（还有 {{ more_contributors|length }} 位）</span></span>
+          <span class="contrib-more-hide">收起</span>
+          <svg class="contrib-more-chev" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"
+               stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+        </summary>
+        <ul class="contrib-wall">
+          {% for c in more_contributors %}
+          {% set rank = contributors|length + loop.index %}
+          <li><a class="contrib-wall-item" href="{{ c.url }}" target="_blank" rel="noopener noreferrer"
+                 data-tip="{{ c.login }} · {{ c.merged }} PR"
+                 aria-label="第 {{ rank }} 名 {{ c.login }}，合并了 {{ c.merged }} 个 PR，用浏览器打开 GitHub 主页">
+            {{ credit_avatar(c.avatar, c.login, "contrib-wall-av", 34) }}
+          </a></li>
+          {% endfor %}
+        </ul>
+      </details>
+      {% endif %}
     </div>
     {% endif %}
     <div class="credit">

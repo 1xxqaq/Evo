@@ -792,7 +792,36 @@ table.stats-table { width: 100%; border-collapse: collapse; }
 .contrib-board li:nth-child(2) { animation-delay: 140ms; } .contrib-board li:nth-child(3) { animation-delay: 200ms; }
 .contrib-board li:nth-child(4) { animation-delay: 260ms; } .contrib-board li:nth-child(5) { animation-delay: 320ms; }
 @keyframes contrib-rise { from { opacity: 0; transform: translateY(6px); } }
-@media (prefers-reduced-motion: reduce) { .contrib-board li { animation: none; } .credit-spot::before { transition: none; } }
+/* 查看全部贡献者（2026-12-04 用户要的）：排行榜下面一行灰字按钮（details 自带键盘、读屏的展开收起），点了展开一排 34px 头像，
+   顺序接着排行榜；名字在鼠标放上去或 Tab 选中时头像上方的小提示里（深浅主题都是反色，对比度高），第一个头像的提示靠左免得伸出卡片 */
+.contrib-more { margin: 4px -8px 0; }
+.contrib-more-btn { display: flex; align-items: center; justify-content: center; gap: 4px; min-height: 36px; padding: 6px 8px;
+  border-radius: 8px; color: var(--muted); font-size: 13px; cursor: pointer; list-style: none; user-select: none; }
+.contrib-more-btn::-webkit-details-marker { display: none; }
+.contrib-more-btn:hover, .contrib-more-btn:focus-visible { color: var(--p3-bg); background: var(--nav-on-bg); }
+.contrib-more-btn:focus-visible { outline: 2px solid var(--p3-bg); outline-offset: 0; }
+.contrib-more-hide, .contrib-more[open] .contrib-more-show { display: none; }
+.contrib-more[open] .contrib-more-hide { display: inline; }
+.contrib-more-chev { flex: none; transition: transform 0.2s; }
+.contrib-more[open] .contrib-more-chev { transform: rotate(180deg); }
+.contrib-wall { list-style: none; margin: 2px 0; padding: 6px 8px 4px; display: flex; flex-wrap: wrap; gap: 10px; }
+.contrib-more[open] .contrib-wall { animation: contrib-rise 0.3s cubic-bezier(0.2, 0.7, 0.2, 1); }
+.contrib-wall-item { position: relative; display: block; border-radius: 50%; }
+.contrib-wall-item:focus-visible { outline: none; }  /* 选中时的标记是下面头像外的蓝圈 */
+.contrib-wall-av { width: 34px; height: 34px; font-size: 14px; transition: box-shadow 0.2s, transform 0.2s; }
+.contrib-wall-item:hover .contrib-wall-av, .contrib-wall-item:focus-visible .contrib-wall-av {
+  box-shadow: 0 0 0 2px var(--card), 0 0 0 4px var(--p3-bg); transform: translateY(-2px); }
+.contrib-wall-item::after { content: attr(data-tip); position: absolute; left: 50%; bottom: calc(100% + 8px); z-index: 2;
+  padding: 3px 8px; border-radius: 6px; background: var(--text); color: var(--card); font-size: 12px; line-height: 1.5; white-space: nowrap;
+  opacity: 0; pointer-events: none; transform: translate(-50%, 4px); transition: opacity 0.15s, transform 0.15s; }
+.contrib-wall li:first-child .contrib-wall-item::after { left: 0; transform: translateY(4px); }
+.contrib-wall-item:hover::after, .contrib-wall-item:focus-visible::after { opacity: 1; transform: translate(-50%, 0); }
+.contrib-wall li:first-child .contrib-wall-item:hover::after, .contrib-wall li:first-child .contrib-wall-item:focus-visible::after { transform: none; }
+@media (prefers-reduced-motion: reduce) {
+  .contrib-board li, .contrib-more[open] .contrib-wall { animation: none; }
+  .credit-spot::before, .contrib-more-chev, .contrib-wall-av, .contrib-wall-item::after { transition: none; }
+  .contrib-wall-item:hover .contrib-wall-av, .contrib-wall-item:focus-visible .contrib-wall-av { transform: none; }
+}
 /* 特别鸣谢（用户 2026-11-07 定的）：浅灰字，名字一样大（试过大小不一，用户改回一样大）。字体用户选的：英文 Georgia 斜体、
    中文楷体，全部斜过来（中文字体没有斜体，由浏览器斜过来）。都是 Windows 自带的，不加字体文件；没装楷体的英文版 Windows 换成普通字体 */
 .thanks-list { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 4px 14px;

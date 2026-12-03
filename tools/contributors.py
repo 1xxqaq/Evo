@@ -1,13 +1,15 @@
-"""数 GitHub 上合并进 Evo 的 PR，前五名写进 panel/static/contributors.json，头像存进 panel/static/avatars/，设置页鸣谢卡片读它们。
+"""数 GitHub 上合并进 Evo 的 PR，合并过的人按 PR 数排好写进 panel/static/contributors.json，头像存进 panel/static/avatars/，设置页鸣谢卡片读它们。
 
     python tools/contributors.py           重新数一遍、重新下载头像，变了就改文件（要装好 gh，而且 gh auth login 过）
     python tools/contributors.py --check   只数、只下载，不改文件；有变化时退出码是 1
 
-规则（2026-12-03 用户定的）："开发者"只留用户自己；"贡献者"按合并了多少个 PR 排前五，提了没合并、被关掉的不算；
+规则（2026-12-03 用户定的）："开发者"只留用户自己；"贡献者"按合并了多少个 PR 排，提了没合并、被关掉的不算；
 Mirror酱 的账号不专门去掉。一样多时先合并的排前面。合进哪个分支都算（main、beta）。
+文件里是所有合并过 PR 的人（2026-12-04 用户要的"查看全部贡献者"，算法用户选了"合并过的都算"）：鸣谢卡片排行榜只列前五，
+其余的点"查看全部贡献者"展开成一排头像（前五名有几个由面板定，panel_app.CONTRIB_TOP）。
 不算的：开发者自己（SKIP，开发者那一栏已经有了），GitHub 的机器人账号（比如 dependabot，账号类型就是机器人）。
 
-头像（2026-12-03 用户选了"排行榜"样式，带头像）：名单上的人和开发者的 GitHub 头像，统一成 96×96 的 PNG
+头像（2026-12-03 用户选了"排行榜"样式，带头像）：名单上所有人和开发者的 GitHub 头像，统一成 96×96 的 PNG
 （GitHub 上有的是 JPEG），存成 panel/static/avatars/<用户名>.png；不在名单上的旧头像删掉。
 
 什么时候更新：每次发版时 release.py 第 1 步自动跑一次，有变化就停下，提交了才往下打包。所以安装包里的名单和头像是发版那天的，
@@ -31,7 +33,6 @@ ROOT = Path(__file__).resolve().parent.parent  # 项目文件夹（本文件在 
 FILE = ROOT / "panel" / "static" / "contributors.json"
 AVATARS = ROOT / "panel" / "static" / "avatars"
 REPO = "Evo-Apex/Evo"
-TOP = 5
 SKIP = {"AugustHuangMX"}  # 开发者（panel_app.DEVELOPERS 里的 GitHub 用户名），不重复列进贡献者；tests/test_contributors.py 查两边对得上
 GH_PATHS = [Path(r"C:\Program Files\GitHub CLI\gh.exe")]  # 刚装好、终端还没重开时 PATH 里还没有它（同 publish.py）
 NOTE = "tools/contributors.py 生成的，不要手改：发版时 release.py 自动重新数一遍"
@@ -44,9 +45,10 @@ class CountError(Exception):
     """没数成（没装 gh、没登录、没联网、一个都没数到、头像下不下来）：什么都不改。"""
 
 
-def rank(prs, top=TOP, skip=SKIP):
-    """prs：gh pr list --json author,mergedAt 的结果。按合并的 PR 数排，一样多时先合并的在前，返回前 top 个
-    [{"login": 用户名, "merged": 合并了几个}]。作者是机器人、开发者自己、账号已注销（author 是空的）的不算。"""
+def rank(prs, top=None, skip=SKIP):
+    """prs：gh pr list --json author,mergedAt 的结果。按合并的 PR 数排，一样多时先合并的在前，返回
+    [{"login": 用户名, "merged": 合并了几个}]（默认所有合并过的人，给了 top 就只要前 top 个）。
+    作者是机器人、开发者自己、账号已注销（author 是空的）的不算。"""
     skip = {name.lower() for name in skip}
     people = {}
     for pr in prs:
