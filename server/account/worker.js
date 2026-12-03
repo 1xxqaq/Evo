@@ -7,36 +7,47 @@
 //
 // 接口（都回 JSON；出错回 {ok: false, error: 代号}，Evo 换成给玩家看的话，见 code/account.py 的 ERRORS）：
 // - POST /v1/code {email}：给这个邮箱发 6 位验证码（CODE_MINUTES 分钟有效）。同一个邮箱 1 分钟 1 次、1 小时 SENDS_PER_HOUR 次，
-//   同一个 IP 1 分钟 5 次（CODE_LIMITER）。回 {ok, wait: 再过几秒能重新发}
+//   同一个 IP（IPv6 按 /64 算）1 分钟 5 次（CODE_LIMITER），所有邮箱加起来 1 小时 GLOBAL_PER_HOUR、一天 GLOBAL_PER_DAY 封。
+//   回 {ok, wait: 再过几秒能重新发}
 // - POST /v1/login {email, code, device, label, nickname?}：核对验证码，对了回 {ok, token, account}；邮箱还没有账户就新建一个
-//   （nickname 是 Evo 建议的昵称：最常打的游戏账号的名字；没有就用邮箱 @ 前面那段）。一个验证码输错 MAX_TRIES 次就作废
+//   （nickname 是 Evo 建议的昵称：最常打的游戏账号的名字；没有就用邮箱 @ 前面那段）。一个验证码输错 MAX_TRIES 次就作废，
+//   同时来的请求也一样（见 checkCode）；一个邮箱 24 小时里一共输错 FAILS_PER_DAY 次就先锁着（发验证码、登录都回 too_often）
 // - GET  /v1/me：{ok, account: {id, email, nickname, created}}
 // - POST /v1/me {nickname}：改昵称（1–16 个字；现在只有自己看得到，不审核）
-// - POST /v1/email/code {email}：换邮箱第一步，给新邮箱发验证码；POST /v1/email {email, code}：核对以后换成新邮箱
+// - POST /v1/email/code {email}：换邮箱第一步，给新邮箱发验证码（别人用着的邮箱也照发，核对以后才回 email_taken）；
+//   POST /v1/email {email, code}：核对以后换成新邮箱
 // - POST /v1/logout：这把钥匙作废（这台电脑退出登录；云端的备份还在）
 // - POST /v1/delete：注销：删掉账户、所有登录钥匙、所有云备份，和别的服务里这个账户的东西（素材池贡献的素材、分享的启动项方案和赞踩；
 //   先删那些，见 deleteAccount）。回 {ok, backups: 删了几份备份, contributions: 素材池删了几份, presets: 删了几份方案}；
 //   那些没删掉回 503 cleanup_failed（12-03 以前叫 pool_failed），账户原样不动
 // - PUT  /v1/backup：上传一份数据库备份（请求体是 gzip 压缩的 SQLite 数据库，最多 MAX_BACKUP）。头里写 X-Evo-Device（这台电脑的编号）、
 //   X-Evo-Label（电脑的名字）、X-Evo-Matches（几局）、X-Evo-Last（最后一局结束的时间）、X-Evo-Version、X-Evo-Schema（表结构版本）。
-//   每台电脑每天（UTC）一份，同一天再传就盖掉；每台电脑只留最近 KEEP_DAYS 份（上传了一份坏的，还能退回前几天的）
+//   每台电脑每天（UTC）一份，同一天再传就盖掉；每台电脑只留最近 KEEP_DAYS 份（上传了一份坏的，还能退回前几天的）。
+//   X-Evo-Device 要是这把登录钥匙登录时的那台电脑；一个账户所有电脑的备份加起来最多 MAX_BACKUP_TOTAL
 // - GET  /v1/backups：这个账户所有电脑的备份，新的在前 {ok, backups: [{device, label, day, at, size, matches, last, version, schema}]}
 // - GET  /v1/backup?device=…&day=…：下载一份备份（原样的 gzip）
 // 发验证码：先用 Cloudflare Email Service（env.EMAIL）；它回"今天的额度用完了"时换腾讯云邮件推送再发一次（第二条通道，
 // 2026-12-03 用户定的：上线第一天晚上额度用完，705 个邮箱没登录上。见下面"腾讯云邮件推送"和 docs/底座.md）。
 // 不存 IP 地址、不写日志、不放 Cookie；不回 CORS 头（网页里的脚本没法调）。
-// 定时任务（每天一次）：删掉一天以前的发信记录和过期的验证码。
+// 定时任务（每天一次）：删掉一天以前的发信记录、输错记录和过期的验证码。
 //
 // 部署见 wrangler.toml 开头；测试：node server/account/test.mjs（不用 wrangler、不联网）
 
-import { clientIp } from "../relay/client_ip.js";
+import { rateKey } from "../relay/client_ip.js";
 
 export const CODE_MINUTES = 10;
 export const MAX_TRIES = 5;
 export const RESEND_SECONDS = 60;
 export const SENDS_PER_HOUR = 5;
+// 2026-12-04 安全修复（用户同意的数）：一个邮箱 24 小时里一共输错 FAILS_PER_DAY 次就锁到最早那几次满 24 小时
+// （重发新验证码不清零）；所有邮箱加起来 1 小时最多发 GLOBAL_PER_HOUR 封、24 小时最多 GLOBAL_PER_DAY 封
+// （/v1/code 是公开的，挡住拿它刷 Cloudflare 的额度和腾讯云的按量费用）
+export const FAILS_PER_DAY = 20;
+export const GLOBAL_PER_HOUR = 300;
+export const GLOBAL_PER_DAY = 2000;
 export const KEEP_DAYS = 7;
 export const MAX_BACKUP = 50 * 1024 * 1024;
+export const MAX_BACKUP_TOTAL = 1024 * 1024 * 1024;  // 一个账户所有电脑的备份加起来最多 1 GB（2026-12-04）
 export const MAX_SESSIONS = 20;      // 一个账户最多同时在几台电脑上登录，多了挤掉最久没用的
 export const NICK_MAX = 16;
 export const SENDER = { email: "noreply@evotracker.cn", name: "Evo" };
@@ -124,12 +135,12 @@ export function cleanText(value, max) {
 }
 
 const codeHash = (email, purpose, code) => sha256(`${email}|${purpose}|${code}`);
-// 玩家的 IP：经香港备用线路来的认它带来的真实 IP（口令对上才认，server/relay/client_ip.js）
-const ipOf = (request, env) => clientIp(request, env);
 
+// 按玩家的 IP 限速：经香港备用线路来的认它带来的真实 IP（口令对上才认）；IPv4 整个地址、IPv6 按 /64 算
+// （一户人家的 IPv6 地址能随便换，按整个地址限速等于没限）。见 server/relay/client_ip.js 的 rateKey
 async function limited(limiter, request, env) {
   if (!limiter) return false;  // 测试、本机运行时没有限速绑定
-  const { success } = await limiter.limit({ key: ipOf(request, env) });
+  const { success } = await limiter.limit({ key: rateKey(request, env) });
   return !success;
 }
 
@@ -305,11 +316,24 @@ async function deliver(env, email, code, purpose) {
   }
 }
 
+const waitSeconds = (until, now) => Math.max(1, Math.ceil((until - now) / 1000));
+
+// 这个邮箱现在是不是因为 24 小时里输错太多被锁着：锁着回解锁的时刻（毫秒），没锁回 0。
+// 倒数第 FAILS_PER_DAY 次输错还在 24 小时以内就是锁着，等它满 24 小时解锁（code_fails 表，定时任务删掉一天以前的）
+async function lockedUntil(env, email, now) {
+  const row = await env.DB.prepare("SELECT at FROM code_fails WHERE email = ? AND at > ? ORDER BY at DESC LIMIT 1 OFFSET ?")
+    .bind(email, now - DAY_MS, FAILS_PER_DAY - 1).first();
+  return row ? row.at + DAY_MS : 0;
+}
+
 // 发一个验证码：先查限速，再发信，发出去了才存验证码（发信失败的也记一次发信记录，算进 1 小时的次数；
-// 换腾讯云重发不再记一次，免得一次请求吃掉两次名额）
+// 换腾讯云重发不再记一次，免得一次请求吃掉两次名额）。锁着的邮箱、超过全部邮箱的总数，都回 Evo 认得的
+// too_often（带 wait，0.8.0 起显示"太频繁了，N 秒后再试"）或 busy（今天的名额用完了），不用改 Evo
 async function sendCode(env, request, email, purpose, accountId = null) {
   if (await limited(env.CODE_LIMITER, request, env)) return fail("too_often", 429, { wait: RESEND_SECONDS });
   const now = Date.now();
+  const locked = await lockedUntil(env, email, now);
+  if (locked) return fail("too_often", 429, { wait: waitSeconds(locked, now) });
   const last = await env.DB.prepare("SELECT sent_at FROM codes WHERE email = ? AND purpose = ?").bind(email, purpose).first();
   if (last && now - last.sent_at < RESEND_SECONDS * 1000) {
     return fail("too_often", 429, { wait: Math.ceil((RESEND_SECONDS * 1000 - (now - last.sent_at)) / 1000) });
@@ -318,6 +342,15 @@ async function sendCode(env, request, email, purpose, accountId = null) {
     .bind(email, now - 3600 * 1000).first();
   if (sends && sends.n >= SENDS_PER_HOUR) {
     return fail("too_often", 429, { wait: Math.ceil((sends.first + 3600 * 1000 - now) / 1000) });
+  }
+  // 所有邮箱加起来（code_sends 的 at 索引；一天以前的定时删掉，所以最多数一天的）
+  const all = await env.DB.prepare(
+    "SELECT COUNT(*) AS day, COALESCE(SUM(at > ?), 0) AS hour, MIN(CASE WHEN at > ? THEN at END) AS hour_first "
+    + "FROM code_sends WHERE at > ?",
+  ).bind(now - 3600 * 1000, now - 3600 * 1000, now - DAY_MS).first();
+  if (all && all.day >= GLOBAL_PER_DAY) return fail("busy", 503);
+  if (all && all.hour >= GLOBAL_PER_HOUR) {
+    return fail("too_often", 429, { wait: waitSeconds(all.hour_first + 3600 * 1000, now) });
   }
   await env.DB.prepare("INSERT INTO code_sends (email, at) VALUES (?, ?)").bind(email, now).run();
   const code = newCode();
@@ -331,24 +364,40 @@ async function sendCode(env, request, email, purpose, accountId = null) {
   return reply({ ok: true, wait: RESEND_SECONDS });
 }
 
-// 核对验证码：对了删掉（只能用一次），回 null；不对回出错的回答（输错 MAX_TRIES 次作废）
+// 核对验证码：对了删掉（只能用一次），回 null；不对回出错的回答（输错 MAX_TRIES 次作废）。
+// 2026-12-04 改成先占一次机会再比（原来先读输错几次、比完再加一：几十个请求同时来都读到 0 次，一个验证码能猜几十次）：
+// ① 一句 UPDATE 把 tries 加一，只有没用完、没过期、是这个账户的才加得上（D1 一句一句地做，同时来的也只有 MAX_TRIES 个加得上）；
+// ② 比对了，再用一句 DELETE（带上验证码的哈希）兑现，删掉的正好一行才算：同一个验证码同时交两次只有一次能登录
 async function checkCode(env, email, purpose, code, accountId = null) {
-  const row = await env.DB.prepare("SELECT * FROM codes WHERE email = ? AND purpose = ?").bind(email, purpose).first();
-  if (!row || (purpose === "change" && row.account_id !== accountId)) return fail("no_code");
-  if (row.expires_at < Date.now()) {
-    await env.DB.prepare("DELETE FROM codes WHERE email = ? AND purpose = ?").bind(email, purpose).run();
-    return fail("expired");
+  const now = Date.now();
+  const locked = await lockedUntil(env, email, now);
+  if (locked) return fail("too_often", 429, { wait: waitSeconds(locked, now) });
+  const owner = purpose === "change" ? accountId : null;  // 登录的验证码不属于哪个账户；换邮箱的属于要换邮箱的那个
+  const row = await env.DB.prepare(
+    "UPDATE codes SET tries = tries + 1 WHERE email = ? AND purpose = ? AND account_id IS ? AND tries < ? AND expires_at > ? "
+    + "RETURNING h, tries",
+  ).bind(email, purpose, owner, MAX_TRIES, now).first();
+  if (!row) {
+    // 没占上：看看是为什么，只为了告诉玩家。这里不删：机会用完的那一行，占到最后一次机会的请求比完会自己删
+    // （这里删了，同时来的、正在比的那个对的验证码就兑现不了）；过期的定时任务删
+    const old = await env.DB.prepare("SELECT account_id, expires_at, tries FROM codes WHERE email = ? AND purpose = ?")
+      .bind(email, purpose).first();
+    if (!old || (old.account_id ?? null) !== owner) return fail("no_code");
+    if (old.expires_at <= now) return fail("expired");
+    return fail(old.tries >= MAX_TRIES ? "too_many_tries" : "no_code");
   }
-  if (!CODE.test(code) || (await codeHash(email, purpose, code)) !== row.h) {
-    if (row.tries + 1 >= MAX_TRIES) {
-      await env.DB.prepare("DELETE FROM codes WHERE email = ? AND purpose = ?").bind(email, purpose).run();
-      return fail("too_many_tries");
-    }
-    await env.DB.prepare("UPDATE codes SET tries = tries + 1 WHERE email = ? AND purpose = ?").bind(email, purpose).run();
-    return fail("bad_code", 400, { left: MAX_TRIES - row.tries - 1 });
+  if (CODE.test(code) && (await codeHash(email, purpose, code)) === row.h) {
+    const used = await env.DB.prepare("DELETE FROM codes WHERE email = ? AND purpose = ? AND h = ?").bind(email, purpose, row.h).run();
+    return used.meta.changes === 1 ? null : fail("no_code");
   }
-  await env.DB.prepare("DELETE FROM codes WHERE email = ? AND purpose = ?").bind(email, purpose).run();
-  return null;
+  await env.DB.prepare("INSERT INTO code_fails (email, at) VALUES (?, ?)").bind(email, now).run();
+  if (row.tries >= MAX_TRIES) {
+    await env.DB.prepare("DELETE FROM codes WHERE email = ? AND purpose = ? AND h = ?").bind(email, purpose, row.h).run();
+  }
+  const lockedNow = await lockedUntil(env, email, now);
+  if (lockedNow) return fail("too_often", 429, { wait: waitSeconds(lockedNow, now) });
+  if (row.tries >= MAX_TRIES) return fail("too_many_tries");
+  return fail("bad_code", 400, { left: MAX_TRIES - row.tries });
 }
 
 // ---------- 登录 ----------
@@ -363,12 +412,15 @@ async function login(env, request) {
   const wrong = await checkCode(env, email, "login", typeof body.code === "string" ? body.code.trim() : "");
   if (wrong) return wrong;
   const now = Date.now();
-  let account = await env.DB.prepare("SELECT * FROM accounts WHERE email = ?").bind(email).first();
+  const byEmail = env.DB.prepare("SELECT * FROM accounts WHERE email = ?").bind(email);
+  let account = await byEmail.first();
   if (!account) {
+    // 同一个邮箱几乎同时建账户（别的账户正好换成这个邮箱）：撞上 UNIQUE(email) 不报错，用先建好的那个
     const nickname = cleanText(body.nickname, NICK_MAX) || cleanText(email.split("@")[0], NICK_MAX) || "玩家";
-    account = { id: randomHex(16), email, nickname, created_at: now, seen_at: now };
-    await env.DB.prepare("INSERT INTO accounts (id, email, nickname, created_at, seen_at) VALUES (?, ?, ?, ?, ?)")
-      .bind(account.id, email, nickname, now, now).run();
+    account = await env.DB.prepare(
+      "INSERT INTO accounts (id, email, nickname, created_at, seen_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT (email) DO NOTHING RETURNING *",
+    ).bind(randomHex(16), email, nickname, now, now).first() || await byEmail.first();
+    if (!account) return fail("no_code");
   }
   const token = newToken();
   const label = cleanText(body.label, 40) || "电脑";
@@ -432,9 +484,13 @@ function headerInt(request, name, [low, high]) {
   return Number.isInteger(value) && value >= low && value <= high ? value : null;
 }
 
+// 2026-12-04：只能传登录时那台电脑（X-Evo-Device 要和这把登录钥匙的设备编号一样；Evo 两处用的是同一个编号，
+// 对不上多半是设备编号丢了，回 signed_out 让玩家重新登录就好）——原来随便写一个设备编号就能多占 7 份；
+// 一个账户所有电脑的备份加起来最多 MAX_BACKUP_TOTAL（超了回 too_big，Evo 显示"备份太大，传不上去"）
 async function putBackup(env, request, me) {
   const device = request.headers.get("X-Evo-Device") || "";
   if (!DEVICE.test(device)) return fail("bad_request");
+  if (device !== me.session.device) return fail("signed_out", 401);
   const body = await readCapped(request, MAX_BACKUP);
   if (body === null) return fail("too_big", 413);
   if (body.length < 18 || body[0] !== 0x1f || body[1] !== 0x8b) return fail("bad_request");  // 不是 gzip
@@ -449,8 +505,16 @@ async function putBackup(env, request, me) {
   };
   const day = new Date().toISOString().slice(0, 10);
   const prefix = backupPrefix(me.account.id, device);
-  await env.SYNC.put(prefix + day + ".gz", body, { httpMetadata: { contentType: "application/gzip" }, customMetadata: meta });
-  const old = (await listAll(env.SYNC, prefix)).map((o) => o.key).sort().reverse().slice(KEEP_DAYS);
+  const key = prefix + day + ".gz";
+  // 传完以后这台电脑留哪几份（加上这一份的最近 KEEP_DAYS 份），算上别的电脑的，看总数超没超
+  const all = await listAll(env.SYNC, backupPrefix(me.account.id));
+  const mine = [...new Set([...all.filter((o) => o.key.startsWith(prefix)).map((o) => o.key), key])].sort().reverse();
+  const keep = new Set(mine.slice(0, KEEP_DAYS));
+  const total = all.filter((o) => o.key !== key && (!o.key.startsWith(prefix) || keep.has(o.key)))
+    .reduce((sum, o) => sum + o.size, body.length);
+  if (total > MAX_BACKUP_TOTAL) return fail("too_big", 413, { quota: MAX_BACKUP_TOTAL });
+  await env.SYNC.put(key, body, { httpMetadata: { contentType: "application/gzip" }, customMetadata: meta });
+  const old = mine.slice(KEEP_DAYS);
   if (old.length) await env.SYNC.delete(old);
   return reply({ ok: true, day, at: Number(meta.at), size: body.length });
 }
@@ -495,15 +559,17 @@ async function changeNickname(env, request, me) {
   return reply({ ok: true, account: accountView({ ...me.account, nickname }) });
 }
 
+// 换邮箱第一步：别的账户用着的邮箱也照常发验证码（2026-12-04：原来直接回 email_taken，登录了的人能一个一个试出
+// 哪些邮箱注册过 Evo）。只有收得到那个邮箱的人，核对了验证码（第二步）才会看到 email_taken
 async function emailCode(env, request, me) {
   const body = await readJson(request);
   const email = cleanEmail(body?.email);
   if (!email) return fail("bad_email");
   if (email === me.account.email) return fail("same_email");
-  const taken = await env.DB.prepare("SELECT id FROM accounts WHERE email = ?").bind(email).first();
-  if (taken) return fail("email_taken");
   return sendCode(env, request, email, "change", me.account.id);
 }
+
+const uniqueClash = (e) => /UNIQUE/i.test(String(e?.message ?? e));
 
 async function changeEmail(env, request, me) {
   const body = await readJson(request);
@@ -513,7 +579,12 @@ async function changeEmail(env, request, me) {
   if (wrong) return wrong;
   const taken = await env.DB.prepare("SELECT id FROM accounts WHERE email = ?").bind(email).first();
   if (taken) return fail("email_taken");
-  await env.DB.prepare("UPDATE accounts SET email = ? WHERE id = ?").bind(email, me.account.id).run();
+  try {
+    await env.DB.prepare("UPDATE accounts SET email = ? WHERE id = ?").bind(email, me.account.id).run();
+  } catch (e) {
+    if (uniqueClash(e)) return fail("email_taken");  // 刚查完、正好有人用这个邮箱注册了
+    throw e;
+  }
   return reply({ ok: true, account: accountView({ ...me.account, email }) });
 }
 
@@ -591,6 +662,7 @@ export default {
     await env.DB.batch([
       env.DB.prepare("DELETE FROM code_sends WHERE at < ?").bind(now - DAY_MS),
       env.DB.prepare("DELETE FROM codes WHERE expires_at < ?").bind(now),
+      env.DB.prepare("DELETE FROM code_fails WHERE at < ?").bind(now - DAY_MS),
     ]);
   },
 };

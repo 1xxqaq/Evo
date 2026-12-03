@@ -40,3 +40,12 @@ CREATE TABLE IF NOT EXISTS code_sends (
   at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS code_sends_email ON code_sends (email, at);
+CREATE INDEX IF NOT EXISTS code_sends_at ON code_sends (at);  -- 所有邮箱加起来 1 小时、一天发了几封（2026-12-04，migrations/001）
+
+-- 输错验证码的记录：一个邮箱 24 小时里一共输错 FAILS_PER_DAY 次就先锁着（重发新验证码不清零）。一天以前的定时删掉
+-- （2026-12-04 加的，见 migrations/001_security.sql）
+CREATE TABLE IF NOT EXISTS code_fails (
+  email TEXT NOT NULL,
+  at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS code_fails_email ON code_fails (email, at);

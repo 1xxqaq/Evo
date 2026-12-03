@@ -1,5 +1,5 @@
 // 测 client_ip.js（香港备用线路：Worker 什么时候认香港转过来的玩家 IP）。运行：node server/relay/test.mjs
-import { clientIp, viaRelay } from "./client_ip.js";
+import { clientIp, ipKey, rateKey, viaRelay } from "./client_ip.js";
 
 let passed = 0;
 let failed = 0;
@@ -41,6 +41,29 @@ check("自己给默认值", clientIp(req({}), env, ""), "");
 check("viaRelay 对", viaRelay(req({ "X-Evo-Relay": SECRET }), env), true);
 check("viaRelay 不对", viaRelay(req({ "X-Evo-Relay": "x" }), env), false);
 check("viaRelay 没口令", viaRelay(req({ "X-Evo-Relay": SECRET }), {}), false);
+
+// 限速的键：IPv4 整个地址，IPv6 前 64 位（同一户人家换地址也算同一个）
+check("键 IPv4", ipKey("36.112.3.4"), "36.112.3.4");
+check("键 IPv6 缩写", ipKey("240e:3a1:4c2::1"), "240e:3a1:4c2:0::/64");
+check("键 IPv6 同一段换地址", ipKey("240e:3a1:4c2:0:aaaa:bbbb:cccc:dddd"), "240e:3a1:4c2:0::/64");
+check("键 IPv6 大写、前导零", ipKey("2408:8207:0001:0002:ABCD::1"), "2408:8207:1:2::/64");
+check("键 IPv6 另一段不一样", ipKey("2408:8207:1:3::1"), "2408:8207:1:3::/64");
+check("键 IPv6 网卡后缀", ipKey("fe80::1%eth0"), "fe80:0:0:0::/64");
+check("键 ::1", ipKey("::1"), "0:0:0:0::/64");
+check("键 ::", ipKey("::"), "0:0:0:0::/64");
+check("键 IPv4 映射", ipKey("::ffff:1.2.3.4"), "1.2.3.4");
+check("键 IPv4 映射（写成十六进制）", ipKey("::ffff:0102:0304"), "1.2.3.4");
+check("键 结尾写成 IPv4 的 IPv6", ipKey("64:ff9b::1.2.3.4"), "64:ff9b:0:0::/64");
+check("键 两个 ::", ipKey("1::2::3"), "1::2::3");
+check("键 段太多", ipKey("1:2:3:4:5:6:7:8:9"), "1:2:3:4:5:6:7:8:9");
+check("键 IPv4 段超过 255", ipKey("::ffff:1.2.3.400"), "::ffff:1.2.3.400");
+check("键 空的", ipKey(""), "unknown");
+check("键 unknown", ipKey("unknown"), "unknown");
+check("键 undefined", ipKey(undefined), "unknown");
+check("rateKey 直连 IPv6", rateKey(req({ "CF-Connecting-IP": "2408:8207:1:2::99" }), env), "2408:8207:1:2::/64");
+check("rateKey 经香港 IPv6", rateKey(req({ "CF-Connecting-IP": HK, "X-Evo-Client-IP": "240e:3a1:4c2:9::1", "X-Evo-Relay": SECRET }), env), "240e:3a1:4c2:9::/64");
+check("rateKey 经香港 IPv4", rateKey(req({ "CF-Connecting-IP": HK, "X-Evo-Client-IP": "36.112.3.4", "X-Evo-Relay": SECRET }), env), "36.112.3.4");
+check("rateKey 没有 IP", rateKey(req({}), env), "unknown");
 
 console.log(`client_ip：${passed} 项通过，${failed} 项没过`);
 if (failed) process.exit(1);
