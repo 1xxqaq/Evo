@@ -67,11 +67,13 @@ from datetime import date
 from pathlib import Path
 
 import code_path  # noqa: F401  先把 code/ 加进搜索路径，下面才能 import 程序代码（见 code_path.py）
+import changelog
 import cos
 import mirrorchyan
 import release
 import release_card
 import update_check
+from changelog import NOTE_GROUPS, changelog_groups
 from release import DIST, README_NAME, Stop, git, sha256
 from storage import APP_VERSION
 
@@ -84,8 +86,6 @@ PAGES_PROJECT = "evotracker"  # Cloudflare Pages 项目，网址是 evotracker.c
 DL = "https://dl.evotracker.cn"
 SITE_URL = "https://evotracker.cn/"
 CHANGELOG_URL = f"{SITE_URL}changelog"
-# 更新日志页按每条开头的"新增：""改进：""修复："分组（按这个顺序），别的开头都归到"其他"；后面是网页上小标签的样式
-NOTE_GROUPS = (("新增", "chg-new"), ("改进", "chg-better"), ("修复", "chg-fix"), ("其他", ""))
 ZIP_NAME = f"Evo-{APP_VERSION}-win64.zip"
 ZIP = DIST / ZIP_NAME
 ZIP_URL = f"{DL}/{ZIP_NAME}"
@@ -271,6 +271,15 @@ def prepare():
     if not COS and not COS_PAUSED:
         raise Stop("还没有设国内线路的 COS 存储桶（code/update_check.py 的 COS_BASE）：设好、提交以后再发布")
     release.check_clean(False)
+    if not update_check.is_test_version(APP_VERSION):
+        if changelog.NOTES_FILE.is_file():
+            for w in changelog.note_warnings(changelog.parse_notes_file()):
+                print(f"    ⚠ {w}")
+        for w in changelog.date_warnings():
+            print(f"    ⚠ {w}")
+        problems = changelog.check_all(strict_version=True)
+        if problems:
+            raise Stop("更新日志校验未通过：\n      - " + "\n      - ".join(problems))
     head = git("rev-parse", "--short", "HEAD")
     if ready(head):
         print(f"    dist 里已经有提交 {head} 打的 {ZIP_NAME}，不用重新打包")
@@ -386,18 +395,7 @@ def update_site(digest, size, setup_sha, dry_run):
 
 
 # ---------- 更新日志页（site/changelog.html） ----------
-
-def changelog_groups(notes):
-    """更新内容按开头的"新增：""改进：""修复：""其他："分组、去掉开头（别的开头原样归到"其他"）。
-    返回 [(组名, 样式, [条目…])…]，空的组不要。0.4.0 时"其他："没去掉，页面上成了"其他"下面一条"其他：……"。"""
-    groups = {name: [] for name, _ in NOTE_GROUPS}
-    for note in notes:
-        name, sep, rest = note.partition("：")
-        if sep and name in groups and rest.strip():
-            groups[name].append(rest.strip())
-        else:
-            groups["其他"].append(note)
-    return [(name, css, groups[name]) for name, css in NOTE_GROUPS if groups[name]]
+# 分组规则 NOTE_GROUPS 与 changelog_groups 由 tools/changelog.py 统一提供（顶部已导入）
 
 
 def changelog_entry(latest):

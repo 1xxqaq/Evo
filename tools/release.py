@@ -44,6 +44,7 @@ from datetime import date
 from pathlib import Path
 
 import code_path  # noqa: F401  先把 code/ 加进搜索路径，下面才能 import 程序代码（见 code_path.py）
+import changelog
 import contributors  # tools/contributors.py：设置页鸣谢卡片的贡献者名单
 import installer  # tools/installer.py：exe 安装程序和登记用的小安装程序
 import update_check
@@ -244,6 +245,19 @@ def main():
         dirty = check_clean(args.allow_dirty)
         commit = git("rev-parse", "--short", "HEAD") + ("+改动" if dirty else "")
         testing = update_check.is_test_version(APP_VERSION)
+        if testing:
+            print(f"    ⏭ 跳过：{APP_VERSION} 是测试版，不检查 CHANGELOG.md")
+        else:
+            if NOTES.is_file():
+                for w in changelog.note_warnings(changelog.parse_notes_file(NOTES)):
+                    print(f"    ⚠ {w}")
+            for w in changelog.date_warnings():
+                print(f"    ⚠ {w}")
+            problems = changelog.check_all(strict_version=not dirty)
+            if problems:
+                raise Stop("更新日志校验未通过：\n      - " + "\n      - ".join(problems))
+            print(f"    CHANGELOG.md 已与 {APP_VERSION} 同步" if not dirty
+                  else "    release/更新内容.txt 与 CHANGELOG.md 格式正常")
         with_installer = installer.find_iscc() is not None  # 做 exe 安装程序要 Inno Setup 7（只在开发电脑上）
         if not with_installer:
             if not (dirty or testing):
