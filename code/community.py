@@ -32,7 +32,7 @@ CACHE_SECONDS = 30
 MAX_REPLY = 2 * 1024 * 1024
 NAME_MAX = 12        # 同服务器（community.js 的 NAME_MAX、MAX_PER_ACCOUNT）
 PER_ACCOUNT = 5
-TIPS_PER_ACCOUNT = 5  # 网友启动项：同服务器的 TIPS_PER_ACCOUNT、ARGS_MAX、EFFECT_MAX、EFFECT_MIN
+TIPS_PER_ACCOUNT = 20  # 网友启动项：同服务器的 TIPS_PER_ACCOUNT（用户 12-04 定的）、ARGS_MAX、EFFECT_MAX、EFFECT_MIN
 ARGS_MAX = 60
 EFFECT_MAX = 40
 EFFECT_MIN = 2
@@ -106,6 +106,8 @@ def _explain(reply, status, tip=False):
         return BLOCKED.get(reply.get("reason"), "方案名里有不允许的内容"), code
     if code == "name_not_allowed":
         return name_blocked_text(reply.get("reason")), code
+    if tip and code == "too_many":  # 上限以服务器回的为准（服务器改了上限，老版本 Evo 也说对）
+        return f"每人最多投稿 {reply.get('max') or TIPS_PER_ACCOUNT} 条，先删掉一条旧的", code
     return (tip and TIP_ERRORS.get(code)) or ERRORS.get(code) or f"服务器拒绝了（{code or status}）", code
 
 

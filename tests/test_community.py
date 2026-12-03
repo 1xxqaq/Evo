@@ -41,7 +41,7 @@ PRESETS = [
 MY = {"ok": True, "account": {"nickname": "黄指导", "name_block": "", "banned": False},
       "presets": [], "votes": {"3": 1}, "tips": [{"id": 7, "args": "-new 1", "effect": "审核中的", "review": "pending", "up": 0,
                                                  "down": 0, "created": 3, "state": ""}],
-      "tip_votes": {"2": -1}, "limits": {"per_account": 5, "name_max": 12, "tips_per_account": 5}}
+      "tip_votes": {"2": -1}, "limits": {"per_account": 5, "name_max": 12, "tips_per_account": 20}}
 TIPS = [
     {"id": 2, "args": "-threads 12", "effect": "多线程优化", "up": 2, "down": 4, "created": 1, "review": "approved"},
     {"id": 5, "args": "+cl_old 1", "effect": "转正了的", "up": 9, "down": 0, "created": 2, "review": "promoted"},
@@ -256,10 +256,11 @@ def tip_checks(client, token, base):
                                        (409, {"ok": False, "error": "official"}, "正式清单里已经有了", "official"),
                                        (409, {"ok": False, "error": "duplicate"}, "已经有人投过", "duplicate"),
                                        (422, {"ok": False, "error": "blocked", "reason": "link"}, "不能带网址", "blocked"),
-                                       (409, {"ok": False, "error": "too_many", "max": 5}, "最多投稿 5 条", "too_many")):
+                                       (409, {"ok": False, "error": "too_many", "max": 20}, "最多投稿 20 条", "too_many"),
+                                       (409, {"ok": False, "error": "too_many", "max": 30}, "最多投稿 30 条", "too_many")):
         Handler.replies[("POST", "/v1/tips")] = (status, reply)
         res = submit("-x 1", "试试").get_json()
-        out[f"非官方·服务器挡回来（{reply['error']}）：说成给玩家看的话，带代号（页面按它放到对应那一栏下面）"] = (
+        out[f"非官方·服务器挡回来（{reply['error']}）：说成「{words}」，带代号（页面按它放到对应那一栏下面）"] = (
             not res["ok"] and words in res["error"] and res["code"] == code)
     Handler.replies.clear()
     Handler.requests.clear()

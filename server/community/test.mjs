@@ -330,8 +330,10 @@ await c.setBanned(env, alice.id, true);
 check(!(await tips()).some((t) => t.id === tip1.id) && (await submit(alice.token, { args: "+m_rawinput 1", effect: "鼠标" })).json.error === "banned",
   "拉黑：他投的不显示，也不能再投");
 await c.setBanned(env, alice.id, false);
-for (const [i, a] of ["-a1", "-a2", "-a3"].entries()) await submit(alice.token, { args: a, effect: `第 ${i} 条` });
-const tooMany = await submit(alice.token, { args: "-a4", effect: "第 4 条" });
+const aliceHas = DB.one("SELECT COUNT(*) AS n FROM tips WHERE account_id = ?", alice.id).n;
+for (let i = aliceHas; i < c.TIPS_PER_ACCOUNT; i += 1) await submit(alice.token, { args: `-a${i}`, effect: `第 ${i} 条` });
+check(DB.one("SELECT COUNT(*) AS n FROM tips WHERE account_id = ?", alice.id).n === c.TIPS_PER_ACCOUNT, `投满 ${c.TIPS_PER_ACCOUNT} 条都收`);
+const tooMany = await submit(alice.token, { args: "-a_more", effect: "多一条" });
 check(tooMany.status === 409 && tooMany.json.error === "too_many" && tooMany.json.max === c.TIPS_PER_ACCOUNT,
   `每人最多投 ${c.TIPS_PER_ACCOUNT} 条`);
 check((await call(`/v1/tips/${tip1.id}`, { method: "DELETE", token: bob.token })).json.error === "not_yours", "不能删别人投的");
@@ -339,7 +341,8 @@ const t4 = await submit(bob.token, { args: "-b1", effect: "删掉试试" });
 check((await call(`/v1/tips/${t4.json.tip.id}`, { method: "DELETE", token: bob.token })).status === 200
   && !DB.one("SELECT id FROM tips WHERE id = ?", t4.json.tip.id), "删自己投的");
 const ac = await c.adminTipCounts(env);
-check(ac.all === 7 && ac.promoted === 1 && ac.rejected === 1 && ac.pending === 4 && ac.approved === 1, "后台：各分页的数对得上");
+check(ac.all === c.TIPS_PER_ACCOUNT + 2 && ac.promoted === 1 && ac.rejected === 1 && ac.pending === c.TIPS_PER_ACCOUNT - 1
+  && ac.approved === 1, "后台：各分页的数对得上");
 check((await c.adminTipList(env, "pending")).every((t) => t.account_id && t.review === "pending"), "后台：待审的列得出是谁投的");
 
 // 迁移：线上的库执行 migrate_tips.sql（能重复执行）

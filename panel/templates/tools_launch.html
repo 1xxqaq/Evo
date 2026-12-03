@@ -779,6 +779,8 @@
       return fetch(url, { method: "POST", body: body }).then(function (r) { return r.json(); });
     }
     function say(text) { msg.textContent = text; }
+    // 每人最多投几条：以服务器回的为准（服务器改了上限不用等 Evo 发版），读不到时用这一版 Evo 带的
+    function limit() { return (data.me && data.me.limits && data.me.limits.tips_per_account) || PER; }
 
     function load(force) {
       stateBox.hidden = false;
@@ -876,7 +878,7 @@
       var mine = (data.me && data.me.tips) || [];
       mineBox.hidden = !mine.length;
       mineList.textContent = "";
-      document.getElementById("lo-tips-mine-count").textContent = mine.length + "/" + PER;
+      document.getElementById("lo-tips-mine-count").textContent = mine.length + "/" + limit();
       mine.forEach(function (t) {
         var li = el("li", "lo-mine-row");
         var text = el("div", "lo-mine-text");
@@ -947,8 +949,8 @@
         else {
           part("ready");
           var count = ((data.me && data.me.tips) || []).length;
-          if (count >= PER) {
-            err.textContent = "你已经投了 " + PER + " 条，先在「我投稿的」里删掉一条";
+          if (count >= limit()) {
+            err.textContent = "你已经投了 " + limit() + " 条，先在「我投稿的」里删掉一条";
             go.disabled = true;
           }
         }
