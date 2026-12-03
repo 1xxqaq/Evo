@@ -1264,7 +1264,7 @@
         var asked = wanted || (optionalLogin(p.platform) ? "0" : (p.platform === "bilibili" ? "10000" : ""));
         if (asked && names[asked] && asked !== info.applied) {
           var isLogged = loggedIn(p.platform) || !!info.logged;
-          var why = isLogged ? "这次没给「" + names[asked] + "」（可能登录已失效或主播未推这一档）"
+          var why = isLogged ? "这次没给「" + names[asked] + "」（可能登录已失效）"
             : optionalLogin(p.platform) ? "不登录不给「" + names[asked] + "」（播放器下面可以登录" + p.platform_name + "）"
             : "没给「" + names[asked] + "」（多半要登录）";
           menu.append(el("p", "watch-quality-note", p.platform_name + why + "，现在是「" + (names[info.applied] || "默认") + "」。"));
@@ -1433,10 +1433,14 @@
       $("watch-failed").hidden = !show;
       if (show) $("watch-failed-text").textContent = p.platform_name + "原画没播成（" + st.playFailed[p.id] + "），现在用的是" + p.platform_name + "官方播放器，最高 720p。";
     }
-    // 未登录需要登录才能换清晰度的平台（B站）：官方嵌入播放器无法切换清晰度，在播放器上方说明并给扫码登录按钮
+    // 未登录需要登录才能换清晰度的平台（B站）：官方嵌入播放器无法切换清晰度，在播放器上方说明并给扫码登录按钮。
+    // 点过"知道了"就记在这台电脑上（localStorage 的 evo-watch-embed-hint-平台），以后不再出现（2026-12-03 用户定的：免得每次都提醒，下面的登录按钮照旧在）
+    function embedHintClosed(platform) {
+      return !!st.embedHintClosed[platform] || saved("evo-watch-embed-hint-" + platform, "") === "closed";
+    }
     function renderEmbedLogin() {
       var p = st.sel ? byId[st.sel] : null;
-      var show = !!p && /^embed:/.test(cells[st.focus].key || "") && !!data.login[p.platform] && !loggedIn(p.platform) && !st.embedHintClosed[p.platform];
+      var show = !!p && /^embed:/.test(cells[st.focus].key || "") && !!data.login[p.platform] && !loggedIn(p.platform) && !embedHintClosed(p.platform);
       $("watch-embed-login").hidden = !show;
       if (show) {
         $("watch-embed-login-text").textContent = "未登录" + p.platform_name + "时用的是官方播放器，无法切换清晰度（最高 720p）。扫码登录后即可切原画和清晰度。";
@@ -1562,7 +1566,10 @@
     });
     $("watch-embed-login-close").addEventListener("click", function () {
       var p = st.sel ? byId[st.sel] : null;
-      if (p) st.embedHintClosed[p.platform] = true;
+      if (p) {
+        st.embedHintClosed[p.platform] = true;  // 存不了 localStorage 时，至少这次打开不再出现
+        save("evo-watch-embed-hint-" + p.platform, "closed");
+      }
       renderEmbedLogin();
     });
     $("watch-apex-keep").addEventListener("click", function () { st.apexOk = true; renderApex(); });

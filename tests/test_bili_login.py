@@ -443,7 +443,10 @@ def panel_checks(out):
         out["看直播页：未登录 B站时给出无法切换清晰度的扫码登录提示条，清晰度切换支持内存兜底与被降档后重新请求"] = (
             'id="watch-embed-login"' in page and 'id="watch-embed-login-go"' in page
             and "renderEmbedLogin()" in page and "wantedQuality(" in page
-            and "cell.key = null;" in page and "可能登录已失效或主播未推这一档" in page)
+            and "cell.key = null;" in page and "（可能登录已失效）" in page and "主播未推这一档" not in page)
+        out["看直播页：提示条点过\"知道了\"记在这台电脑上（localStorage 的 evo-watch-embed-hint-平台），以后不再出现"] = (
+            'save("evo-watch-embed-hint-" + p.platform, "closed")' in page
+            and 'saved("evo-watch-embed-hint-" + platform, "") === "closed"' in page)
         left = client.post("/esports/login/bilibili/logout", data={"token": token}).get_json()
         out["退出登录：回到没登录，又不给 B站的播放地址了"] = (
             left == {"ok": True} and login.calls[-1] == "logout" and client.get(f"/esports/play/bilibili-6?t={token}").status_code == 404)
