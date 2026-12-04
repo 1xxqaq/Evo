@@ -119,9 +119,10 @@ SECTIONS = [
         "tools/build.py", "tools/evo.spec", "tools/build_ffmpeg.py", "tools/obs_lite.py", "tools/obs_stub.c", "tools/obs_evo_control.c", "tools/install.py", "tools/release.py", "tools/publish.py", "tools/changelog.py",
         "tools/installer.py", "tools/evo.iss", "tools/contributors.py",
         "tools/cos.py", "tools/notice.py", "tools/esports.py", "tools/finance.py", "tools/team.py", "tools/team_logos.py", "tools/build_tester.py", "tools/tester.spec", "tools/code_path.py", "tools/mpegts_patch.py",
-        (".github/workflows/", "GitHub Actions：ci.yml 查每个 PR（服务端测试、仓库检查）；claude_review.yml 让 Claude 自动审查 PR、"
-                               "留中文评论（花 Anthropic API 额度，要仓库 Secret ANTHROPIC_API_KEY）；mirrorchyan_*（Mirror酱 提的 PR #4）"
-                               "发 GitHub Release 时把压缩包和更新日志传给 Mirror酱（国内渠道），读的是 tag 指向的那个提交里的这两个文件")]),
+        (".github/workflows/", "GitHub Actions：ci.yml 查每个 PR（服务端测试、仓库检查）；claude_review.yml 调 Claude Agent SDK 自动审查 PR、"
+                               "留中文评论（花组织每月赠送的 API 额度，要仓库 Secret ANTHROPIC_API_KEY，也支持手动填 PR 号触发）；mirrorchyan_*（Mirror酱 提的 PR #4）"
+                               "发 GitHub Release 时把压缩包和更新日志传给 Mirror酱（国内渠道），读的是 tag 指向的那个提交里的这两个文件"),
+        (".github/scripts/", "GitHub Actions 辅助脚本：claude_review.py 基于官方 Claude Agent SDK 只读审查 PR 并发布总结与行内评论")]),
     ("开发用的脚本（tools/）", "做素材", [
         "tools/make_icon.py", "tools/make_sounds.py", "tools/splash_fonts.py", "tools/legend_icons.py", "tools/weapon_templates.py",
         "tools/feature_cards.py", "tools/release_card.py", "tools/window_shots.py", "tools/pool_examples.py"]),
