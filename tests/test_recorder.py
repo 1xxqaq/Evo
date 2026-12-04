@@ -1284,6 +1284,19 @@ def manual_recording_checks(tmp):
     stale_cleared = manual_recording.active_session(data_dir, alive_pids={os.getpid()}) is None
     out["跨进程互斥：自动录制对局中拦截手动录制；残留的死进程锁文件自动清理"] = (
         not blocked and "自动录制" in (blocked_err or "") and stale_cleared)
+
+    # 开录前的原子占位（2026-12-04 复审）：谁先 claim 到谁开，另一路拿不到；崩掉的进程留下的占位能清掉
+    manual_recording.clear_active("auto", data_dir)
+    got_auto = manual_recording.claim("auto", data_dir)
+    lost_manual = manual_recording.claim("manual", data_dir)
+    manual_recording.clear_active("auto", data_dir)
+    got_manual = manual_recording.claim("manual", data_dir)
+    manual_recording.clear_active("manual", data_dir)
+    (data_dir / manual_recording.ACTIVE_FILE).with_suffix(".claim").write_text('{"pid": 99999999}', encoding="utf-8")
+    stale_reclaimed = manual_recording.claim("manual", data_dir)
+    manual_recording.clear_active("manual", data_dir)
+    out["开录前占位：自动录着时手动拿不到、反过来也一样；崩掉的进程留下的占位能清掉重抢"] = (
+        got_auto and not lost_manual and got_manual and stale_reclaimed)
     return out
 
 
