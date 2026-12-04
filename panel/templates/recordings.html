@@ -40,7 +40,7 @@
   {% else %}
   <ul class="rec-grid" role="list">
     {% for r in items %}
-    <li>
+    <li data-group="{{ r.group }}">
       <article class="rec-card" aria-labelledby="rt-{{ loop.index }}">
         <label class="rec-select">
           <input type="checkbox" class="rec-check" name="g" value="{{ r.group }}" form="rec-bulk-form"
@@ -179,6 +179,37 @@
       go.disabled = true;
       go.textContent = "正在删除…";
     });
+  })();
+
+  // 从播放页回来（点"‹ 录像"、侧边栏的"录像"、后退）：停在原来翻到的地方，刚看的那局不在眼前时滚到它（2026-12-04）。
+  // base.html 的滚动记忆只记上一页，看完一局它记的是播放页，列表会跳回顶部。播放页把这一局的 id 记在 evo-rec-watched
+  (function () {
+    var inApp = document.documentElement.classList.contains("in-app");
+    var scroller = inApp ? document.body : document.scrollingElement;
+    var watched = null, top = 0, fromWatch = false;
+    try {
+      var prev = JSON.parse(sessionStorage.getItem("evo-scroll") || "null");
+      fromWatch = !!(prev && typeof prev[0] === "string" && prev[0].indexOf("/recordings/watch?") === 0);
+      watched = sessionStorage.getItem("evo-rec-watched");
+      top = Number(sessionStorage.getItem("evo-rec-top")) || 0;
+      sessionStorage.removeItem("evo-rec-watched");
+    } catch (e) {}
+    window.addEventListener("pagehide", function () {
+      try { sessionStorage.setItem("evo-rec-top", String(scroller.scrollTop)); } catch (e) {}
+    });
+    window.addEventListener("pageshow", function (e) {  // 后退时整页从缓存里拿回来：位置本来就在，记号用掉
+      if (e.persisted) try { sessionStorage.removeItem("evo-rec-watched"); } catch (err) {}
+    });
+    if (!fromWatch || !watched || document.querySelector(".flash")) return;  // 有提示消息（如刚删掉）时照旧从顶部看起，和 base.html 一样
+    scroller.scrollTop = top;
+    var card = Array.prototype.filter.call(document.querySelectorAll(".rec-grid > li"), function (li) {
+      return li.dataset.group === watched;
+    })[0];
+    if (card) {
+      var r = card.getBoundingClientRect();
+      var viewTop = inApp ? scroller.getBoundingClientRect().top : 0;
+      if (r.top < viewTop || r.bottom > window.innerHeight) card.scrollIntoView({ block: "center" });
+    }
   })();
 </script>
 {% endif %}
