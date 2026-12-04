@@ -305,6 +305,54 @@ check((await put(alice, jpeg(1100, 6), { environment: slow })).status === 429, "
   check((await quotaPut(veteran, 2000, 7)).status === 200, "删掉一些以后（一共没到）：照收");
 }
 
+// ---------- 收够了（2026-12-05）：一格满 ENOUGH 份以后不收 Evo 自动传的；网站上传的、改过的、待确认的照收 ----------
+{
+  const fenv = { DB: new FakeD1(), FILES: new FakeR2(), ACCOUNT, UPLOAD_LIMITER: new FakeLimiter(100000) };
+  ACCOUNT.add("full@example.com", "满了");
+  const full = ACCOUNT.token("full@example.com");
+  const setN = (aspect, lang, event, n) => fenv.DB.run(
+    "INSERT INTO coverage (kind, aspect, lang, event, n) VALUES ('image', ?, ?, ?, ?) "
+    + "ON CONFLICT (kind, aspect, lang, event) DO UPDATE SET n = excluded.n", aspect, lang, event, n);
+  const cellN = (aspect, lang, event) => fenv.DB.one(
+    "SELECT n FROM coverage WHERE kind = 'image' AND aspect = ? AND lang = ? AND event = ?", aspect, lang, event)?.n;
+  const count = () => fenv.DB.one("SELECT COUNT(*) AS n FROM items").n;
+  const fput = (token, seed, m, extra = {}) => put(token, jpeg(1500, seed), { m, extra, environment: fenv });
+  const kill = { screen: "in_match", reason: "kill_change", aspect: "16:9", lang: "zh-CN" };  // 算成击杀
+
+  setN("16:9", "zh-CN", "kill", pool.ENOUGH - 1);
+  const k1 = await fput(full, 41, kill);
+  check(k1.status === 200 && cellN("16:9", "zh-CN", "kill") === pool.ENOUGH, `差一份满 ${pool.ENOUGH}：照收（收下以后正好满）`);
+  const files = fenv.FILES.objects.size;
+  const items = count();
+  const k2 = await fput(full, 42, kill);
+  check(k2.status === 400 && k2.json.error === "enough" && fenv.FILES.objects.size === files && count() === items
+    && cellN("16:9", "zh-CN", "kill") === pool.ENOUGH,
+    "满了：400 enough（Evo 0.8.x 当成这一份不收、跳过），文件不存、份数不变");
+  const raw = new Request(BASE + "/v1/items", {
+    method: "POST", duplex: "half", body: jpeg(1500, 43),
+    headers: { "Content-Type": "image/jpeg", "Content-Length": "1500", "X-Content-SHA256": await hex(jpeg(1500, 43)),
+      "X-Pool-Meta": meta(kill), Authorization: `Bearer ${full}` },
+  });
+  const rawRes = await pool.handle(raw, fenv);
+  check(rawRes.status === 400 && raw.bodyUsed, "回 400 之前把文件读完了（Evo 不会因为连接被断当成连不上、一直重传这一份）");
+  check((await fput(full, 41, kill)).json.duplicate === true, "满了以后，传过的文件照样回\"传过了\"");
+  check((await fput(full, 44, { ...kill, lang: "en" })).status === 200, "同样是击杀、换一种语言（另一格）：照收");
+  check((await fput(full, 45, { ...kill, reason: "knock" })).status === 200, "同一个比例和语言、换一种事件（击倒）：照收");
+
+  setN("16:9", "zh-CN", "summary", pool.ENOUGH + 100);
+  const sum = { screen: "summary", aspect: "16:9", lang: "zh-CN" };
+  check((await fput(full, 46, { ...sum, reason: "match" })).json.error === "enough", "总结页满了：普通的局不收");
+  check((await fput(full, 47, { ...sum, reason: "corrected" })).status === 200, "总结页满了：玩家改过的局（Evo 认错了）照收");
+  check((await fput(full, 48, { ...sum, reason: "pending" })).status === 200, "总结页满了：待确认的局照收");
+
+  const login = await call("/v1/web/login", { method: "POST", body: JSON.stringify({ email: "full@example.com", code: "123456" }), environment: fenv });
+  const web = { Cookie: login.headers.get("Set-Cookie").split(";")[0], "X-Pool": "1" };
+  check((await fput(null, 49, kill, web)).status === 200, "网站上手动传的：满了也照收");
+
+  setN("16:9", "zh-CN", "kill", pool.ENOUGH - 1);
+  check((await fput(full, 42, kill)).status === 200, "藏、删以后降到不满：又收了");
+}
+
 // ---------- 贡献榜：只算网站上传的，默认匿名，自己选显示 ----------
 async function webLogin(email) {  // 网站登录，回 Cookie 和防跨站伪造的头
   const r = await call("/v1/web/login", { method: "POST", body: JSON.stringify({ email, code: "123456" }) });
