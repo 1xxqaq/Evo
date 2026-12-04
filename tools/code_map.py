@@ -53,7 +53,8 @@ SECTIONS = [
     ("引擎", None, ["code/ocr.py"]),
     ("页面", "程序", [
         "code/panel_app.py", "code/panel_seasons.py", "code/app_window.py", "code/splash.py", "code/radar.py",
-        "code/global_stats.py", "code/map_rotation.py", "code/predator_line.py", "code/finance_data.py"]),
+        "code/global_stats.py", "code/map_rotation.py", "code/predator_line.py", "code/finance_data.py",
+        "code/game_launch.py"]),
     ("页面", "赛事、看直播", ["code/panel_esports.py", "code/esports_data.py", "code/scrims_data.py", "code/follows.py", "code/follow_alerts.py", "code/live_status.py", "code/abogus.py",
                               "code/watch_douyu.py", "code/flv_relay.py", "code/watch_douyin.py", "code/watch_bilibili.py", "code/watch_twitch.py", "code/hls_relay.py", "code/danmaku.py", "code/douyin_chat.py", "code/bili_login.py", "code/douyu_login.py", "code/login_window.py",
                               "code/secret_store.py", "code/qr.py"]),
