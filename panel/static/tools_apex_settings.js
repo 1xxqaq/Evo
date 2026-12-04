@@ -386,7 +386,111 @@
   const steamButton = document.getElementById("apex-steam-read");
   const steamDialog = document.getElementById("apex-steam-dialog");
   const steamStatus = document.getElementById("apex-steam-status");
-  const steamList = document.getElementById("apex-steam-names");
+  const steamControls = document.getElementById("apex-steam-controls");
+  const steamAccount = document.getElementById("apex-steam-account");
+  const steamLoad = document.getElementById("apex-steam-load");
+  const steamApply = document.getElementById("apex-steam-apply");
+  const configDialog = document.getElementById("apex-config-dialog");
+  const configDiff = document.getElementById("apex-config-diff");
+  const configConfirm = document.getElementById("apex-config-confirm");
+  const appliedFields = JSON.parse(form.dataset.appliedFields);
+  for (const key of Object.keys(fields)) {
+    if (!appliedFields.includes(key)) form.elements.namedItem(key).closest("label").firstChild.textContent += "（仅方案）";
+  }
+  const launchInput = form.elements.namedItem("launch");
+  let pendingApply;
+
+  async function callLocal(scope, action, data = {}) {
+    const url = form.dataset.configUrl.replace(/scope\/action$/, `${scope}/${action}`);
+    const response = await fetch(url, {
+      method: "POST", body: new URLSearchParams({ token: form.dataset.token, ...data }),
+    });
+    const result = await response.json();
+    if (!response.ok || result.error) throw new Error(result.error || "操作失败，请重试");
+    return result;
+  }
+
+  function tellSteam(message, error = false) {
+    steamStatus.dataset.error = String(error);
+    steamStatus.textContent = message;
+  }
+
+  function localAction(id, work, feedback) {
+    const button = document.getElementById(id);
+    button.addEventListener("click", async () => {
+      button.disabled = true;
+      try { await work(); }
+      catch (error) { feedback(error.message, true); }
+      finally { button.disabled = false; }
+    });
+  }
+
+  async function loadCurrentSettings() {
+    const before = currentPlan();
+    const local = await callLocal("game", "read");
+    const plan = currentPlan();
+    if (JSON.stringify(before) !== JSON.stringify(plan)) throw new Error("表单刚被修改，请重新读取当前设置");
+    for (const key of appliedFields) delete plan.values[key];
+    displayPlan(validate({ ...plan, values: { ...plan.values, ...local.values }, colors: local.colors }));
+    tell("已读取当前游戏设置");
+  }
+
+  async function previewChanges(scope, requested, notify, account = "") {
+    const result = await callLocal(scope, "preview", { changes: JSON.stringify(requested), account });
+    if (!result.changes.length) return notify("配置已一致，没有需要应用的改动");
+    document.getElementById("apex-config-dialog-title").textContent = scope === "steam"
+      ? `应用到 Steam 账号「${result.accountName}」` : "应用到 Apex 游戏设置";
+    document.getElementById("apex-config-dialog-desc").textContent = scope === "steam"
+      ? "请先退出 Steam 和 Apex。Evo 会先备份原配置，再应用以下改动。"
+      : "请先退出 Apex。Evo 会先备份原配置，再应用以下改动。";
+    configDiff.replaceChildren();
+    for (const change of result.changes) {
+      const item = document.createElement("li");
+      const label = fields[change.key]?.label || (colors[change.key] ? `${colors[change.key].label}颜色` : "Apex 启动项");
+      const before = change.before === "" ? "空" : change.before ?? "未设置";
+      item.textContent = `${label}：${before} → ${change.after === "" ? "空" : change.after}`;
+      configDiff.append(item);
+    }
+    pendingApply = { scope, preview: result.preview, notify };
+    configConfirm.textContent = "确认应用";
+    configDialog.returnValue = "";
+    configDialog.showModal();
+  }
+
+  localAction("apex-config-read", loadCurrentSettings, tell);
+  localAction("apex-config-apply", async () => {
+    if (!form.reportValidity()) return;
+    const plan = currentPlan();
+    const requested = Object.fromEntries(Object.entries({ ...plan.values, ...plan.colors })
+      .filter(([key]) => appliedFields.includes(key)));
+    if (!Object.keys(requested).length) return tell("先填写可应用的游戏设置", true);
+    await previewChanges("game", requested, tell);
+  }, tell);
+  localAction("apex-steam-load", async () => {
+    const account = steamAccount.value;
+    const before = launchInput.value;
+    const result = await callLocal("steam", "read", { account });
+    if (account !== steamAccount.value) return;
+    if (before !== launchInput.value) throw new Error("启动项刚被修改，请重新读取");
+    launchInput.value = result.launch;
+    render();
+    tellSteam(result.launch ? "已读取该账号的 Apex 启动项" : "该账号没有设置 Apex 启动项");
+  }, tellSteam);
+  localAction("apex-steam-apply", () => previewChanges("steam", { launch: launchInput.value }, tellSteam, steamAccount.value), tellSteam);
+  function updateSteamActions() {
+    steamLoad.disabled = steamApply.disabled = !steamAccount.value;
+  }
+  steamAccount.addEventListener("change", updateSteamActions);
+  configDialog.addEventListener("close", async () => {
+    const operation = pendingApply;
+    pendingApply = undefined;
+    if (configDialog.returnValue !== "allow" || !operation) return;
+    try {
+      const result = await callLocal(operation.scope, "apply", { preview: operation.preview });
+      operation.notify(`已应用。原文件备份在 ${result.backup}`);
+    } catch (error) { operation.notify(error.message, true); }
+  });
+
   steamButton.addEventListener("click", () => {
     steamDialog.returnValue = "";
     steamDialog.showModal();
@@ -394,31 +498,17 @@
   steamDialog.addEventListener("close", async () => {
     if (steamDialog.returnValue !== "allow") return;
     steamButton.disabled = true;
-    steamStatus.dataset.error = "false";
-    steamStatus.textContent = "正在读取 Steam 昵称…";
-    steamList.replaceChildren();
-    steamList.hidden = true;
+    tellSteam("正在读取 Steam 账号…");
+    steamAccount.replaceChildren(new Option("选择 Steam 账号", ""));
+    updateSteamActions();
+    steamControls.hidden = true;
     try {
-      const response = await fetch(steamButton.dataset.url, {
-        method: "POST", body: new URLSearchParams({ token: steamButton.dataset.token }),
-      });
-      if (!response.ok) throw new Error();
-      const data = await response.json();
-      steamStatus.dataset.error = String(Boolean(data.error));
-      if (data.error) {
-        steamStatus.textContent = data.error;
-        return;
-      }
-      for (const name of data.names) {
-        const item = document.createElement("li");
-        item.textContent = name;
-        steamList.append(item);
-      }
-      steamList.hidden = !data.names.length;
-      steamStatus.textContent = data.names.length ? `找到 ${data.names.length} 个昵称` : "登录列表里没有可显示的昵称";
-    } catch {
-      steamStatus.dataset.error = "true";
-      steamStatus.textContent = "读取失败，请刷新页面后重试。";
+      const result = await callLocal("steam", "read");
+      for (const entry of result.accounts) steamAccount.add(new Option(entry.name, entry.key));
+      steamControls.hidden = !result.accounts.length;
+      tellSteam(result.accounts.length ? `找到 ${result.accounts.length} 个本机 Steam 账号` : "没找到本机 Steam 账号");
+    } catch (error) {
+      tellSteam(error.message, true);
     } finally {
       steamButton.disabled = false;
     }

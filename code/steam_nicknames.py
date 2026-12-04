@@ -15,10 +15,11 @@ LOCATIONS = (
 )
 
 
-def _nicknames(text):
+def _accounts(text):
     depth = 0
     key = None
-    names = {}
+    accounts = {}
+    account = None
     position = 0
     for match in TOKEN.finditer(text):
         if match.start() != position:
@@ -30,6 +31,8 @@ def _nicknames(text):
         if part == "{":
             if depth > 1 or key is None or (depth == 0 and key != "users"):
                 raise ValueError("无法识别 Steam 昵称文件")
+            if depth == 1:
+                account = key
             depth += 1
             key = None
         elif part == "}":
@@ -43,16 +46,18 @@ def _nicknames(text):
                 raise ValueError("无法识别 Steam 昵称文件")
             if key == "personaname":
                 name = re.sub(r'\\(["\\])', r'\1', part[1:-1]).strip()
-                if name:
-                    names[name] = None
+                if name and account and re.fullmatch(r"[0-9]{17}", account):
+                    number = int(account) - 76561197960265728
+                    if 0 < number <= 0xffffffff:
+                        accounts[str(number)] = name
             key = None
     if position != len(text) or depth != 0 or key is not None:
         raise ValueError("无法识别 Steam 昵称文件")
-    return list(names)
+    return accounts
 
 
-def read():
-    """按当前用户、系统安装路径的顺序查找。只返回昵称，缺文件时返回 None。"""
+def login_list():
+    """查找同一份 Steam 安装的目录和本机账号列表。"""
     for root, value, view in LOCATIONS:
         try:
             with winreg.OpenKey(root, r"Software\Valve\Steam", 0, winreg.KEY_READ | view) as key:
@@ -69,5 +74,11 @@ def read():
             continue
         if len(raw) > MAX_BYTES:
             raise ValueError("Steam 昵称文件太大")
-        return _nicknames(raw.decode("utf-8-sig"))
-    return None
+        return Path(folder), _accounts(raw.decode("utf-8-sig"))
+    return None, {}
+
+
+def read():
+    """只返回昵称，缺文件时返回 None。"""
+    folder, accounts = login_list()
+    return list(dict.fromkeys(accounts.values())) if folder else None

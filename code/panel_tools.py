@@ -12,15 +12,22 @@
 """
 
 import json
+import threading
 
-from flask import Blueprint, jsonify, render_template, request, url_for
+from flask import Blueprint, current_app, jsonify, render_template, request, url_for
+from itsdangerous import BadData, URLSafeTimedSerializer
 
 import account
+import apex_config_edit
 import community
 import launch_options
 import steam_nicknames
+import steam_apex_options
+from apex_config_files import ConfigError, revision, write_changes
+from paths import LOCAL_DIR
 
 bp = Blueprint("tools", __name__)
+_config_lock = threading.Lock()
 # 工具页的卡片：(页面, 名字, 一句话, 图标)。图标是 24×24 的线条画（和侧边栏一样 stroke 2），写在 tools.html 的 tool_icons 里
 TOOLS = (
     ("tools.launch", "启动项", "点选想要的 Apex 启动项，拼成一行，一键复制到 Steam 或 EA App；也能抄别的玩家分享的方案", "launch"),
@@ -36,7 +43,64 @@ def page():
 
 @bp.route("/tools/apex-settings")
 def apex_settings():
-    return render_template("tools_apex_settings.html")
+    return render_template("tools_apex_settings.html", applied_fields=apex_config_edit.SUPPORTED)
+
+
+@bp.post("/tools/apex-settings/local/<scope>/<action>")
+def local_config(scope, action):
+    if scope not in ("game", "steam") or action not in ("read", "preview", "apply"):
+        return _private_json({"error": "未知操作"}, 404)
+    secret = current_app.config["TOKEN"]
+    signer = URLSafeTimedSerializer(secret, salt="apex-local-settings-v1")
+    steam = scope == "steam"
+    try:
+        with _config_lock:
+            selected = request.form.get("account", "") if steam else ""
+            if action == "apply":
+                grant = signer.loads(request.form.get("preview", ""), max_age=300)
+                if grant["scope"] != scope:
+                    raise ConfigError("请重新预览改动")
+                selected = grant["account"]
+            if steam and action == "read" and not selected:
+                _, accounts = steam_apex_options.accounts(secret)
+                return _private_json({"accounts": [{"key": key, "name": info[1]} for key, info in accounts.items()]})
+            config = steam_apex_options.LaunchOptions(selected, secret) if steam else apex_config_edit.GameConfig()
+            current = {"launch": config.current} if steam else config.current()
+            rev = revision([config.file] if steam else config.files.values())
+            if action == "read":
+                return _private_json(current)
+            if action == "preview":
+                payload = request.form.get("changes", "")
+                if len(payload) > 12000:
+                    raise ConfigError("要应用的内容过长")
+                requested = json.loads(payload)
+            else:
+                if grant["revision"] != rev:
+                    raise ConfigError("原配置已改变，请重新预览")
+                requested = grant["requested"]
+            if not isinstance(requested, dict):
+                raise ConfigError("要应用的设置格式有误")
+            preview, changes = config.prepare(requested.get("launch")) if steam else config.prepare(requested)
+            if action == "preview":
+                return _private_json({"changes": preview, "accountName": config.name if steam else "", "preview": signer.dumps({
+                    "scope": scope, "account": selected, "requested": requested, "revision": rev}) if changes else ""})
+            if not changes:
+                raise ConfigError("没有需要应用的改动")
+            backup = write_changes(changes, LOCAL_DIR / "apex-config-backups" / scope,
+                                   lambda: apex_config_edit.require_closed(steam=steam))
+            return _private_json({"backup": backup})
+    except BadData:
+        return _private_json({"error": "预览已过期，请重新预览"}, 400)
+    except ConfigError as error:
+        return _private_json({"error": str(error)}, 400)
+    except (OSError, ValueError):
+        return _private_json({"error": "无法读取配置，请检查文件是否可访问"}, 400)
+
+
+def _private_json(value, status=200):
+    response = jsonify(value)
+    response.headers["Cache-Control"] = "no-store"
+    return response, status
 
 
 @bp.post("/tools/apex-settings/steam-nicknames")
@@ -47,9 +111,7 @@ def steam_names():
         result = {"error": "暂时无法读取本机 Steam 昵称"}
     else:
         result = {"error": "没找到本机 Steam 的登录列表"} if names is None else {"names": names}
-    response = jsonify(result)
-    response.headers["Cache-Control"] = "no-store"
-    return response
+    return _private_json(result)
 
 
 @bp.route("/tools/apex-help")

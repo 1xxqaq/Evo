@@ -13,8 +13,10 @@
 运行：python tests/test_panel_tools.py
 """
 
+import json
 import re
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 from fake_game import report  # 要在项目代码之前导入（设置临时数据文件夹）
@@ -23,6 +25,9 @@ import launch_options
 import panel_app
 import panel_tools
 import steam_nicknames
+import game_aspect
+from apex_config_files import ConfigFile, write_changes
+from apex_config_edit import ConfigError
 import storage
 import telemetry
 
@@ -69,12 +74,14 @@ def checks():
             and response.headers["Cache-Control"] == "no-store")
     source = r'''"users"
     {
-        "76500000000000001" { "AccountName" "private" "PersonaName" "中文 \"昵称\"" }
-        "76500000000000002" { "PersonaName" "中文 \"昵称\"" }
-        "76500000000000003" { "PersonaName" "另一位" }
+        "76561197960265729" { "AccountName" "private" "PersonaName" "中文 \"昵称\"" }
+        "76561197960265730" { "PersonaName" "中文 \"昵称\"" }
+        "76561197960265731" { "PersonaName" "另一位" }
     }'''
-    out["Steam 登录列表：保留昵称和引号，重复昵称只显示一次"] = (
-        steam_nicknames._nicknames(source) == ['中文 "昵称"', "另一位"])
+    out["Steam 登录列表：保留昵称和引号，同名账号可分别选择"] = (
+        steam_nicknames._accounts(source) == {"1": '中文 "昵称"', "2": '中文 "昵称"', "3": "另一位"})
+    with TemporaryDirectory() as directory:
+        out.update(local_config_checks(client, Path(directory)))
 
     page = client.get("/tools/launch-options")
     html = page.get_data(as_text=True)
@@ -131,6 +138,86 @@ def checks():
     css = (ROOT / "panel" / "static" / "style.css").read_text(encoding="utf-8")
     out["样式：要填数字的输入框没选上时藏起来（.lo-fields[hidden] 不被 display: flex 盖掉）"] = re.search(
         r"\.lo-fields\[hidden\]\s*\{\s*display:\s*none", css) is not None
+    return out
+
+
+def local_config_checks(client, root):
+    out = {}
+    video = root / "local" / "videoconfig.txt"
+    profile = root / "profile" / "profile.cfg"
+    settings = video.with_name("settings.cfg")
+    steam = root / "Steam" / "userdata" / "123" / "config" / "localconfig.vdf"
+    for file in (video, profile, steam):
+        file.parent.mkdir(parents=True)
+    video.write_bytes('"VideoConfig"\r\n{\r\n\t"setting.configversion" "10"\r\n\t"setting.sound_volume" "0.50"\r\n}\x00'.encode("utf-16"))
+    profile.write_bytes(b'reticle_color ""\r\n')
+    settings.write_bytes(b'bind_US_standard "MOUSE2" "+toggle_zoom" 0\r\nmouse_sensitivity "2"\r\nuntouched "yes"\r\n')
+    steam.write_bytes(b'"UserLocalConfigStore" { "Software" { "Valve" { "Steam" { "apps" { "42" { "LaunchOptions" "other" } } } } } }')
+    token = panel_app.app.config["TOKEN"]
+
+    def post(scope, action, **data):
+        return client.post(f"/tools/apex-settings/local/{scope}/{action}", data={"token": token, **data})
+
+    backup_root = root / "backups"
+    with (patch.object(game_aspect, "VIDEO_CONFIG", video), patch.object(panel_tools, "LOCAL_DIR", backup_root),
+          patch.object(steam_nicknames, "login_list", return_value=(root / "Steam", {"123": "测试昵称"})),
+          patch("game_detect.process_names", return_value={"explorer.exe"}) as processes):
+        out["本机配置：读到音量和灵敏度"] = post("game", "read").json["values"] == {
+            "masterVolume": 50, "mouseSens": 2, "mouseAim": "切换"}
+        requested = json.dumps({"mouseSens": 1.25, "masterVolume": 60, "reticle": "#ff1000", "mouseAim": "按住"})
+        preview = post("game", "preview", changes=requested).json
+        original = {path.name: path.read_bytes() for path in (video, profile, settings)}
+        out["本机配置：预览给出差异，执行需要有效预览"] = (
+            len(preview["changes"]) == 4 and post("game", "apply", preview="invalid").status_code == 400
+            and not backup_root.exists())
+        processes.return_value = {"r5apex.exe"}
+        out["本机配置：游戏运行时禁止写入"] = post("game", "apply", preview=preview["preview"]).status_code == 400
+        processes.return_value = {"explorer.exe"}
+        settings.write_bytes(original[settings.name] + b'changed "1"\r\n')
+        out["本机配置：预览后文件有变化时拒绝应用"] = post("game", "apply", preview=preview["preview"]).status_code == 400
+        settings.write_bytes(original[settings.name])
+        applied = post("game", "apply", preview=preview["preview"])
+        updated = post("game", "read").json
+        out["本机配置：应用后读回一致，保留未知项、编码和尾部 NUL，原件已备份"] = (
+            applied.status_code == 200 and updated["values"] == {"masterVolume": 60, "mouseSens": 1.25, "mouseAim": "按住"}
+            and updated["colors"] == {"reticle": "#ff1000"} and b'untouched "yes"\r\n' in settings.read_bytes()
+            and video.read_bytes() == original[video.name].replace('"0.50"'.encode("utf-16-le"), '"0.6"'.encode("utf-16-le"))
+            and all((Path(applied.json["backup"]) / name).read_bytes() == raw for name, raw in original.items()))
+        out["本机配置：拒绝未知字段和非法数值"] = all(
+            post("game", "preview", changes=json.dumps(changes)).status_code == 400
+            for changes in ({"arbitrary": 1}, {"mouseSens": 100}, {"mouseSens": True}))
+
+        selection = post("steam", "read").json["accounts"][0]
+        selected = selection["key"]
+        old_steam = steam.read_bytes()
+        line = r'-novid +custom "two  spaces" C:\test'
+        preview = post("steam", "preview", account=selected, changes=json.dumps({"launch": line})).json
+        processes.return_value = {"steam.exe"}
+        blocked = post("steam", "apply", preview=preview["preview"])
+        processes.return_value = {"explorer.exe"}
+        applied = post("steam", "apply", preview=preview["preview"])
+        out["Steam 启动项：按选中账号修改 Apex，保留其他游戏并备份原件"] = (
+            set(selection) == {"key", "name"} and selected != "123" and selection["name"] == "测试昵称"
+            and blocked.status_code == 400 and applied.status_code == 200
+            and post("steam", "read", account=selected).json == {"launch": line}
+            and b'"42" { "LaunchOptions" "other" }' in steam.read_bytes()
+            and (Path(applied.json["backup"]) / steam.name).read_bytes() == old_steam)
+
+    originals = [ConfigFile.read(path) for path in (video, settings)]
+    from apex_config_files import _atomic
+
+    def fail_second(path, raw):
+        if path == settings:
+            raise OSError("test")
+        _atomic(path, raw)
+
+    with patch("apex_config_files._atomic", side_effect=fail_second):
+        try:
+            write_changes([(item, b"new") for item in originals], backup_root / "rollback", lambda: None)
+        except ConfigError:
+            out["本机配置：第二个文件写入失败时恢复第一个文件"] = all(item.path.read_bytes() == item.raw for item in originals)
+        else:
+            out["本机配置：第二个文件写入失败时恢复第一个文件"] = False
     return out
 
 

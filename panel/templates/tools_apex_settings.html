@@ -8,7 +8,9 @@
 <h1 class="tools-h1">游戏设置方案</h1>
 
 <div class="apex-tool-bar" id="apex-plan-actions">
-  <button class="btn btn-primary" type="button" data-action="save">保存当前方案</button>
+  <button class="btn" type="button" id="apex-config-read">读取当前设置</button>
+  <button class="btn btn-primary" type="button" id="apex-config-apply">应用到游戏</button>
+  <button class="btn" type="button" data-action="save">保存当前方案</button>
   <button class="btn" type="button" data-action="import" title="选择或拖入 Evo 方案和 MXTools 配置快照">导入 JSON</button>
   <button class="btn" type="button" data-action="export">导出 JSON</button>
   <button class="btn" type="button" data-action="copy">复制设置清单</button>
@@ -16,7 +18,8 @@
   <p class="apex-tool-status" id="apex-plan-status" role="status"></p>
 </div>
 
-<form id="apex-plan" class="apex-tool-columns">
+<form id="apex-plan" class="apex-tool-columns" data-config-url="{{ url_for('tools.local_config', scope='scope', action='action') }}"
+      data-token="{{ token }}" data-applied-fields='{{ applied_fields | tojson }}'>
   <section class="card apex-tool-section" aria-labelledby="apex-plan-heading">
     <h2 id="apex-plan-heading">方案与历史</h2>
     <div class="apex-tool-fields">
@@ -37,15 +40,6 @@
       <button type="button" class="btn" data-action="delete" disabled>删除</button>
       <button type="button" class="btn" data-action="clear">清空当前表单</button>
     </div>
-  </section>
-
-  <section class="card apex-tool-section apex-tool-full" aria-labelledby="apex-steam-title">
-    <h2 id="apex-steam-title">本机 Steam 昵称</h2>
-    <div class="apex-tool-bar">
-      <button class="btn" id="apex-steam-read" type="button" aria-haspopup="dialog" aria-controls="apex-steam-dialog" data-url="{{ url_for('tools.steam_names') }}" data-token="{{ token }}">读取 Steam 昵称</button>
-      <p class="apex-tool-status" id="apex-steam-status" role="status"></p>
-    </div>
-    <ul id="apex-steam-names" class="apex-steam-names" hidden></ul>
   </section>
 
   <section class="card apex-tool-section">
@@ -77,15 +71,27 @@
     <div class="apex-tool-fields" data-apex-fields="controls"></div>
   </section>
 
-  <section class="card apex-tool-section apex-tool-full">
-    <h2>键位和启动项</h2>
-    <label class="apex-tool-field">键位备注<textarea name="bindings" maxlength="2000" rows="3"></textarea></label>
+  <section class="card apex-tool-section apex-tool-full" aria-labelledby="apex-steam-title">
+    <h2 id="apex-steam-title">启动项</h2>
+    <div class="apex-tool-bar">
+      <button class="btn" id="apex-steam-read" type="button" aria-haspopup="dialog" aria-controls="apex-steam-dialog">读取 Steam 账号</button>
+      <p class="apex-tool-status" id="apex-steam-status" role="status"></p>
+    </div>
+    <div id="apex-steam-controls" class="apex-tool-bar" hidden>
+      <label class="apex-tool-field">Steam 账号<select id="apex-steam-account"></select></label>
+      <button class="btn" type="button" id="apex-steam-load" disabled>读取启动项</button>
+      <button class="btn" type="button" id="apex-steam-apply" disabled>应用启动项到 Steam</button>
+    </div>
     <label class="apex-tool-field">启动项<textarea name="launch" maxlength="2000" rows="2" spellcheck="false"></textarea></label>
     <div class="apex-tool-bar">
       <button type="button" class="btn" id="apex-plan-load-launch">取「启动项」当前内容</button>
       <a class="text-link" href="{{ url_for('tools.launch') }}">打开启动项</a>
       <p class="apex-tool-status" id="apex-plan-launch-status" role="status"></p>
     </div>
+  </section>
+
+  <section class="card apex-tool-section apex-tool-full">
+    <label class="apex-tool-field">键位备注（仅方案）<textarea name="bindings" maxlength="2000" rows="3"></textarea></label>
   </section>
 
   <section class="card apex-tool-section apex-tool-full" aria-labelledby="apex-plan-summary">
@@ -96,11 +102,23 @@
 
 <dialog class="dialog" id="apex-steam-dialog" aria-labelledby="apex-steam-dialog-title" aria-describedby="apex-steam-dialog-desc">
   <form method="dialog">
-    <h2 id="apex-steam-dialog-title">允许 Evo 读取本机 Steam 昵称吗？</h2>
-    <p class="dialog-desc" id="apex-steam-dialog-desc">Evo 只从 Steam 的本机登录列表提取公开昵称，显示在当前页面。昵称不会保存或上传。</p>
+    <h2 id="apex-steam-dialog-title">允许 Evo 读取本机 Steam 账号列表吗？</h2>
+    <p class="dialog-desc" id="apex-steam-dialog-desc">Evo 会列出本机 Steam 昵称供你选择。选中后可读取该账号的 Apex 启动项。昵称不会保存或上传。</p>
     <div class="dialog-actions">
       <button class="btn" type="submit" value="cancel" autofocus>取消</button>
       <button class="btn btn-primary" type="submit" value="allow">允许读取</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog class="dialog" id="apex-config-dialog" aria-labelledby="apex-config-dialog-title" aria-describedby="apex-config-dialog-desc">
+  <form method="dialog">
+    <h2 id="apex-config-dialog-title"></h2>
+    <p class="dialog-desc" id="apex-config-dialog-desc"></p>
+    <ul class="apex-config-diff" id="apex-config-diff"></ul>
+    <div class="dialog-actions">
+      <button class="btn" type="submit" value="cancel" autofocus>取消</button>
+      <button class="btn btn-primary" type="submit" value="allow" id="apex-config-confirm">确认应用</button>
     </div>
   </form>
 </dialog>
