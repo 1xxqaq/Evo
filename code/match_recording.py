@@ -25,6 +25,12 @@
 - 停：这一局结束（结算画面、回到大厅、停止记录）以后再录 tail_seconds 秒，拼 MP4 在后台线程里做，不耽误读结算画面
 - 录制模式"只录高光"（highlights.py，2026-11-21）：照样录整局；击杀、助攻读完（没有要读的就是 MP4 拼好）以后在后台
   切出高光、删掉整局（一个勾了的事件都没有也删，2026-12-01 用户改的；切不成：整局留着）。和画质一样，每局开录时读设置
+- 录哪些模式（设置页的四个勾：排位 / 匹配 / 外卡 / 其他，recorder.wanted_modes；2026-12-04 用户要的，比如只录排位；
+  没设过 = 全录）。这一局是什么模式看 _match_mode：开局横幅读到的（PostMatch.info，live_collect 给的 mode）、右上角的
+  外卡圆标；看到了开局横幅、横幅过去了还没读出来的（混战等别的玩法）算"其他"；没看到开局横幅（Evo 中途才打开）的
+  不知道是什么模式，照样录（用户定的：宁可多录一局，也不漏掉想要的）。开录时已经知道是没勾的模式就不开录；
+  录的途中才认出来（选传奇时开录：开录那一张横幅还没读；中途打开的看到外卡圆标）就停下、删掉录了的这一段。
+  认出是勾了的模式以后就不再看（免得下一局的横幅算到这一局头上）。和画质一样，每局开录时读设置
 - 设置里录不了（找不到 ffmpeg、没有硬件编码器、抓不到画面）：日志里说一次，每局开始时再试
 - 录制策略"OBS"（obs_control.py，2026-11-29）：用玩家自己的 OBS 录（obs_control.ObsRecording，用法和内置 OBS 的
   一样，事件照样记）。记录程序一开始（看到 Apex 启动）OBS 没开着就帮玩家打开（缩在托盘里），开局时就准备好了
@@ -45,6 +51,7 @@ import numpy as np
 import app_settings
 import game_detect
 import highlights
+import modes
 import obs_control
 import obs_engine
 import process_info
@@ -147,15 +154,17 @@ def apex_pid():
 class MatchRecorder:
     """settings()：读设置（字典）；clock：time.monotonic（测试换）；
     obs_factory：录制策略是 OBS 时建 obs_control.ObsRecording；obs：找 OBS、看开没开、打开它（obs_control，测试换成假的）；
-    factory：录制策略"Evo"时建的（内置 OBS 录：obs_engine.EmbeddedRecording）；engine：探编码器、收拾上次没录完的（obs_engine）。"""
+    factory：录制策略"Evo"时建的（内置 OBS 录：obs_engine.EmbeddedRecording）；engine：探编码器、收拾上次没录完的（obs_engine）；
+    mode()：开局横幅读到的这一局的模式（PostMatch.info 的 mode，没读到是 None；不给 = 不知道，见 _match_mode）。"""
 
     def __init__(self, log, settings=app_settings.load, data_dir=DATA_DIR, factory=obs_engine.EmbeddedRecording,
                  clock=time.monotonic, find_pid=apex_pid, obs_factory=obs_control.ObsRecording, obs=obs_control,
-                 engine=obs_engine):
+                 engine=obs_engine, mode=None):
         self.log, self.settings, self.data_dir = log, settings, Path(data_dir)
         self.factory, self.clock, self.find_pid = factory, clock, find_pid
         self.obs_factory, self.obs = obs_factory, obs
         self.engine = engine
+        self.mode = mode
         self.rec = None
         self.rules = None
         self.covered = None  # 已经录过（或正在录）的那一局：InMatchWatcher.started，或开局画面的 "start"
@@ -175,6 +184,9 @@ class MatchRecorder:
         self.banner_at = None  # 录制起点是"跳伞时"：这一局看到开局画面的时刻（等认出左下角再开录，到时候没认出就兜底开录）
         self.fallback = False  # 这一次开录是兜底的（开局画面以后很久没认出左下角）
         self.warm_at = None  # 内置 OBS：到这个时刻（或第一次认出大厅）在后台先探编码器（_warm_up）；None = 不用探了
+        self.wanted = set(modes.MODES)  # 这一局开录时设置里勾了哪些模式（recorder.wanted_modes）
+        self.mode_ok = False  # 正在录的这一局已经认出是勾了的模式（不再看模式）
+        self.mode_said = False  # 这一局"没勾这种模式、不录"已经在日志里说过了（看到新的开局画面、回到大厅时清掉）
         self._load_pending()
         settings = self.settings()
         if settings.get(SETTING, False) and obs_control.strategy(settings) == "obs":
@@ -194,11 +206,16 @@ class MatchRecorder:
                 self._finish()
             else:
                 self.genuine = self.genuine or in_match.saw_start or screen in END_SCREENS
+        if self.rec is not None and not self.mode_ok and self.stop_at is None:
+            if self._check_mode(in_match) is False:  # 录的途中才认出是没勾的模式：停下、删掉
+                return
         if self.rec is None:
+            if screen == "lobby":
+                self.mode_said = False
             if self.pending and screen == "lobby":  # 回到大厅：读上一局存下的击杀那一行（每截一张读一会儿）
                 self._read_for(self.rules["kills"].get("read_seconds", 0.3))
             if self._new_match(screen, in_match):
-                self._start(in_match)
+                self._start(in_match, screen)
             return
         self._follow(screen, in_match, frame)
         if frame is not None and screen is None:
@@ -249,6 +266,8 @@ class MatchRecorder:
             self.covered, self.banner_at = None, None
         if screen == "match_start":
             fresh = self.covered is not BANNER and (in_match.started is None or in_match.started != self.covered)
+            if fresh:
+                self.mode_said = False  # 新的一局
             if fresh and recorder.start_point(self.settings()) == "drop":
                 # 跳伞时才开录：记下这一局的开局画面（covered 记成 BANNER，横幅还在屏幕上的那几秒不再看设置），
                 # 等认出左下角你的传奇（下面最后一行），或者到时候兜底
@@ -264,6 +283,41 @@ class MatchRecorder:
     def _fallback_seconds(self):
         self.rules = self.rules or recorder.load_rules()
         return float(self.rules.get("drop_fallback_seconds", 120))
+
+    def _match_mode(self, in_match):
+        """这一局是什么模式（modes 里的值），不知道返回 None：
+        1. 开局横幅读到的（self.mode：排位、匹配、外卡）
+        2. 右上角的模式圆标（外卡；InMatchWatcher 连着认出几次才算）
+        3. 看到了开局横幅、已经认出左下角你的传奇（横幅早过去了）还是没读出来：横幅上不是这几种（混战等别的玩法），
+           算"其他"（2026-12-04 用户定的）。没给 self.mode（不知道横幅读到什么）时不这样算
+        没看到开局横幅（Evo 中途才打开）、也没有圆标：不知道（照样录）。"""
+        found = self.mode() if self.mode is not None else None
+        if found is None and getattr(in_match, "badge_votes", 0) >= getattr(in_match, "VOTES", float("inf")):
+            found = in_match.badge_mode
+        if found is None and self.mode is not None and in_match.saw_start and in_match.started is not None:
+            found = modes.OTHER
+        return found
+
+    def _check_mode(self, in_match):
+        """录哪些模式（开录时、录的途中调用）：认出是勾了的模式 → True（这一局不再看）；认出是没勾的 → False
+        （正在录的停下、删掉录了的这一段；日志里每局说一次）；还不知道 → None（照样录）。"""
+        found = self._match_mode(in_match)
+        if found is None:
+            return None
+        if modes.group(found) in self.wanted:
+            self.mode_ok = True
+            return True
+        if not self.mode_said:
+            self.mode_said = True
+            done = "停下、删掉录了的这一段" if self.rec is not None else "不录"
+            self.log(f"录像：这一局是{modes.label(found)}，设置里没勾这种模式，{done}")
+        if self.rec is not None:
+            # covered 不动：这一局不再开录（开局画面上开录的，covered 还是 BANNER：认出左下角时 _start 再看一次，照样不录）
+            rec, self.rec = self.rec, None
+            self.kp_snips, self.kp_last = [], {}
+            self.legend_name, self.stop_at = None, None
+            self._background(rec.abort, "录像删掉没勾的模式")
+        return False
 
     def _warm_up(self, screen, tick):
         """内置 OBS：在后台先探编码器（约 1–6 秒），开局时就不用等。等第一次认出大厅、或开始记录 WARM_UP_SECONDS 秒以后才探，
@@ -298,13 +352,19 @@ class MatchRecorder:
             self._say_once(f"录像：打不开 OBS（{exe}）")
         return None
 
-    def _start(self, in_match):
+    def _start(self, in_match, screen=None):
         settings = self.settings()
         self.warm_at = None  # 开录时内置 OBS 自己会探编码器，后台不用再先探
         fallback, self.fallback, self.banner_at = self.fallback, False, None
         # 这一局试过了：开局画面时还不知道是哪一局（BANNER），看到自己的界面以后在 _follow 里换成 InMatchWatcher.started
         self.covered = BANNER if in_match.started is None else in_match.started
         if not settings.get(SETTING, False):
+            return
+        self.wanted = recorder.wanted_modes(settings)
+        self.mode_ok = False
+        # 录哪些模式：已经认出是没勾的就不开录。在开局画面上开录（选传奇时）的那一张不看：横幅还没读（下一张才读），
+        # 手上的可能还是上一局的模式；开录以后每张再看（update → _check_mode）
+        if screen != "match_start" and self._check_mode(in_match) is False:
             return
         self.rules = self.rules or recorder.load_rules()
         ffmpeg = recorder.find_ffmpeg(settings.get("recording_ffmpeg"), self.data_dir)

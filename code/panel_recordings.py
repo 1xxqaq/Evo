@@ -119,6 +119,8 @@ LIMIT_RANGE = (1, 10000)  # 硬盘上限能填多少（GB）
 START_NAMES = {"drop": "跳伞时", "select": "选传奇时"}  # 从哪里开始录（2026-12-01 用户要的，默认跳伞时；recorder.START_POINTS）
 START_DESCS = {"drop": "认出左下角你的传奇时开始录，不录选传奇那一段；认不出时，开局 2 分钟后照样开始录",
                "select": "看到开局画面就开始录，选传奇那一段也录进去"}
+# 录哪些模式（2026-12-04 用户要的）下面那一行：Evo 中途才打开、没看到开局画面的局认不出模式，照样录（用户定的）
+MODES_DESC = "只录勾上的模式；Evo 在对局中途才打开、没看到开局画面的局照样录"
 MODE_NAMES = {"full": "整局录像", "highlights": "只录高光"}  # 录制模式（2026-11-21 用户定的，默认整局）
 STRATEGY_NAMES = {"evo": "Evo", "obs": "OBS"}  # 录制策略（2026-11-29 用户定的）：Evo 自己录 / 用玩家自己的 OBS 录
 HIGHLIGHT_NAMES = {"knocked": "自己倒地"}  # 设置页"高光包括"里和事件名不一样的（倒地 → 自己倒地，免得以为是击倒对手）
@@ -764,6 +766,9 @@ def settings_view():
         "strategy": strategy, "strategies": [{"value": k, "name": STRATEGY_NAMES.get(k, k)} for k in obs_control.STRATEGIES],
         "start": recorder.start_point(settings), "start_desc": START_DESCS[recorder.start_point(settings)],
         "starts": [{"value": k, "name": START_NAMES.get(k, k)} for k in recorder.START_POINTS],
+        # 录哪些模式（2026-12-04）：四个勾（名字和战绩页的模式一样，modes.LABELS）
+        "game_modes": [{"value": k, "name": modes.LABELS[k], "on": k in recorder.wanted_modes(settings)} for k in modes.MODES],
+        "modes_desc": MODES_DESC,
         "obs": obs_control.describe(obs_conf, settings=settings) if strategy == "obs" else None,
         "obs_read": obs_conf is not None,
         "encoder": f"{family_name(encoder)} 显卡" if encoder else None,
@@ -915,6 +920,20 @@ def save_start():
         return _done("start", "没保存：选项不对，刷新一下页面再试", error=True)
     app_settings.set_value(recorder.START_KEY, value)
     return _done("start", "已保存，从下一局开始生效", reload=True)
+
+
+@bp.post("/settings/recording/modes")
+def save_modes():
+    """录哪些模式：排位 / 匹配 / 外卡 / 其他四个勾（2026-12-04 用户要的，比如只录排位），默认全勾。改了就存，从下一局开始生效。
+    全勾上时不记（和没设过一样：以后加了新模式也录）；一个都不勾存不上（要不录就关掉录像），页面重新打开、勾回存着的。"""
+    picked = request.form.getlist("modes")
+    if any(m not in modes.MODES for m in picked):
+        return _done("modes", "没保存：选项不对，刷新一下页面再试", error=True)
+    if not picked:
+        return _done("modes", "没保存：至少要勾一种模式", error=True, reload=True)
+    chosen = [m for m in modes.MODES if m in picked]  # 按页面上的顺序存
+    app_settings.set_value(recorder.MODES_KEY, None if len(chosen) == len(modes.MODES) else chosen)
+    return _done("modes", "已保存，从下一局开始生效")
 
 
 @bp.post("/settings/recording/obs/read")

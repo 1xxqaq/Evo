@@ -2289,6 +2289,8 @@ button.watch-mate:focus-visible { outline: 2px solid var(--p3-bg); outline-offse
   background: color-mix(in srgb, var(--ev) 10%, var(--card)); }
 .rec-hl-chip:has(input:focus-visible) { outline: 2px solid var(--p3-bg); outline-offset: 2px; }
 [data-theme="light"] .rec-hl-chip, [data-theme="light"] .rec-hl-row { --ev-ink: color-mix(in srgb, var(--ev) 72%, #000); }
+/* 录哪些模式（2026-12-04）：和"高光包括"一样的复选框，没有事件的颜色，勾上的用主色 */
+.rec-mode-chip { --ev: var(--p3-bg); }
 .rec-hl-lang { margin: 10px 0 0; }
 .rec-hl-lang a { color: var(--info-text); }
 .rec-hl-more { border-top: 1px solid var(--row-border); padding: 12px 0; }
