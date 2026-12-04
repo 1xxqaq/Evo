@@ -318,7 +318,14 @@ class MatchRecorder:
             rec, self.rec = self.rec, None
             self.kp_snips, self.kp_last = [], {}
             self.legend_name, self.stop_at = None, None
-            self._background(rec.abort, "录像删掉没勾的模式")
+
+            def drop():  # 和靶场那段一样：abort 完要清掉"自动录制中"的登记，不然手动录制一直被拦住
+                try:
+                    rec.abort()
+                finally:
+                    manual_recording.clear_active("auto", self.data_dir)
+
+            self._background(drop, "录像删掉没勾的模式")
         return False
 
     def _warm_up(self, screen, tick):
@@ -383,6 +390,9 @@ class MatchRecorder:
             rec = self.obs_factory(ffmpeg, options_from(settings), out_dir, log=self.log, rules=self.rules, settings=settings)
         else:  # 录制策略"Evo"：内置 OBS 录
             rec = self.factory(ffmpeg, options_from(settings), out_dir, log=self.log, rules=self.rules)
+        if manual_recording.busy_by("manual", self.data_dir):  # 检查完到这里之间手动录制抢先开了：别开第二路
+            self.log("录像：手动录制刚开始，这一局不重复自动开录")
+            return
         cutoff = time.time()  # 这以后还在写的是这一局：收拾上次没录完的时候不动它
         try:
             rec.start(self.find_pid())
@@ -507,7 +517,14 @@ class MatchRecorder:
         if job["keep_only"] is not None:  # 只录高光：击杀、助攻都标上了，现在剪（几秒，放后台）
             self._background(lambda: self._keep_only(job), "录像剪高光")
         elif job.get("keep_rules") is not None:  # 整局按条件保留：击杀、助攻读完以后看留不留
-            self._background(lambda: self._prune_unmatched(job), "录像按条件清理")
+            # 读一块出错时值是 {}（不是 0）：条件里有击杀 / 助攻就判断不了，整局留着（原则 4：读不出来不当作 0，
+            # 更不能因此把整局删掉）
+            unsure = (any(not value for _, value in job["values"])
+                      and {"kill", "assist"} & set(job["keep_rules"].get("events") or ()))
+            if unsure:
+                self.log("录像：这一局有几次击杀 / 助攻没读出来，保留条件判断不了，整局留着")
+            else:
+                self._background(lambda: self._prune_unmatched(job), "录像按条件清理")
 
     # ---------- 停止记录时没读完的：存到硬盘上，下次接着读 ----------
 

@@ -1380,6 +1380,52 @@ def keep_filter_checks(tmp):
     out["接进记录程序：整局按条件保留时，落地成盒拼好即删、1 杀不够门槛读完击杀后删、达到 2 杀保留整局"] = (
         not hot_drop.exists() and not one_kill.exists() and two_kills.exists())
 
+    # 读一块出错（read_kp 抛异常）不能当作 0 杀：属于"读不出来"，整局留着（原则 4）
+    def run_unreadable():
+        orig_read = im_hud_read = None
+        FakeRecording.made, FakeRecording.fail = [], None
+        m = match_recording.MatchRecorder(logs.append, settings=lambda: dict(settings), data_dir=tmp / "keep-mr",
+                                          factory=FakeRecording, clock=lambda: clock[0], find_pid=lambda: 1, engine=QUIET_ENGINE)
+        im = FakeInMatch()
+        cells = {0: np.zeros((28, 26), np.uint8), 1: np.full((28, 26), 255, np.uint8)}
+        current = [None]
+        im.hud.kp_snip = lambda frame: current[0]
+        im.hud.kp_cells = lambda snip: {"kills": cells[snip[0]], "assists": None}
+
+        def boom(snip):
+            raise RuntimeError("识别引擎出错")
+        im.hud.read_kp = boom
+        im.hud.knock, im.hud.cfg = (lambda frame: None), {}
+        clock[0] += 0.3
+        im.saw_start = True
+        m.update("match_start", im)
+        im.started, im.active, im.state = 3, True, "存活"
+        rec = FakeRecording.made[-1]
+        video = tmp / "keep-mr" / f"m-boom" / "match.mp4"
+        video.parent.mkdir(parents=True, exist_ok=True)
+        video.write_bytes(b"mp4")
+        recorder.write_sidecar(video, {"first_frame": 0.0, "events": []})
+        rec.finish = lambda info: video
+        for i, k in enumerate([0, 1]):  # 有击杀变化（会截 snips），但每次读都出错
+            current[0] = (i, k)
+            im.tops = list(im.tops) + [current[0]]
+            clock[0] += 0.3
+            m.update(None, im, frame="截图")
+        im.done, im.active = True, False
+        for seconds in (0.3, 3.5):
+            clock[0] += seconds
+            m.update("summary", im)
+        for w in m.workers:
+            w.join(5)
+        for _ in range(4):
+            clock[0] += 0.3
+            m.update("lobby", im)
+        m.close()
+        return video
+
+    unreadable = run_unreadable()
+    out["读击杀出错时不当作 0 杀：判断不了保留条件，整局留着"] = unreadable.exists()
+
     return out
 
 

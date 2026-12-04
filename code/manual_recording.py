@@ -187,6 +187,12 @@ class ManualRecorder:
 
     def _run_start(self, settings):
         try:
+            if busy_by("auto", self.data_dir):  # 检查完到这里之间自动录制抢先开了：别开第二路
+                with self._lock:
+                    self._state = "idle"
+                self._log("手动录像：自动录制刚开始，这一局手动不录了")
+                self._notify()
+                return
             rules = recorder.load_rules()
             ffmpeg = self._find_ffmpeg(settings.get("recording_ffmpeg"), self.data_dir)
             out_dir = Path(settings.get("recording_dir") or self.data_dir / "recordings")

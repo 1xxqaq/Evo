@@ -7,6 +7,7 @@
 - 注册表扫描结果短时缓存（60 秒，手动点「重新识别」或传 refresh=True 时立刻刷新），保持总览页打开流畅。
 """
 
+import logging
 import os
 import re
 import subprocess
@@ -423,8 +424,9 @@ def run(action, settings=None, processes=None, timer_factory=threading.Timer):
             if not game_detect.game_running():
                 try:
                     _open_target(game["kind"], game["target"])
-                except (OSError, ValueError):
-                    pass
+                except (OSError, ValueError) as e:
+                    # 已经回了"X 秒后自动启动"：定时器里失败只能记日志（玩家随时看得到 logs\evo.log）
+                    logging.getLogger("evo").warning("一键启动：延迟启动 %s 失败（%s）", game["name"], e)
         t = timer_factory(delay, _later)
         t.daemon = True
         t.start()
