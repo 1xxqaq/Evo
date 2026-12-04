@@ -16,6 +16,7 @@
 运行：python tests/test_recorder.py
 """
 
+import os
 import json
 import math
 import re
@@ -663,6 +664,29 @@ def mode_filter_checks(tmp):
     out["没给横幅读数（mode=None）：看到横幅也不算其他，照样录"] = (
         len(FakeRecording.made) == 1 and FakeRecording.made[0].finished is not None)
     m.close()
+
+    # 没开成录像的几条路（模式不符、OBS 没在跑、开录抛异常）都要放开自动录制的占位，
+    # 不然 recording_active.json 一直写着记录进程的 pid，手动录制会被一直拦住
+    import manual_recording
+    data_dir = tmp / "mode-claim"
+    data_dir.mkdir(parents=True, exist_ok=True)
+    settings["recording_modes"] = ["ranked"]
+
+    def no_claim_left(fail=None, **kw):
+        manual_recording.clear_active("auto", data_dir)
+        FakeRecording.made, FakeRecording.fail = [], fail
+        mr = match_recording.MatchRecorder(logs.append, settings=lambda: dict({**settings, **kw}), data_dir=data_dir,
+                                           factory=FakeRecording, clock=lambda: clock[0], find_pid=lambda: 4321,
+                                           engine=QUIET_ENGINE, mode=lambda: "pubs")
+        im = FakeInMatch()
+        im.started, im.active, im.state = 30, True, "存活"
+        step(mr, None, im)
+        return not manual_recording.busy_by("auto", data_dir)
+
+    skipped = no_claim_left(recording_modes=["ranked"])  # 横幅读到匹配、没勾：模式检查就 return
+    failed = no_claim_left(fail="boom", recording_modes=["ranked", "pubs"])  # rec.start 抛 RecordingUnavailable
+    FakeRecording.fail = None
+    out["没开成录像时放开自动录制的占位：模式不符、开录失败"] = skipped and failed
     return out
 
 
@@ -1197,12 +1221,14 @@ def job_checks(ffmpeg):
     child = subprocess.Popen([sys.executable, "-c", JOB_CHILD, str(Path(recorder.__file__).parent), ffmpeg],
                              stdout=subprocess.PIPE, text=True)
     pid, ok = child.stdout.readline().split()
-    alive_before = int(pid) in process_info.snapshot()
+    alive_before = int(pid) in process_info.snapshot() and process_info.alive(int(pid))
     child.kill()
     child.wait()
     time.sleep(1.5)
     return {"作业对象：开 ffmpeg 的程序被强行结束，ffmpeg 也跟着退": ok == "True" and alive_before
-            and int(pid) not in process_info.snapshot()}
+            and int(pid) not in process_info.snapshot(),
+            "查询单个进程号还活着没：自己的进程 True、不存在的进程号 False": (
+                process_info.alive(os.getpid()) and not process_info.alive(99999999))}
 
 
 def manual_recording_checks(tmp):
@@ -1438,6 +1464,11 @@ def keep_filter_checks(tmp):
 
     unreadable = run_unreadable()
     out["读击杀出错时不当作 0 杀：判断不了保留条件，整局留着"] = unreadable.exists()
+
+    # 已经读到满足条件的击杀（2 杀 >= min_kills=2）时，个别块读不出来不影响判断，照常保留
+    out["已读到满足条件的击杀时，个别块读不出来也不用整局白留"] = (
+        highlights.matches_keep([{"kind": "kill", "count": 2}],
+                                {"enabled": True, "events": ["champion", "kill"], "min_kills": 2}) is True)
 
     return out
 

@@ -28,6 +28,7 @@
           <span id="rec-manual-text">{% if manual.state == 'recording' %}停止录制{% elif manual.state == 'starting' %}正在启动…{% elif manual.state == 'stopping' %}正在保存…{% elif manual.auto_recording %}自动录制中{% else %}开始录制{% endif %}</span>
         </button>
       </form>
+      <span class="rec-manual-hint">没开游戏时录整个主显示器</span>
       {% endif %}
       <form method="post" action="{{ url_for('recordings.show') }}">
         <input type="hidden" name="token" value="{{ token }}">

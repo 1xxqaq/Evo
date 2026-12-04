@@ -2102,6 +2102,7 @@ button.watch-mate:focus-visible { outline: 2px solid var(--p3-bg); outline-offse
 .rec-manual-note { margin: 0 0 12px; font-size: 13px; color: var(--muted); }
 .rec-manual-note.is-error { color: var(--bad); }
 .rec-manual-note[hidden] { display: none; }
+.rec-manual-hint { font-size: 12px; color: var(--muted); white-space: nowrap; }
 .rec-clip-count { color: var(--info-text); }
 .rec-watch-clip { font-weight: 500; }
 .rec-clips { margin-top: 20px; padding-top: 16px; border-top: 1px solid var(--row-border); }

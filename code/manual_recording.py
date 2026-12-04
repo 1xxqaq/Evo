@@ -47,8 +47,8 @@ def active_session(data_dir=DATA_DIR, alive_pids=None):
         return None
     if kind not in ("manual", "auto") or pid <= 0:
         return None
-    pids = alive_pids if alive_pids is not None else process_info.snapshot()
-    if pid not in pids:
+    alive = pid in alive_pids if alive_pids is not None else process_info.alive(pid)
+    if not alive:
         path.unlink(missing_ok=True)
         return None
     return {"kind": kind, "pid": pid, "started": float(data.get("started") or 0.0)}
@@ -81,12 +81,13 @@ def claim(kind, data_dir=DATA_DIR, pid=None):
                 stale = int(json.loads(lock.read_text(encoding="utf-8")).get("pid") or 0)
             except (OSError, ValueError, TypeError, AttributeError):
                 stale = 0
-            if attempt or not stale or stale in process_info.snapshot():
+            if attempt or not stale or process_info.alive(stale):
                 return False  # 别人正占着
             lock.unlink(missing_ok=True)
             continue
         except OSError:
-            return True  # 数据文件夹写不了：不拦（照旧能录）
+            log.warning("手动/自动录制的互斥登记写不进数据文件夹，这次不拦（照旧能录）")
+            return True
         try:
             os.write(fd, json.dumps({"pid": owner}).encode())
         finally:
@@ -156,6 +157,8 @@ class ManualRecorder:
         self._log = logger or (lambda msg: log.info("%s", msg))
         self._clock = clock
         self._lock = threading.Lock()
+        self._ready_key = None  # status() 按录制策略缓存"能不能录"的结果：设置变了才重探
+        self._ready = (False, "")
         self._state = "idle"
         self._rec = None
         self._started = None
@@ -181,12 +184,21 @@ class ManualRecorder:
         """当前环境是否具备手动录制条件，返回 (ok, 不可用原因)。不要求开启「录下每一局」。"""
         settings = self._settings() if settings is None else settings
         if not self._find_ffmpeg(settings.get("recording_ffmpeg"), self.data_dir):
-            return False, "找不到录像要用的组件（ffmpeg）"
+            return False, "找不到录像要用的组件（ffmpeg，安装包里自带）：这可能是安装包不完整，请重新安装 Evo"
         if obs_control.strategy(settings) == "obs":
             return True, ""
         if self._find_obs_dir() is None:
             return False, "找不到内置的 OBS（Evo 文件夹里的 obs）"
         return True, ""
+
+    def refresh_ready(self, force=False):
+        """主动探测一次能不能录，之后只在录制策略 / ffmpeg 路径变了时重探；点开始失败时 force=True 再探。"""
+        settings = self._settings()
+        key = (obs_control.strategy(settings), settings.get("recording_ffmpeg"))
+        if force or key != self._ready_key:
+            self._ready = self.can_record(settings)
+            self._ready_key = key
+        return self._ready
 
     def status(self):
         with self._lock:
@@ -194,7 +206,8 @@ class ManualRecorder:
             elapsed = max(0, int(self._clock() - self._started)) if state == "recording" and self._started is not None else 0
             error = self._error
             last_saved = self._last_saved
-        ok, reason = self.can_record()
+        ready = self.refresh_ready()
+        ok, reason = ready
         auto = busy_by("auto", self.data_dir)
         return {
             "state": state,
@@ -216,7 +229,9 @@ class ManualRecorder:
             if busy_by("auto", self.data_dir):
                 return False, "正在自动录制当前对局，结束后再手动录制"
             settings = self._settings()
-            ok, reason = self.can_record(settings)
+            ok, reason = self.refresh_ready()
+            if not ok:
+                ok, reason = self.refresh_ready(force=True)
             if not ok:
                 return False, reason
             self._state = "starting"

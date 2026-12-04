@@ -369,9 +369,6 @@ class MatchRecorder:
         self.covered = BANNER if in_match.started is None else in_match.started
         if not settings.get(SETTING, False):
             return
-        if not manual_recording.claim("auto", self.data_dir):  # 有别的录制在跑（手动抢先开了）：这一局不录
-            self.log("录像：正在手动录制中，这一局不重复自动开录")
-            return
         self.wanted = recorder.wanted_modes(settings)
         self.mode_ok = False
         # 录哪些模式：已经认出是没勾的就不开录。在开局画面上开录（选传奇时）的那一张不看：横幅还没读（下一张才读），
@@ -387,16 +384,24 @@ class MatchRecorder:
                 if ready == "launched":
                     self.log("录像：OBS 刚打开，这一局来不及录，下一局开始用 OBS 录")
                 return
-            rec = self.obs_factory(ffmpeg, options_from(settings), out_dir, log=self.log, rules=self.rules, settings=settings)
-        else:  # 录制策略"Evo"：内置 OBS 录
-            rec = self.factory(ffmpeg, options_from(settings), out_dir, log=self.log, rules=self.rules)
-        cutoff = time.time()  # 这以后还在写的是这一局：收拾上次没录完的时候不动它
+        if not manual_recording.claim("auto", self.data_dir):  # 有别的录制在跑（手动抢先开了）：这一局不录
+            self.log("录像：正在手动录制中，这一局不重复自动开录")
+            return
+        # 占位以后无论哪一步没开成（工厂、rec.start 抛别的异常），都要放开，不能把手动录制一直锁在外面
         try:
+            if obs_control.strategy(settings) == "obs":
+                rec = self.obs_factory(ffmpeg, options_from(settings), out_dir, log=self.log, rules=self.rules, settings=settings)
+            else:  # 录制策略"Evo"：内置 OBS 录
+                rec = self.factory(ffmpeg, options_from(settings), out_dir, log=self.log, rules=self.rules)
+            cutoff = time.time()  # 这以后还在写的是这一局：收拾上次没录完的时候不动它
             rec.start(self.find_pid())
         except recorder.RecordingUnavailable as e:
-            manual_recording.clear_active("auto", self.data_dir)  # 占位已经登记了：没开成要放开
+            manual_recording.clear_active("auto", self.data_dir)
             self._say_once(f"录像：录不了（{e}）")
             return
+        except BaseException:
+            manual_recording.clear_active("auto", self.data_dir)
+            raise
         self.rec, self.state, self.top, self.stop_at = rec, in_match.state, None, None
         self.genuine = bool(in_match.saw_start)  # 从开局画面开录的（看到自己的界面才开录的，要等开局画面、结算画面）
         self.knock_seen, self.knock_x, self.knock_event = None, None, None
@@ -514,16 +519,18 @@ class MatchRecorder:
         if job["keep_only"] is not None:  # 只录高光：击杀、助攻都标上了，现在剪（几秒，放后台）
             self._background(lambda: self._keep_only(job), "录像剪高光")
         elif job.get("keep_rules") is not None:  # 整局按条件保留：击杀、助攻读完以后看留不留
-            # 读一块出错时值是 {}，HUD 读不出某一项时是 None——两种都不是 0。条件里要的那一项只要有一块读不出来，
-            # 就判断不了，整局留着（原则 4：读不出来不当作 0，更不能因此把整局删掉）
             # value 是 read_kp 一块的结果 {kills, assists}：读不出时该项是 None，整块出错时是 {}。
-            # 条件要的那一项只要有一块是 None / 整块出错，就判断不了（"没显示"也是 None，宁可多留一局）
-            wanted = set(job["keep_rules"].get("events") or ()) & {"kill", "assist"}
-            keys = [key for key, name in (("kills", "kill"), ("assists", "assist")) if name in wanted]
-            unsure = bool(keys) and any(
-                not value or any(value.get(key) is None for key in keys)
-                for _, value in job["values"]
-            )
+            # 已经读到满足条件的（吃鸡、击杀达标、击倒、助攻）就直接按 .json 里的事件判，不用管个别读不出的块；
+            # 一件都没满足、又有块读不出来时才判断不了，整局留着（原则 4：读不出来不当作 0）
+            rules = job["keep_rules"]
+            unsure = False
+            if not highlights.matches_keep(events, rules):
+                wanted = set(rules.get("events") or ()) & {"kill", "assist"}
+                keys = [key for key, name in (("kills", "kill"), ("assists", "assist")) if name in wanted]
+                unsure = bool(keys) and any(
+                    not value or any(value.get(key) is None for key in keys)
+                    for _, value in job["values"]
+                )
             if unsure:
                 self.log("录像：这一局有几次击杀 / 助攻没读出来，保留条件判断不了，整局留着")
             else:
