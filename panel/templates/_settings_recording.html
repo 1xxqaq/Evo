@@ -197,6 +197,32 @@
         {% for one in rec.audio_sources %}<option value="{{ one.value }}" {{ 'selected' if one.value == rec.current.audio_source }}>{{ one.name }}</option>{% endfor %}
       </select>
     </div>
+    {# 多音轨分轨（2026-12-04）：选"多音轨"时显示，勾选的应用在内置 OBS 里各自录成独立音轨（第 1 轨保留混音） #}
+    <div class="setting rec-hl-pick" id="rec-apps-row" data-apps-url="{{ url_for('recordings.list_audio_apps') }}"
+         data-max-apps="{{ rec.max_audio_apps }}" {{ 'hidden' if rec.current.audio_source != 'apps' }}>
+      <input type="hidden" name="audio_apps_present" value="1">
+      <div class="rec-apps-head">
+        <div>
+          <div class="setting-name">额外独立音轨的应用</div>
+          <div class="setting-desc">每个勾选的应用与 Apex 游戏声分别录成单独音轨（第 1 轨为全部混音，方便直接播放）。受 OBS 6 轨上限限制，最多勾选 {{ rec.max_audio_apps }} 个应用（开麦克风时为 3 个应用 + 麦克风）。</div>
+        </div>
+        <button type="button" class="btn" id="rec-apps-refresh">刷新应用</button>
+      </div>
+      <div class="rec-hl-chips" id="rec-apps-list">
+        {% for app in rec.audio_apps %}
+        <label class="rec-hl-chip rec-app-chip" title="{{ app.exe }}">
+          <input type="checkbox" name="audio_apps" value="{{ app.exe }}" {{ 'checked' if app.selected }}>
+          <span>{{ app.name }}{% if not app.running %}（未运行）{% endif %}</span>
+        </label>
+        {% endfor %}
+        <span class="setting-desc" id="rec-apps-empty" {{ 'hidden' if rec.audio_apps }}>暂未检测到正在发声的其他应用，打开语音/音乐软件后点「刷新应用」，或在下方手动添加程序名。</span>
+      </div>
+      <div class="rec-apps-add">
+        <input type="text" id="rec-app-custom" placeholder="手动添加程序名，如 discord.exe、oopz.exe" autocomplete="off" spellcheck="false" maxlength="120">
+        <button type="button" class="btn" id="rec-app-add-btn">添加</button>
+        <span class="setting-desc update-error" id="rec-app-add-err" role="alert"></span>
+      </div>
+    </div>
     {# 录哪个播放设备（2026-12-02 用户要的）：只在"电脑上所有的声音"时显示（页面脚本跟着声音那一项藏、显示），
        和画质一起保存；下面那句是用户选的说法 #}
     {% if rec.devices %}
@@ -392,15 +418,96 @@
       var table = JSON.parse(form.dataset.estimates || "{}"), out = document.getElementById("rec-estimate");
       var labels = JSON.parse(form.dataset.qualityLabels || "{}"), kbpsRow = document.getElementById("rec-kbps-row");
       var deviceRow = document.getElementById("rec-device-row");  // 录哪个播放设备：只在"电脑上所有的声音"时显示
+      var appsRow = document.getElementById("rec-apps-row");  // 多音轨按应用分轨：只在"多音轨"时显示
       form.addEventListener("change", function () {
         var f = form.elements, custom = f.quality.value === "custom";
         var names = labels[[f.size.value, f.fps.value, f.codec.value].join("|")] || {};
         Array.prototype.forEach.call(f.quality.options, function (o) { if (names[o.value]) o.textContent = names[o.value]; });
         if (kbpsRow) kbpsRow.hidden = !custom;
         if (deviceRow && f.audio_source) deviceRow.hidden = f.audio_source.value !== "system";
+        if (appsRow && f.audio_source) appsRow.hidden = f.audio_source.value !== "apps";
         var text = table[custom ? "custom|" + f.kbps.value : [f.size.value, f.fps.value, f.quality.value, f.codec.value].join("|")];
         if (text) out.textContent = text;
       });
+      // 多音轨应用列表：刷新当前正在发声的应用、手动添加 .exe（输入本身不触发自动保存，点添加后勾上并触发保存）
+      if (appsRow) {
+        var list = document.getElementById("rec-apps-list");
+        var empty = document.getElementById("rec-apps-empty");
+        var refreshBtn = document.getElementById("rec-apps-refresh");
+        var customInput = document.getElementById("rec-app-custom");
+        var addBtn = document.getElementById("rec-app-add-btn");
+        var addErr = document.getElementById("rec-app-add-err");
+        var maxApps = Number(appsRow.dataset.maxApps || 4);
+        function makeChip(exe, name, running, checked) {
+          var lab = document.createElement("label");
+          lab.className = "rec-hl-chip rec-app-chip";
+          lab.title = exe;
+          var cb = document.createElement("input");
+          cb.type = "checkbox";
+          cb.name = "audio_apps";
+          cb.value = exe;
+          cb.checked = !!checked;
+          var sp = document.createElement("span");
+          sp.textContent = name + (running ? "" : "（未运行）");
+          lab.appendChild(cb);
+          lab.appendChild(sp);
+          return lab;
+        }
+        function syncEmpty() {
+          if (empty) empty.hidden = list.querySelectorAll('input[name="audio_apps"]').length > 0;
+        }
+        if (customInput) customInput.addEventListener("change", function (e) { e.stopPropagation(); });
+        if (refreshBtn) refreshBtn.addEventListener("click", function () {
+          refreshBtn.disabled = true;
+          refreshBtn.textContent = "刷新中…";
+          fetch(appsRow.dataset.appsUrl, { headers: { "X-Evo-Fetch": "1" } })
+            .then(function (r) { return r.json(); })
+            .then(function (d) {
+              if (!d || !d.ok) return;
+              var picked = {};
+              list.querySelectorAll('input[name="audio_apps"]:checked').forEach(function (cb) { picked[cb.value] = true; });
+              list.querySelectorAll(".rec-app-chip").forEach(function (el) { el.remove(); });
+              (d.apps || []).forEach(function (a) {
+                list.insertBefore(makeChip(a.exe, a.name, a.running, picked[a.exe] || a.selected), empty);
+              });
+              syncEmpty();
+            })
+            .catch(function () {})
+            .finally(function () { refreshBtn.disabled = false; refreshBtn.textContent = "刷新应用"; });
+        });
+        if (addBtn && customInput) addBtn.addEventListener("click", function () {
+          addErr.textContent = "";
+          var raw = customInput.value.trim().toLowerCase();
+          if (!raw) return;
+          if (!raw.endsWith(".exe")) raw += ".exe";
+          if (!/^[a-z0-9_.\- ]+\.exe$/.test(raw) || raw === "r5apex.exe" || raw === "r5apex_dx12.exe") {
+            addErr.textContent = "请输入有效的应用名（如 discord.exe，不含路径）";
+            return;
+          }
+          var existing = list.querySelector('input[name="audio_apps"][value="' + raw.replace(/"/g, "") + '"]');
+          if (existing) {
+            if (!existing.checked) {
+              if (list.querySelectorAll('input[name="audio_apps"]:checked').length >= maxApps) {
+                addErr.textContent = "最多勾选 " + maxApps + " 个额外应用";
+                return;
+              }
+              existing.checked = true;
+              existing.dispatchEvent(new Event("change", { bubbles: true }));
+            }
+            customInput.value = "";
+            return;
+          }
+          if (list.querySelectorAll('input[name="audio_apps"]:checked').length >= maxApps) {
+            addErr.textContent = "最多勾选 " + maxApps + " 个额外应用";
+            return;
+          }
+          var chip = makeChip(raw, raw.replace(/\.exe$/i, ""), false, true);
+          list.insertBefore(chip, empty);
+          syncEmpty();
+          customInput.value = "";
+          chip.querySelector("input").dispatchEvent(new Event("change", { bubbles: true }));
+        });
+      }
     })();
     // AV1：显卡编得了，Evo 窗口（WebView2）也要放得了才能选（2026-11-26）。开发电脑装着 Windows 的"AV1 视频扩展"，
     // WebView2 用显卡解码放得了；没装的电脑放不放得了没核实（Edge 以前要靠这个扩展），所以按这台电脑的 WebView2 自己说的算。

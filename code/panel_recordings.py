@@ -106,11 +106,16 @@ SIZE_NAMES = {"native": "原画面", "1080p": "1080p（推荐）", "720p": "720p
 QUALITY_NAMES = {"best": "很高", "high": "高", "standard": "标准（推荐）", "small": "省空间", recorder.CUSTOM: "自定义"}
 CODEC_NAMES = {"h264": "H.264", "av1": "AV1"}
 CODEC_NEEDS = {"av1": "（要 RTX 40、RX 7000、Intel Arc 及以后的显卡）"}  # 显卡编不了时写在原因后面
-AUDIO_SOURCE_NAMES = {"game": "只录 Apex 的声音", "system": "电脑上所有的声音"}  # 2026-11-21 用户定的两档
+AUDIO_SOURCE_NAMES = {
+    "game": "只录 Apex 的声音",
+    "apps": "多音轨（游戏 + 自选应用分轨）",
+    "system": "电脑上所有的声音",
+}
 # 电脑上所有的声音录哪个播放设备（2026-12-02 用户要的）：下面那句是用户改定的说法
 DEVICE_HINT = "建议选择和你的游戏、语音软件一样的输出设备"
 PLAYBACK_DEVICES = None  # 测试用：换掉列播放设备（默认 obs_engine.playback_devices）
 MANUAL_RECORDER = None  # 测试用：换掉手动录制控制器（默认 manual_recording.controller）
+AUDIO_APPS = None  # 测试用：换掉列正在发声的应用（默认 obs_engine.audio_apps）
 MIC_TEST_SECONDS = 5  # 测试麦克风录几秒（2026-11-21 用户要的，像 Zoom 那样：录一段、按滑块的音量放给自己听）
 MIC_TEST_DIR = Path(tempfile.gettempdir())  # 测试录音只放临时文件夹：每次一个新文件（上一段可能还被播放占着，Windows 删不掉），
 # 旧的能删就删，面板关掉时再删一遍
@@ -816,6 +821,8 @@ def settings_view():
                    for k in rules["encoders"]],
         "audio_sources": [{"value": k, "name": AUDIO_SOURCE_NAMES.get(k, k)} for k in recorder.AUDIO_SOURCES],
         "devices": device_options(settings) if enabled and strategy == "evo" else [], "device_hint": DEVICE_HINT,
+        "audio_apps": audio_app_options(settings) if enabled and strategy == "evo" else [],
+        "max_audio_apps": recorder.MAX_AUDIO_APPS,
         "mic_volume_range": recorder.MIC_VOLUME, "mic_test_seconds": MIC_TEST_SECONDS,
         "current": opts, "estimates": estimates,
         "estimate": estimates.get(f"{recorder.CUSTOM}|{opts['kbps']}" if custom
@@ -829,6 +836,33 @@ def settings_view():
 
 def _playback_devices():
     return (PLAYBACK_DEVICES or obs_engine.playback_devices)()
+
+
+def _audio_apps():
+    return (AUDIO_APPS or obs_engine.audio_apps)()
+
+
+def audio_app_options(settings, found=None):
+    """设置页多音轨应用列表：合并当前正在发声的应用和已勾选但未运行的应用，[{"exe", "name", "selected", "running"}]。"""
+    found = _audio_apps() if found is None else found
+    saved = {a["exe"]: a["name"] for a in recorder.audio_apps_choice(settings)}
+    live = {}
+    for item in found:
+        exe = recorder.valid_audio_exe(item.get("exe") if isinstance(item, dict) else None)
+        if exe and exe not in live:
+            live[exe] = str(item.get("name") or obs_engine.friendly_app_name(exe))
+    out = [{"exe": exe, "name": name, "selected": exe in saved, "running": True}
+           for exe, name in sorted(live.items(), key=lambda kv: (kv[1].lower(), kv[0]))]
+    for exe, name in saved.items():
+        if exe not in live:
+            out.append({"exe": exe, "name": name or obs_engine.friendly_app_name(exe), "selected": True, "running": False})
+    return out
+
+
+@bp.get("/settings/recording/audio-apps")
+def list_audio_apps():
+    """刷新正在发声的应用列表（设置页多音轨分轨用）。"""
+    return jsonify({"ok": True, "apps": audio_app_options(app_settings.load())})
 
 
 def device_options(settings, found=None):
@@ -1002,9 +1036,26 @@ def save_quality():
         names = {o["value"]: o["name"] for o in device_options(app_settings.load())}
         if device not in names:
             return _done("quality", "没保存：这个播放设备现在没有了，刷新一下页面再选", error=True)
+    # 多音轨应用分轨（2026-12-04）：只在表单带着 audio_apps_present 时更新，切回"只录 Apex"等不丢已勾应用
+    apps_to_save = None
+    if form.get("audio_apps_present") == "1" and audio_source == "apps":
+        raw_apps = form.getlist("audio_apps")
+        parsed, seen = [], set()
+        for raw_exe in raw_apps:
+            exe = recorder.valid_audio_exe(raw_exe)
+            if not exe:
+                return _done("quality", f"没保存：应用进程名不对（{raw_exe}），请填类似 discord.exe 的文件名", error=True)
+            if exe not in seen:
+                seen.add(exe)
+                parsed.append({"exe": exe, "name": obs_engine.friendly_app_name(exe)})
+        if len(parsed) > recorder.MAX_AUDIO_APPS:
+            return _done("quality", f"没保存：受 OBS 6 轨上限限制，最多勾选 {recorder.MAX_AUDIO_APPS} 个额外应用", error=True)
+        apps_to_save = parsed
     for key, value in (("recording_size", size), ("recording_fps", fps), ("recording_quality", quality),
                        ("recording_codec", codec), ("recording_audio_source", audio_source)):
         app_settings.set_value(key, value)
+    if apps_to_save is not None:
+        app_settings.set_value(recorder.AUDIO_APPS_KEY, apps_to_save)
     if device is not None and device != recorder.device_choice(app_settings.load())[0]:
         found = {d["id"]: d["name"] for d in _playback_devices()}
         app_settings.set_value(recorder.AUDIO_DEVICE_KEY, {"id": device, "name": found.get(device, "")} if device else None)
