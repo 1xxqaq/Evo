@@ -45,5 +45,12 @@ database_id = "49fe54e6-0b22-4edd-a723-191e4e3f8fa4"  # 2026-12-03 建的（和 
 binding = "LOGS"
 bucket_name = "evo-logs"
 
+# 素材池（server/pool，Worker evo-pool）的后台入口 Admin：「素材」页的总数、下载钥匙接口（/api/pool/）列素材、下载文件（poolkeys.js，2026-12-04）。
+# 要先部署带 exportIds / exportRows / exportFile 的 evo-pool，再部署这里（不然钥匙接口回 500）
+[[services]]
+binding = "POOL"
+service = "evo-pool"
+entrypoint = "Admin"
+
 [observability]
 enabled = false  # 不记请求日志（里面会有 IP 地址）

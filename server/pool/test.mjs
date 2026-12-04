@@ -3,6 +3,7 @@
 // 认人（Evo 的钥匙、网站的 Cookie、钥匙作废）、上传（格式、大小、SHA-256、重复、覆盖表、份数、截图时刻和局）、征集清单、贡献榜（只算网站上传的、默认匿名、
 // 自己选显示、邮箱前缀和词表不能显示、后台藏昵称、拉黑）、我的（列、下载、删、不能动别人的）、网站登录（钥匙马上作废、
 // Cookie、防跨站伪造、Turnstile）、注销时全删（能重复调、注销那一刻正好在传的不留）、后台（藏、删、征集清单）、
+// 导出（2026-12-04：批量下载去训练，只给没藏的、不带账户编号）、
 // 配额（2026-12-04：一共、24 小时的字节和份数，新账户每天少一些，超了回 429 quota）。
 
 import { readFileSync } from "node:fs";
@@ -409,6 +410,36 @@ check(file && file.contentType === "image/jpeg", "后台能下载");
 await pool.setBanned(env, bobId, false);
 check(DB.one("SELECT banned, items FROM contributors WHERE account_id = ?", bobId).items === 0, "取消拉黑：藏起来的不会自动放出来");
 check(await pool.deleteItem(env, bobItems[2]) && !(await pool.deleteItem(env, bobItems[2])), "后台删一份；删过的再删回 false");
+
+// ---------- 导出：批量下载去训练（后台的下载钥匙经 Admin 调，2026-12-04） ----------
+const visible = DB.db.prepare("SELECT id, sha256 FROM items WHERE hidden = 0 ORDER BY id").all().map((r) => [r.id, r.sha256]);
+const hiddenIds = DB.db.prepare("SELECT id FROM items WHERE hidden = 1").all().map((r) => r.id);
+const exported = await pool.exportIds(env);
+check(visible.length >= 2 && hiddenIds.length > 0 && JSON.stringify(exported.items) === JSON.stringify(visible) && exported.next === null,
+  "导出：列出全部没藏的（编号和 SHA-256，从旧到新），藏了的（含拉黑的人传的）不列");
+const paged = [];
+for (let after, guard = 0; guard < 100; guard++) {
+  const page = await pool.exportIds(env, { after, limit: 1 });
+  paged.push(...page.items);
+  if (!page.next) break;
+  after = page.next;
+}
+check(JSON.stringify(paged) === JSON.stringify(visible), "导出：一页一份也能一页页接着列完");
+check((await pool.exportIds(env, { after: "乱写", limit: 1 })).items[0]?.[0] === visible[0][0], "导出：编号乱写就从头列");
+const exRows = await pool.exportRows(env, [visible[0][0], hiddenIds[0], "bad", visible[0][0]]);
+check(exRows.length === 1 && exRows[0].id === visible[0][0] && exRows[0].sha256 === visible[0][1] && typeof exRows[0].meta === "object"
+  && exRows[0].content_type && exRows[0].bytes > 0, "导出详情：藏了的、编号不对的不回，重复的只回一份，meta 解开成对象");
+const exText = JSON.stringify(await pool.exportRows(env, visible.map((v) => v[0])));
+check(!exText.includes("account_id") && !exText.includes("r2_key") && !exText.includes("nickname") && !exText.includes(aliceId)
+  && !exText.includes(bobId) && !exText.includes("hidden"), "导出详情：没有账户编号、昵称、存储位置");
+const fakeIds = Array.from({ length: pool.EXPORT_ROWS_MAX }, (_, i) => "zzzzzzzzzzzzzz" + String(i).padStart(3, "0"));
+check((await pool.exportRows(env, [...fakeIds, visible[0][0]])).length === 0 && (await pool.exportRows(env, "x")).length === 0,
+  "导出详情：一次最多 100 份（多的不看），不是列表回空的");
+const exFile = await pool.exportFile(env, visible[0][0]);
+const exBytes = new Uint8Array(await new Response(exFile.body).arrayBuffer());
+check(exFile.sha256 === visible[0][1] && exFile.bytes === exBytes.length && (await hex(exBytes)) === visible[0][1] && exFile.contentType,
+  "导出下载：文件、大小、SHA-256 对得上");
+check((await pool.exportFile(env, hiddenIds[0])) === null && (await pool.exportFile(env, "bad")) === null, "导出下载：藏了的、编号不对的回 null");
 
 // ---------- 网站登录 ----------
 const ip = { "CF-Connecting-IP": "198.51.100.7" };

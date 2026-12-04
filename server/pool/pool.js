@@ -686,6 +686,45 @@ export async function itemFile(env, id) {
   return obj ? { contentType: item.content_type, body: obj.body } : null;
 }
 
+// ---------- 导出：批量下载去训练（2026-12-04 用户定的，经后台 server/team 的下载钥匙调） ----------
+// 同步脚本 tools/pool_sync.py 每次先列全部编号（exportIds），本机没有的再要详情（exportRows）、下载文件（exportFile）；
+// 服务器上没有了的（删了、藏了、拉黑、注销）本机也删。只给没藏的；不给账户编号、昵称、存储位置（训练用不上，少给）
+export const EXPORT_IDS_MAX = 5000;
+export const EXPORT_ROWS_MAX = 100;
+const EXPORT_COLUMNS = "id, kind, source, content_type, bytes, sha256, screen, aspect, lang, reason, event, width, height, "
+  + "evo_version, meta, created_at, captured_at, match_key";
+
+// 没藏的素材按编号从小到大（上传的先后）一页页列：{items: [[编号, SHA-256], ...], next: 下一页从哪个编号之后接着列，没有了是 null}
+export async function exportIds(env, { after, limit } = {}) {
+  const n = Number.isInteger(limit) ? Math.min(Math.max(limit, 1), EXPORT_IDS_MAX) : EXPORT_IDS_MAX;
+  const from = typeof after === "string" && ID.test(after) ? after : "";
+  const rows = (await env.DB.prepare("SELECT id, sha256 FROM items WHERE hidden = 0 AND id > ? ORDER BY id LIMIT ?")
+    .bind(from, n).all()).results;
+  return { items: rows.map((r) => [r.id, r.sha256]), next: rows.length === n ? rows.at(-1).id : null };
+}
+
+// 一次最多 100 份的详情（编号不对的、藏了的、删了的不回）；meta 解开成对象（里面有这一局的答案）
+export async function exportRows(env, ids) {
+  const want = [...new Set(Array.isArray(ids) ? ids.filter((id) => typeof id === "string" && ID.test(id)) : [])].slice(0, EXPORT_ROWS_MAX);
+  if (!want.length) return [];
+  const rows = (await env.DB.prepare(`SELECT ${EXPORT_COLUMNS} FROM items WHERE hidden = 0 AND id IN (${want.map(() => "?").join(",")}) ORDER BY id`)
+    .bind(...want).all()).results;
+  return rows.map((r) => {
+    let meta = {};
+    try { meta = JSON.parse(r.meta); } catch { /* 坏了就当空的 */ }
+    return { ...r, meta };
+  });
+}
+
+// 下载一份（藏了的、删了的回 null）
+export async function exportFile(env, id) {
+  if (typeof id !== "string" || !ID.test(id)) return null;
+  const item = await env.DB.prepare("SELECT r2_key, content_type, bytes, sha256 FROM items WHERE id = ? AND hidden = 0").bind(id).first();
+  if (!item) return null;
+  const obj = await env.FILES.get(item.r2_key);
+  return obj ? { contentType: item.content_type, bytes: item.bytes, sha256: item.sha256, body: obj.body } : null;
+}
+
 export async function saveCampaign(env, c) {
   const title = cleanText(c?.title, 60);
   if (!title) return null;
