@@ -779,6 +779,32 @@ def main():
     def toggle_pause(_icon, _item):
         recorder.toggle_pause()
 
+    import manual_recording
+    manual_recording.controller.set_on_change(refresh)
+
+    def manual_label(_item):
+        st = manual_recording.controller.status()["state"]
+        if st == "recording":
+            return "停止手动录制"
+        if st in ("starting", "stopping"):
+            return "手动录制处理中…"
+        return "开始手动录制"
+
+    def manual_enabled(_item):
+        st = manual_recording.controller.status()
+        if st["state"] == "recording":
+            return True
+        return st["state"] == "idle" and st["available"] and not st["auto_recording"]
+
+    def toggle_manual(_icon, _item):
+        st = manual_recording.controller.status()
+        if st["state"] == "recording":
+            ok, err = manual_recording.controller.stop()
+        else:
+            ok, err = manual_recording.controller.start()
+        if not ok and err:
+            icon.notify(err, APP_NAME)
+
     stop_update_checker = threading.Event()
     import notice_check
 
@@ -790,6 +816,7 @@ def main():
         log(reason)
         stop_update_checker.set()
         notice_check.wake.set()  # 读公告的线程在等它，不用等满半小时
+        manual_recording.controller.shutdown()
         recorder.quit()
         panel.close()
         icon.stop()
@@ -808,6 +835,7 @@ def main():
     icon.menu = pystray.Menu(
         pystray.MenuItem("打开 Evo", lambda _i, _m: show_window(), default=True),
         pystray.MenuItem(lambda _m: "继续记录" if recorder.paused else "暂停记录", toggle_pause),
+        pystray.MenuItem(manual_label, toggle_manual, enabled=manual_enabled),
         pystray.Menu.SEPARATOR,
         pystray.MenuItem("退出", quit_app),
     )

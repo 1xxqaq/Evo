@@ -45,6 +45,7 @@ import numpy as np
 import app_settings
 import game_detect
 import highlights
+import manual_recording
 import obs_control
 import obs_engine
 import process_info
@@ -306,6 +307,9 @@ class MatchRecorder:
         self.covered = BANNER if in_match.started is None else in_match.started
         if not settings.get(SETTING, False):
             return
+        if manual_recording.busy_by("manual", self.data_dir):
+            self.log("录像：正在手动录制中，这一局不重复自动开录")
+            return
         self.rules = self.rules or recorder.load_rules()
         ffmpeg = recorder.find_ffmpeg(settings.get("recording_ffmpeg"), self.data_dir)
         out_dir = Path(settings.get("recording_dir") or self.data_dir / "recordings")
@@ -325,6 +329,7 @@ class MatchRecorder:
             self._say_once(f"录像：录不了（{e}）")
             return
         self.rec, self.state, self.top, self.stop_at = rec, in_match.state, None, None
+        manual_recording.mark_active("auto", self.data_dir)
         self.genuine = bool(in_match.saw_start)  # 从开局画面开录的（看到自己的界面才开录的，要等开局画面、结算画面）
         self.knock_seen, self.knock_x, self.knock_event = None, None, None
         self.kp_snips, self.kp_last = [], {}
@@ -515,7 +520,14 @@ class MatchRecorder:
         if not self.genuine:  # 没看到开局画面、也没看到结算画面：多半是靶场，不留（不拼 MP4，在后台停下、删掉）
             self.kp_snips, self.kp_last = [], {}
             self.log("录像：这一段没看到开局画面、也没看到结算画面（多半是靶场），不留")
-            self._background(rec.abort, "录像删掉靶场")
+
+            def drop():
+                try:
+                    rec.abort()
+                finally:
+                    manual_recording.clear_active("auto", self.data_dir)
+
+            self._background(drop, "录像删掉靶场")
             return
         job = {"snips": self.kp_snips, "next": 0, "values": [], "path": None, "finished": threading.Event(),
                "keep_only": self.keep_only, "ffmpeg": getattr(rec, "ffmpeg", None), "out_dir": rec.out_dir,
@@ -532,6 +544,7 @@ class MatchRecorder:
                         highlights.keep_only(job["ffmpeg"], path, job["keep_only"], log=self.log)
                     recorder.enforce_limit(job["out_dir"], job["limit"], log=self.log)
             finally:
+                manual_recording.clear_active("auto", self.data_dir)
                 job["finished"].set()
 
         self._background(work, "录像拼 MP4")

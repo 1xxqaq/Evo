@@ -1042,6 +1042,88 @@ def job_checks(ffmpeg):
             and int(pid) not in process_info.snapshot()}
 
 
+def manual_recording_checks(tmp):
+    """手动录制开关（2026-12-04）：独立启停、保存标记 manual、跨进程互斥（手动录制中自动录制跳过、自动录制中手动录制被拦）、
+    僵尸锁文件自动清理、退出前 shutdown 收尾保存。"""
+    import os
+    import manual_recording
+    import match_recording
+    out, logs = {}, []
+    data_dir = tmp / "manual-data"
+    out_dir = tmp / "manual-out"
+    saved_file = out_dir / "2026-12" / "2026-12-04_180000_手动.mp4"
+
+    class FakeManualRec:
+        made = []
+
+        def __init__(self, ffmpeg, options, out_dir, log=print, rules=None, **kw):
+            self.ffmpeg, self.options, self.out_dir, self.log = ffmpeg, options, Path(out_dir), log
+            self.started_pid = None
+            self.finished_info = None
+            self.lost = False
+            FakeManualRec.made.append(self)
+
+        def start(self, pid=None):
+            self.started_pid = pid
+
+        def poll(self):
+            pass
+
+        def finish(self, info=None):
+            self.finished_info = info
+            saved_file.parent.mkdir(parents=True, exist_ok=True)
+            saved_file.write_bytes(b"mp4")
+            recorder.write_sidecar(saved_file, {"version": 1, "video": saved_file.name, "match": info or {}, "events": []})
+            return saved_file
+
+    settings = {"recording_enabled": False, "recording_dir": str(out_dir)}
+    changes = []
+    ctrl = manual_recording.ManualRecorder(
+        settings=lambda: dict(settings), data_dir=data_dir, factory=FakeManualRec,
+        find_pid=lambda: 1234, find_ffmpeg=lambda *a, **k: "ffmpeg.exe",
+        find_obs_dir=lambda: Path("C:/fake/obs"), logger=logs.append)
+    ctrl.set_on_change(lambda: changes.append(ctrl.status()["state"]))
+
+    ok_start, err_start = ctrl.start()
+    for _ in range(50):
+        if ctrl.status()["state"] == "recording":
+            break
+        time.sleep(0.02)
+    st_rec = ctrl.status()
+    busy_manual = manual_recording.busy_by("manual", data_dir)
+
+    # 手动录制期间：MatchRecorder 看到开局画面也不重复自动开录
+    FakeRecording.made, FakeRecording.fail = [], None
+    auto_logs = []
+    mr = match_recording.MatchRecorder(auto_logs.append,
+                                       settings=lambda: {"recording_enabled": True, "recording_start": "select",
+                                                         "recording_dir": str(out_dir)},
+                                       data_dir=data_dir, factory=FakeRecording, clock=lambda: 1.0,
+                                       find_pid=lambda: 1234, engine=QUIET_ENGINE)
+    im = FakeInMatch()
+    im.saw_start = True
+    mr.update("match_start", im)
+    auto_skipped = len(FakeRecording.made) == 0 and any("正在手动录制中" in line for line in auto_logs)
+
+    ok_stop, err_stop = ctrl.stop(wait=True)
+    st_done = ctrl.status()
+    out["手动录制：不要求开启自动录制即可启停，保存带 manual=True 的 MP4，期间自动录制跳过开录"] = (
+        ok_start and err_start is None and st_rec["state"] == "recording" and busy_manual
+        and auto_skipped and ok_stop and err_stop is None and st_done["state"] == "idle"
+        and st_done["last_saved"] == "2026-12/2026-12-04_180000_手动"
+        and FakeManualRec.made[-1].finished_info == {"manual": True}
+        and not manual_recording.busy_by("manual", data_dir) and len(changes) >= 2)
+
+    # 自动录制占用时：手动录制被拦截；进程已退出的残留锁文件自动清理
+    manual_recording.mark_active("auto", data_dir, pid=os.getpid())
+    blocked, blocked_err = ctrl.start()
+    manual_recording.mark_active("auto", data_dir, pid=99999999)
+    stale_cleared = manual_recording.active_session(data_dir, alive_pids={os.getpid()}) is None
+    out["跨进程互斥：自动录制对局中拦截手动录制；残留的死进程锁文件自动清理"] = (
+        not blocked and "自动录制" in (blocked_err or "") and stale_cleared)
+    return out
+
+
 def main():
     print("录像共用的部分、剪高光、接进记录程序")
     with tempfile.TemporaryDirectory() as folder:
@@ -1050,6 +1132,7 @@ def main():
         checks.update(highlight_checks())
         checks.update(match_checks(tmp))
         checks.update(match_highlight_checks(tmp))
+        checks.update(manual_recording_checks(tmp))
         checks.update(backlog_checks(tmp))
         checks.update(sidecar_checks(tmp))
         checks.update(knock_checks())
