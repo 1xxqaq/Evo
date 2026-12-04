@@ -64,3 +64,10 @@
 - 往他的分支推修改，要他勾了"允许维护者修改"；推完以后用户自己批准就算数
 - 合并选 "Create a merge commit"，保留他的署名
 - 合并以后：本机 `git fetch`，把 `main` 合进来；更新 todo.md 里相关的那一条；清理 worktree
+
+## 7. GitHub 上的 Claude 自动审查（2026-12-04 起）
+
+- 每个对 `main`、`beta` 的 PR（草稿除外，网友从 fork 提的也算）在打开、转成可审、有新提交时，[.github/workflows/claude_review.yml](../.github/workflows/claude_review.yml) 让 Claude（Sonnet）按上面第 3 节看一遍，在 PR 里留一条以「🤖 Claude 自动审查」开头的总结评论和几条行内评论。用户 12-04 定的：fork 的 PR 也审
+- 花用户 Anthropic API 组织的额度（仓库 Secret `ANTHROPIC_API_KEY`），消费上限在 Anthropic 控制台设。没有这个 Secret 时只打提示、不审
+- 它只读改动、不跑测试、没有截图：只当参考。我们审 PR 照旧走第 1–6 节，它提的问题要自己核实一遍再写进结论
+- 安全上的写法（不检出、不运行 PR 的代码，只放行只读命令和发评论）写在 workflow 文件开头；改这个文件时别放开 `Bash`、`Write` 这类工具
