@@ -1,6 +1,9 @@
 # Claude 自动审查 PR（2026-12-04 加的，改用 Claude Agent SDK）
 #
-# 开 PR、草稿转成可审、重新打开、有新提交时（或维护者在 Actions 页手动 Run workflow 填 PR 编号），
+# 开 PR、草稿转成可审、重新打开、有新提交时自动审；维护者也可在 Actions 页点 Run workflow：
+# - 填具体 PR 编号（如 41）：手动审查该 PR（即使该提交审过也可重审）
+# - 留空（或填 all）：一键批量审查当前所有未审过最新提交的非草稿 Open PR（每次最多 3 个并发）
+#
 # 用官方 Claude Agent SDK（Python，Sonnet 5.5）读改动，在 PR 里留中文评论：
 # 一条总结评论 + 最多 10 条具体到行的行内评论。只是参考，不批准、不拦合并，合不合照旧由维护者决定。
 #
@@ -25,29 +28,34 @@ on:
   workflow_dispatch:
     inputs:
       pr_number:
-        description: "要手动审查的 PR 编号（例如 41）"
-        required: true
+        description: "要审查的 PR 编号（如 41）；留空则一键审查全部未审过的非草稿 Open PR"
+        required: false
+        default: ""
         type: string
 
 permissions: {}
 
-# 同一个 PR 连着推几次，只审最后一次
+# 同一个 PR 连着推几次，只审最后一次；批量审查独立分组，不互相取消
 concurrency:
-  group: claude-review-${{ github.event.pull_request.number || inputs.pr_number }}
+  group: claude-review-${{ github.event.pull_request.number || inputs.pr_number || 'all' }}
   cancel-in-progress: true
 
 jobs:
-  review:
-    name: Claude 审查
-    # 自动触发时：草稿不审（转成可审时再审），机器人提的不审；手动触发直接审
+  resolve:
+    name: 解析待审查 PR
+    # 自动触发时：草稿不审（转成可审时再审），机器人提的不审；手动触发直接执行
     if: >-
       github.event_name == 'workflow_dispatch' ||
       (github.event.pull_request.draft == false && github.event.pull_request.user.type != 'Bot')
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 5
     permissions:
       contents: read
-      pull-requests: write
+      pull-requests: read
+      issues: read
+    outputs:
+      prs: ${{ steps.list.outputs.prs }}
+      has_prs: ${{ steps.list.outputs.has_prs }}
     env:
       HAS_ANTHROPIC_KEY: ${{ secrets.ANTHROPIC_API_KEY != '' }}
     steps:
@@ -55,67 +63,163 @@ jobs:
         if: env.HAS_ANTHROPIC_KEY != 'true'
         run: echo "::notice title=Claude 审查::仓库 Secrets 里还没有 ANTHROPIC_API_KEY，这次不审。"
 
-      - name: 解析目标 PR 信息
-        id: pr
-        if: env.HAS_ANTHROPIC_KEY == 'true'
+      - name: 生成待审查 PR 列表
+        id: list
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           EVENT_NAME: ${{ github.event_name }}
+          REPO: ${{ github.repository }}
           PR_NUMBER_IN: ${{ github.event.pull_request.number || inputs.pr_number }}
           BASE_REF_IN: ${{ github.event.pull_request.base.ref }}
           HEAD_SHA_IN: ${{ github.event.pull_request.head.sha }}
           EVENT_ACTION_IN: ${{ github.event.action }}
         run: |
-          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
-            BASE_REF=$(gh pr view "$PR_NUMBER_IN" --repo "${{ github.repository }}" --json baseRefName -q .baseRefName)
-            HEAD_SHA=$(gh pr view "$PR_NUMBER_IN" --repo "${{ github.repository }}" --json headRefOid -q .headRefOid)
-            ACTION="manual"
-          else
-            BASE_REF="$BASE_REF_IN"
-            HEAD_SHA="$HEAD_SHA_IN"
-            ACTION="$EVENT_ACTION_IN"
-          fi
-          {
-            echo "number=$PR_NUMBER_IN"
-            echo "base_ref=$BASE_REF"
-            echo "head_sha=$HEAD_SHA"
-            echo "action=$ACTION"
-          } >> "$GITHUB_OUTPUT"
+          python3 - <<'PY'
+          import json
+          import os
+          import re
+          import subprocess
+          import sys
 
+          def write_outputs(items):
+              with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as f:
+                  f.write(f"prs={json.dumps(items, separators=(',', ':'))}\n")
+                  f.write(f"has_prs={'true' if items else 'false'}\n")
+
+          if os.environ.get("HAS_ANTHROPIC_KEY") != "true":
+              write_outputs([])
+              sys.exit(0)
+
+          event_name = os.environ["EVENT_NAME"]
+          repo = os.environ["REPO"]
+          raw_pr = (os.environ.get("PR_NUMBER_IN") or "").strip().lstrip("#")
+
+          if event_name != "workflow_dispatch":
+              write_outputs([{
+                  "number": raw_pr,
+                  "base_ref": os.environ["BASE_REF_IN"],
+                  "head_sha": os.environ["HEAD_SHA_IN"],
+                  "action": os.environ.get("EVENT_ACTION_IN") or "pull_request_target",
+              }])
+              sys.exit(0)
+
+          if raw_pr and raw_pr.lower() != "all":
+              out = subprocess.check_output(
+                  ["gh", "pr", "view", raw_pr, "--repo", repo, "--json", "number,baseRefName,headRefOid"],
+                  text=True,
+                  encoding="utf-8",
+              )
+              pr = json.loads(out)
+              write_outputs([{
+                  "number": str(pr["number"]),
+                  "base_ref": pr["baseRefName"],
+                  "head_sha": pr["headRefOid"],
+                  "action": "manual",
+              }])
+              print(f"手动审查单个 PR #{pr['number']}（目标分支 {pr['baseRefName']}）")
+              sys.exit(0)
+
+          # 留空或填 all：列出全部未审过最新提交的非草稿 Open PR
+          out = subprocess.check_output(
+              [
+                  "gh", "pr", "list",
+                  "--repo", repo,
+                  "--state", "open",
+                  "--limit", "100",
+                  "--json", "number,isDraft,author,baseRefName,headRefOid,comments",
+              ],
+              text=True,
+              encoding="utf-8",
+          )
+          prs = json.loads(out)
+          selected = []
+          for pr in sorted(prs, key=lambda x: int(x["number"])):
+              num = str(pr["number"])
+              if pr.get("isDraft"):
+                  print(f"跳过草稿 PR #{num}")
+                  continue
+              author = pr.get("author") or {}
+              login = str(author.get("login") or "")
+              if author.get("is_bot") or login.endswith("[bot]"):
+                  print(f"跳过机器人 PR #{num}（{login}）")
+                  continue
+
+              head_sha = str(pr.get("headRefOid") or "")
+              raw_comments = pr.get("comments") or []
+              if isinstance(raw_comments, dict):
+                  raw_comments = raw_comments.get("nodes") or []
+
+              last_sha = None
+              for c in reversed(raw_comments):
+                  body = (c.get("body") or "").strip()
+                  if not body.startswith("🤖 Claude 自动审查"):
+                      continue
+                  m = re.search(r"审查到的提交[：:]\s*([0-9a-fA-F]{7,40})", body)
+                  if m:
+                      last_sha = m.group(1)
+                      break
+
+              if last_sha and head_sha.lower().startswith(last_sha.lower()):
+                  print(f"跳过已审过最新提交的 PR #{num}（{last_sha}）")
+                  continue
+
+              selected.append({
+                  "number": num,
+                  "base_ref": pr["baseRefName"],
+                  "head_sha": head_sha,
+                  "action": "batch",
+              })
+
+          print(f"本次将批量审查 {len(selected)} 个 PR：{[x['number'] for x in selected]}")
+          if not selected:
+              print("::notice title=Claude 审查::当前所有非草稿 Open PR 的最新提交都已审查过，无需重复审查。")
+          write_outputs(selected)
+          PY
+
+  review:
+    name: Claude 审查 #${{ matrix.pr.number }}
+    needs: resolve
+    if: needs.resolve.outputs.has_prs == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        pr: ${{ fromJson(needs.resolve.outputs.prs) }}
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
       - name: 检出目标分支（不是 PR 的代码）
-        if: env.HAS_ANTHROPIC_KEY == 'true'
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           fetch-depth: 0
           persist-credentials: false
 
       - name: 取 PR 的提交与目标分支（只取对象，不检出、不运行）
-        if: env.HAS_ANTHROPIC_KEY == 'true'
         env:
-          PR_NUMBER: ${{ steps.pr.outputs.number }}
-          BASE_REF: ${{ steps.pr.outputs.base_ref }}
+          PR_NUMBER: ${{ matrix.pr.number }}
+          BASE_REF: ${{ matrix.pr.base_ref }}
         run: |
           git fetch --no-tags origin "+refs/heads/${BASE_REF}:refs/remotes/origin/${BASE_REF}" "+refs/pull/${PR_NUMBER}/head:refs/remotes/pr/head"
 
       - name: 安装 Python
-        if: env.HAS_ANTHROPIC_KEY == 'true'
         uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
           python-version: "3.13"
 
       - name: 安装 Claude Agent SDK
-        if: env.HAS_ANTHROPIC_KEY == 'true'
         run: python -m pip install --no-cache-dir claude-agent-sdk
 
       - name: 运行 Claude Agent SDK 审查
-        if: env.HAS_ANTHROPIC_KEY == 'true'
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          PR_NUMBER: ${{ steps.pr.outputs.number }}
-          BASE_REF: ${{ steps.pr.outputs.base_ref }}
-          HEAD_SHA: ${{ steps.pr.outputs.head_sha }}
-          EVENT_ACTION: ${{ steps.pr.outputs.action }}
+          PR_NUMBER: ${{ matrix.pr.number }}
+          BASE_REF: ${{ matrix.pr.base_ref }}
+          HEAD_SHA: ${{ matrix.pr.head_sha }}
+          EVENT_ACTION: ${{ matrix.pr.action }}
           CLAUDE_MODEL: claude-sonnet-5-5
           CLAUDE_MAX_TURNS: "30"
           CLAUDE_MAX_BUDGET_USD: "2.0"

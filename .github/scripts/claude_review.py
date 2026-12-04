@@ -242,6 +242,12 @@ async def run_review() -> None:
 
     last_reviewed_sha = find_last_reviewed_sha(repo, pr_number)
     if last_reviewed_sha:
+        if event_action != "manual" and head_sha.lower().startswith(last_reviewed_sha.lower()):
+            print(
+                f"PR #{pr_number} 最新提交 {head_sha[:7]} 已审查过（{last_reviewed_sha}），"
+                "没有新改动，跳过本次审查。"
+            )
+            return
         print(f"检测到上次审查提交：{last_reviewed_sha}，将尝试增量审查。")
 
     prompt = build_prompt(
