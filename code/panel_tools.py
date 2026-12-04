@@ -23,12 +23,24 @@ bp = Blueprint("tools", __name__)
 # 工具页的卡片：(页面, 名字, 一句话, 图标)。图标是 24×24 的线条画（和侧边栏一样 stroke 2），写在 tools.html 的 tool_icons 里
 TOOLS = (
     ("tools.launch", "启动项", "点选想要的 Apex 启动项，拼成一行，一键复制到 Steam 或 EA App；也能抄别的玩家分享的方案", "launch"),
+    ("tools.apex_settings", "游戏设置方案", "预览准星和激光颜色，整理画面、操控和音频设置，保存或导入方案", "settings"),
+    ("tools.apex_help", "语音包与启动排查", "在 Steam 或 EA App 下载配音，排查游戏打不开、闪退和设置没生效", "help"),
 )
 
 
 @bp.route("/tools")
 def page():
     return render_template("tools.html", tools=TOOLS)
+
+
+@bp.route("/tools/apex-settings")
+def apex_settings():
+    return render_template("tools_apex_settings.html")
+
+
+@bp.route("/tools/apex-help")
+def apex_help():
+    return render_template("tools_apex_help.html", where=launch_options.WHERE)
 
 
 @bp.route("/tools/launch-options")

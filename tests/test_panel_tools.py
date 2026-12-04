@@ -45,6 +45,15 @@ def checks():
     side = re.search(r'<a href="/tools"[^>]*>', html)
     out["工具页能打开，侧边栏的\"工具\"是当前页"] = tools.status_code == 200 and bool(side) and 'aria-current="page"' in side.group(0)
     out["工具页：「启动项」卡片链到 /tools/launch-options"] = 'href="/tools/launch-options"' in html and "启动项" in text(html)
+    for path, label in (("apex-settings", "游戏设置方案"), ("apex-help", "语音包与启动排查")):
+        route = f"/tools/{path}"
+        detail = client.get(route)
+        detail_html = detail.get_data(as_text=True)
+        detail_side = re.search(r'<a href="/tools"[^>]*>', detail_html)
+        out[f"{label}：工具卡片、子页和侧边栏"] = (
+            f'href="{route}"' in html and detail.status_code == 200 and label in text(detail_html)
+            and bool(detail_side) and 'aria-current="true"' in detail_side.group(0))
+    out["游戏设置方案的脚本可以加载"] = client.get("/static/tools_apex_settings.js").status_code == 200
 
     page = client.get("/tools/launch-options")
     html = page.get_data(as_text=True)
@@ -81,6 +90,8 @@ def checks():
         "选一个" in words and html.count('data-set="window"') == 3 and html.count('data-set="voice"') == 3)
     out["页面：右边的框（已选几项、清空、复制、自己加）"] = all(
         f'id="{name}"' in html for name in ("lo-count", "lo-clear", "lo-cmd", "lo-copy", "lo-extra"))
+    out["页面：启动项可以粘贴导入，有撤销入口"] = all(
+        f'id="{name}"' in html for name in ("lo-import-form", "lo-import", "lo-import-undo"))
     out["页面：贴到哪儿写了 Steam 和 EA App"] = "贴到哪儿" in words and "启动选项" in words and "高级启动选项" in words
     credit = re.search(r'<p class="lo-credit">.*?</p>', html, re.S)
     out["页面最下面：感谢 shengerq，点名字用浏览器打开他的 GitHub"] = bool(credit) and (
