@@ -1220,18 +1220,34 @@ time.sleep(60)
 def alive_denied_checks():
     """打不开别人的进程（ACCESS_DENIED）要当作还活着；只有 INVALID_PARAMETER 才算已退出。
     判活看 WaitForSingleObject 是否超时，不看退出码（进程正常退出码 259 会被旧写法误判成活着）。"""
+    import ctypes
     from unittest.mock import patch
-    k = process_info._kernel32
-    with patch.object(k, "OpenProcess", return_value=None),          patch.object(k, "GetLastError", return_value=5):  # ERROR_ACCESS_DENIED
+    k = process_info._process_kernel32
+
+    def open_fail(code):
+        def fake(*args):
+            ctypes.set_last_error(code)
+            return None
+        return fake
+
+    with patch.object(k, "OpenProcess", side_effect=open_fail(5)):  # ERROR_ACCESS_DENIED
         denied = process_info.alive(4242)
-    with patch.object(k, "OpenProcess", return_value=None),          patch.object(k, "GetLastError", return_value=87):  # ERROR_INVALID_PARAMETER
+    with patch.object(k, "OpenProcess", side_effect=open_fail(87)):  # ERROR_INVALID_PARAMETER
         gone = process_info.alive(4242)
     with patch.object(k, "OpenProcess", return_value=1),          patch.object(k, "WaitForSingleObject", return_value=258),          patch.object(k, "CloseHandle", return_value=True):  # WAIT_TIMEOUT = 还活着
         still = process_info.alive(4242)
     with patch.object(k, "OpenProcess", return_value=1),          patch.object(k, "WaitForSingleObject", return_value=0),          patch.object(k, "CloseHandle", return_value=True):  # WAIT_OBJECT_0 = 已退出
         exited = process_info.alive(4242)
-    return {"判活：打不开别人的进程算活着、只有无效 pid 算退出；用等待状态而不是退出码": (
-        denied and not gone and still and not exited)}
+    # 错误码必须是这次 OpenProcess 留下的，不能被上一次调用的旧值带偏
+    ctypes.set_last_error(5)
+    with patch.object(k, "OpenProcess", side_effect=open_fail(87)):
+        fresh = not process_info.alive(4242)
+    return {
+        "判活：打不开别人的进程算活着、只有无效 pid 算退出；用等待状态而不是退出码": (
+            denied and not gone and still and not exited),
+        "判活：错误码取自本次 OpenProcess 的 ctypes 私有槽，不读上一次留下的旧值": fresh,
+    }
+
 
 
 def job_checks(ffmpeg):

@@ -45,14 +45,16 @@ _kernel32.SetPriorityClass.argtypes = [wintypes.HANDLE, wintypes.DWORD]
 _kernel32.SetProcessInformation.argtypes = [wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD]
 _kernel32.SetProcessInformation.restype = wintypes.BOOL
 _psapi.GetProcessMemoryInfo.argtypes = [wintypes.HANDLE, ctypes.POINTER(PROCESS_MEMORY_COUNTERS), wintypes.DWORD]
-_kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
-_kernel32.OpenProcess.restype = wintypes.HANDLE
-_kernel32.WaitForSingleObject.argtypes = [wintypes.HANDLE, wintypes.DWORD]
-_kernel32.WaitForSingleObject.restype = wintypes.DWORD
-_kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
-_kernel32.CloseHandle.restype = wintypes.BOOL
-_kernel32.GetLastError.argtypes = []
-_kernel32.GetLastError.restype = wintypes.DWORD
+# alive() 的 OpenProcess 单独用一份 use_last_error=True 的 WinDLL：
+# ctypes 会在调用后立刻把 Windows 的 last error 存到自己的槽里（ctypes.get_last_error() 读），
+# 不会被中间的 Python 调用覆盖。直接调 kernel32.GetLastError() 可能读到已经被改过的旧值。
+_process_kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+_process_kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+_process_kernel32.OpenProcess.restype = wintypes.HANDLE
+_process_kernel32.WaitForSingleObject.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+_process_kernel32.WaitForSingleObject.restype = wintypes.DWORD
+_process_kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+_process_kernel32.CloseHandle.restype = wintypes.BOOL
 PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
 SYNCHRONIZE = 0x00100000
 WAIT_OBJECT_0 = 0
@@ -139,13 +141,13 @@ def alive(pid):
     不用退出码 == 259：进程正常退出码恰好是 259 时会误判成还活着。
     """
     rights = PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE
-    handle = _kernel32.OpenProcess(rights, False, int(pid))
+    handle = _process_kernel32.OpenProcess(rights, False, int(pid))
     if not handle:
-        return _kernel32.GetLastError() != ERROR_INVALID_PARAMETER
+        return ctypes.get_last_error() != ERROR_INVALID_PARAMETER
     try:
-        return _kernel32.WaitForSingleObject(handle, 0) == WAIT_TIMEOUT
+        return _process_kernel32.WaitForSingleObject(handle, 0) == WAIT_TIMEOUT
     finally:
-        _kernel32.CloseHandle(handle)
+        _process_kernel32.CloseHandle(handle)
 
 
 def descendants(procs, root):
