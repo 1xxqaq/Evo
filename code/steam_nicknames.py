@@ -76,9 +76,3 @@ def login_list():
             raise ValueError("Steam 昵称文件太大")
         return Path(folder), _accounts(raw.decode("utf-8-sig"))
     return None, {}
-
-
-def read():
-    """只返回昵称，缺文件时返回 None。"""
-    folder, accounts = login_list()
-    return list(dict.fromkeys(accounts.values())) if folder else None

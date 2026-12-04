@@ -17,7 +17,8 @@ import { localConfig } from "./tools_apex_config.js";
   const maxFileSize = 32 * 1024;
   const settings = {
     video: {
-      resolution: { label: "分辨率", max: 30, placeholder: "1920 × 1080" },
+      resolution: { label: "分辨率", max: 30, placeholder: "1920 × 1080",
+        note: "游戏菜单里没有的分辨率，游戏可能会改回去；要用拉伸分辨率，应用后把 videoconfig.txt 设成只读" },
       displayMode: { label: "显示模式", options: ["全屏", "无边框窗口", "窗口"] },
       fov: { label: "视野", min: 70, max: 110 },
       sprintShake: { label: "冲刺镜头晃动", options: ["正常", "最小"] },
@@ -81,7 +82,20 @@ import { localConfig } from "./tools_apex_config.js";
         input.placeholder = setting.placeholder;
       }
       label.append(input);
-      container.append(label);
+      if (setting.note) {
+        // 说明放在 label 外面（不算进输入框的名字），读屏用 aria-describedby 念
+        const field = document.createElement("div");
+        const note = document.createElement("p");
+        field.className = "apex-tool-field";
+        note.className = "note apex-tool-note";
+        note.id = `apex-note-${key}`;
+        note.textContent = setting.note;
+        input.setAttribute("aria-describedby", note.id);
+        field.append(label, note);
+        container.append(field);
+      } else {
+        container.append(label);
+      }
     }
   }
 

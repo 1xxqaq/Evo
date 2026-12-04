@@ -7,14 +7,20 @@
   "选一个"的组至少两项；核实过已经没用或说法不对的（DX12 那条、-resX、-freq……）不在里面（用户定的：不放）
 - 页面上：每一项的参数、要填数字的默认值；右边的框、复制、贴到哪儿（Steam、EA App）；最下面感谢 shengerq，
   点名字用浏览器打开他的 GitHub
-- 不读游戏的任何文件，不改 Steam / EA App（launch_options.py、panel_tools.py 里没有读写文件、打开程序的代码）
+- 启动项清单、工具页路由里不直接读写文件、不打开程序、不读注册表（launch_options.py、panel_tools.py）；
+  游戏设置和 Steam 启动项的本机读写都在 apex_config_files.py 等里，要玩家预览确认、退出游戏才写，写前备份到数据文件夹的
+  data/apex-config-backups；只读文件、链接（符号链接、目录联接）里的配置不碰，短文件名路径照常读
 - 匿名统计的页面时长里有这两页
 
 运行：python tests/test_panel_tools.py
 """
 
+import ctypes
 import json
+import os
 import re
+import stat
+import subprocess
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
@@ -24,6 +30,7 @@ from fake_game import report  # 要在项目代码之前导入（设置临时数
 import launch_options
 import panel_app
 import panel_tools
+import paths
 import steam_nicknames
 import game_aspect
 from apex_config_files import ConfigFile, write_changes
@@ -64,17 +71,12 @@ def checks():
             and bool(detail_side) and 'aria-current="true"' in detail_side.group(0))
     out["游戏设置方案的脚本可以加载"] = client.get("/static/tools_apex_settings.js").status_code == 200
 
-    url = "/tools/apex-settings/steam-nicknames"
-    with patch.object(steam_nicknames, "read", return_value=["玩家 <测试>"]) as read:
-        detail = client.get("/tools/apex-settings")
-        out["Steam 昵称：打开页面、GET 接口或不带口令时都不读取"] = (
-            b'id="apex-steam-read"' not in detail.data and b'name="launch"' not in detail.data
-            and client.get(url).status_code == 405
-            and client.post(url).status_code == 403 and not read.called)
-        response = client.post(url, data={"token": panel_app.app.config["TOKEN"]})
-        out["Steam 昵称：点击后只返回昵称，禁止缓存"] = (
-            read.call_count == 1 and response.json == {"names": ["玩家 <测试>"]}
-            and response.headers["Cache-Control"] == "no-store")
+    detail = client.get("/tools/apex-settings")
+    out["游戏设置方案：打开页面时不出现 Steam 账号和启动项"] = (
+        b'id="apex-steam-read"' not in detail.data and b'name="launch"' not in detail.data)
+    script = (ROOT / "panel" / "static" / "tools_apex_settings.js").read_text(encoding="utf-8")
+    out["游戏设置方案：分辨率下面说明菜单里没有的会被改回去、拉伸分辨率要把 videoconfig.txt 设成只读"] = (
+        "游戏菜单里没有的分辨率" in script and "videoconfig.txt 设成只读" in script)
     source = r'''"users"
     {
         "76561197960265729" { "AccountName" "private" "PersonaName" "中文 \"昵称\"" }
@@ -139,7 +141,7 @@ def checks():
 
     code = (Path(launch_options.__file__).read_text(encoding="utf-8")
             + Path(panel_tools.__file__).read_text(encoding="utf-8"))
-    out["只生成文字：不读写文件、不打开程序（只看不动）"] = not re.search(
+    out["启动项清单、工具页路由里不直接读写文件、不打开程序、不读注册表（本机配置都交给 apex_config_files，要先预览确认）"] = not re.search(
         r"\bopen\(|read_text|write_text|subprocess|os\.startfile|Path\(|winreg", code)
 
     out["匿名统计：工具页和启动项页算页面时长"] = (
@@ -168,7 +170,7 @@ def local_config_checks(client, root):
         return client.post(f"/tools/apex-settings/local/{scope}/{action}", data={"token": token, **data})
 
     backup_root = root / "backups"
-    with (patch.object(game_aspect, "VIDEO_CONFIG", video), patch.object(panel_tools, "LOCAL_DIR", backup_root),
+    with (patch.object(game_aspect, "VIDEO_CONFIG", video), patch.object(paths, "DB_DIR", backup_root),
           patch.object(steam_nicknames, "login_list", return_value=(root / "Steam", {"123": "测试昵称"})),
           patch("game_detect.process_names", return_value={"explorer.exe"}) as processes):
         out["本机配置：读到音量和灵敏度"] = post("game", "read").json["values"] == {
@@ -192,6 +194,8 @@ def local_config_checks(client, root):
             and updated["colors"] == {"reticle": "#ff1000"} and b'untouched "yes"\r\n' in settings.read_bytes()
             and video.read_bytes() == original[video.name].replace('"0.50"'.encode("utf-16-le"), '"0.6"'.encode("utf-16-le"))
             and all((Path(applied.json["backup"]) / name).read_bytes() == raw for name, raw in original.items()))
+        out["本机配置：原件备份在数据文件夹的 data/apex-config-backups/game 里"] = (
+            Path(applied.json["backup"]).parent == backup_root / "apex-config-backups" / "game")
         out["本机配置：拒绝未知字段和非法数值"] = all(
             post("game", "preview", changes=json.dumps(changes)).status_code == 400
             for changes in ({"arbitrary": 1}, {"mouseSens": 100}, {"mouseSens": True}))
@@ -227,11 +231,66 @@ def local_config_checks(client, root):
             out["本机配置：第二个文件写入失败时恢复第一个文件"] = all(item.path.read_bytes() == item.raw for item in originals)
         else:
             out["本机配置：第二个文件写入失败时恢复第一个文件"] = False
+
+    before = settings.read_bytes()
+    settings.chmod(stat.S_IREAD)
+    try:
+        write_changes([(ConfigFile.read(settings), b"new")], backup_root / "readonly", lambda: None)
+    except ConfigError as error:
+        message = str(error)
+    else:
+        message = ""
+    finally:
+        settings.chmod(stat.S_IREAD | stat.S_IWRITE)
+    out["本机配置：只读文件不改，提示可能是为拉伸分辨率设的、要先取消只读"] = (
+        settings.read_bytes() == before and "settings.cfg 被设成了只读" in message
+        and "拉伸分辨率" in message and "取消只读" in message)
+    out.update(link_checks(root))
+    return out
+
+
+def link_checks(root):
+    """路径检查：上层文件夹是目录联接时拒绝（提示写出是哪一级）；Windows 短文件名（XXXXXX~1）的路径照常读。"""
+    out = {}
+    real = root / "real-saved-games"
+    (real / "Apex" / "local").mkdir(parents=True)
+    raw = b'"VideoConfig"\r\n{\r\n}\r\n'
+    (real / "Apex" / "local" / "videoconfig.txt").write_bytes(raw)
+    link = root / "linked-saved-games"
+    made = subprocess.run(["cmd", "/c", "mklink", "/J", str(link), str(real)], capture_output=True).returncode == 0
+    try:
+        message = ""
+        if made:
+            try:
+                ConfigFile.read(link / "Apex" / "local" / "videoconfig.txt")
+            except ConfigError as error:
+                message = str(error)
+        out["本机配置：上层文件夹是目录联接时不读，提示里写出是哪一级（「linked-saved-games」）"] = (
+            made and "「linked-saved-games」" in message and "目录联接" in message)
+    finally:
+        if link.is_junction():
+            os.rmdir(link)  # 只删联接本身，不碰里面的东西
+
+    folder = root / "a long folder name for short path"
+    folder.mkdir()
+    target = folder / "videoconfig.txt"
+    target.write_bytes(raw)
+    buffer = ctypes.create_unicode_buffer(1024)
+    length = ctypes.windll.kernel32.GetShortPathNameW(str(target), buffer, len(buffer))
+    short = buffer.value if 0 < length < len(buffer) else ""
+    if not short or short.casefold() == str(target).casefold():
+        print("  ⏭ 跳过：这个盘没有 Windows 短文件名（8.3 名字关掉了），没法试短文件名路径")
+    else:
+        try:
+            ok = ConfigFile.read(Path(short)).raw == raw
+        except ConfigError:
+            ok = False
+        out[f"本机配置：路径里有 Windows 短文件名（{Path(short).parent.name}）时照常读，不误判成链接"] = ok
     return out
 
 
 def main():
-    print("工具页和启动项（侧边栏、卡片、清单、页面、感谢、只生成文字、页面时长）")
+    print("工具页和启动项（侧边栏、卡片、清单、页面、感谢、本机配置读写、页面时长）")
     db = storage.DB_PATH.parent / "tools-test.db"
     storage.connect(db).close()
     panel_app.app.config["DB"] = str(db)

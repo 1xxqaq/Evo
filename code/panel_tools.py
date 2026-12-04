@@ -26,10 +26,9 @@ import account
 import apex_config_edit
 import community
 import launch_options
-import steam_nicknames
+import paths
 import steam_apex_options
 from apex_config_files import ConfigError, revision, write_changes
-from paths import LOCAL_DIR
 
 bp = Blueprint("tools", __name__)
 _config_lock = threading.Lock()
@@ -91,7 +90,8 @@ def local_config(scope, action):
                     "scope": scope, "account": selected, "requested": requested, "revision": rev}) if changes else ""})
             if not changes:
                 raise ConfigError("没有需要应用的改动")
-            backup = write_changes(changes, LOCAL_DIR / "apex-config-backups" / scope,
+            # 备份放在数据文件夹的 data 里（"更改数据位置"时跟着搬）
+            backup = write_changes(changes, paths.DB_DIR / "apex-config-backups" / scope,
                                    lambda: apex_config_edit.require_closed(steam=steam))
             return _private_json({"backup": backup})
     except BadData:
@@ -106,17 +106,6 @@ def _private_json(value, status=200):
     response = jsonify(value)
     response.headers["Cache-Control"] = "no-store"
     return response, status
-
-
-@bp.post("/tools/apex-settings/steam-nicknames")
-def steam_names():
-    try:
-        names = steam_nicknames.read()
-    except (OSError, ValueError):
-        result = {"error": "暂时无法读取本机 Steam 昵称"}
-    else:
-        result = {"error": "没找到本机 Steam 的登录列表"} if names is None else {"names": names}
-    return _private_json(result)
 
 
 @bp.route("/tools/apex-help")

@@ -13,6 +13,19 @@ class ConfigError(ValueError):
     pass
 
 
+def _refuse_links(path):
+    """文件本身和上面各级文件夹有一级是链接（符号链接、目录联接）就不读写。
+
+    逐级问 is_symlink / is_junction，不拿 resolve() 和原路径比：路径里有 Windows 短文件名
+    （如 C:\\Users\\XXXXXX~1）时两种写法不一样，会被误判成链接。"""
+    path = Path(path).absolute()
+    for level in (path, *path.parents):
+        if level.is_symlink() or level.is_junction():
+            name = level.name or str(level)
+            raise ConfigError(f"「{name}」是指向别的位置的链接（符号链接或目录联接），为了不改错文件，"
+                              "Evo 不读写链接里的配置，请在游戏或 Steam 里修改")
+
+
 @dataclass
 class ConfigFile:
     path: Path
@@ -23,8 +36,7 @@ class ConfigFile:
 
     @classmethod
     def read(cls, path, limit=16 * 1024 * 1024):
-        if path.is_symlink() or path.is_junction() or path.resolve() != path.absolute():
-            raise ConfigError(f"{path.name} 指向其他位置，无法安全修改")
+        _refuse_links(path)
         with path.open("rb") as stream:
             raw = stream.read(limit + 1)
         if len(raw) > limit:
@@ -120,7 +132,7 @@ def write_changes(changes, backup_root, guard):
     """changes 是 [(原件, 新字节)]。备份全部原件后逐文件替换，普通写入失败时回滚。"""
     for file, _ in changes:
         if not file.path.stat().st_mode & stat.S_IWRITE:
-            raise ConfigError(f"{file.path.name} 是只读文件")
+            raise ConfigError(f"{file.path.name} 被设成了只读（可能是你为了拉伸分辨率设的），Evo 不会改它；要改请先取消只读")
     guard()
     backup_root.mkdir(parents=True, exist_ok=True)
     backup = Path(tempfile.mkdtemp(prefix="backup-", dir=backup_root))

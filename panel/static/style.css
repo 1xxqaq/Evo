@@ -2809,6 +2809,7 @@ button.watch-mate:focus-visible { outline: 2px solid var(--p3-bg); outline-offse
 .apex-tool-section ol { margin: 0; padding-inline-start: 24px; line-height: 1.75; }
 .apex-tool-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 14px; }
 .apex-tool-field { display: grid; gap: 5px; align-content: start; font-size: 13px; }
+.apex-tool-note { line-height: 1.6; overflow-wrap: anywhere; }
 .apex-tool-field :is(input:not([type="color"]), select, textarea) { width: 100%; min-width: 0; }
 .apex-tool-field input[type="number"] { font: inherit; color: var(--text); background: var(--select-bg); min-height: 38px;
   padding: 8px 12px; border: 1px solid var(--input-border); border-radius: 4px; }
