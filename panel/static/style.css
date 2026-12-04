@@ -1231,7 +1231,8 @@ table.stats-table { width: 100%; border-collapse: collapse; }
 .maps-sched-open svg { flex: none; }
 .maps-sched-open:hover { color: var(--text); }
 .maps-sched-open:focus-visible { outline: 2px solid var(--p3-bg); outline-offset: 2px; }
-.dialog.maps-sched-dialog { width: min(640px, calc(100vw - 32px)); }
+/* 弹窗自己当容器：窄的时候怎么排按弹窗的宽度算（@container sched），不用 @media（内容区不按窗口宽度，见 .page 那条和 tests/test_side.py） */
+.dialog.maps-sched-dialog { width: min(640px, calc(100vw - 32px)); container: sched / inline-size; }
 .sched-same { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 24px; padding: 12px 16px; border-radius: 6px;
   background: var(--info-bg); border: 1px solid var(--info-border); }
 .sched-same-k { color: var(--info-text); font-size: 13px; }
@@ -1271,7 +1272,7 @@ table.stats-table { width: 100%; border-collapse: collapse; }
 .sched-now span { color: var(--accent); }
 .sched-same-line span { color: var(--info-text); }
 .sched-foot { margin: 0; color: var(--muted); font-size: 12px; line-height: 1.7; }
-@media (max-width: 560px) {
+@container sched (max-width: 560px) {
   .sched-heads, .sched-body { grid-template-columns: 40px minmax(0, 1fr) minmax(0, 1fr); column-gap: 6px; }
   .sched-grid, .sched-line { left: 46px; }
   .sched-blk { padding: 1px 6px; gap: 6px; }
