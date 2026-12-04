@@ -1,6 +1,8 @@
 """Evo 窗口左边的侧边栏（_side.html、base.html，2026-11-19 用户要求，代替原来顶部那一行）。不用截图，不开浏览器（Flask 自带的测试客户端）。
 
-- 每一页都有侧边栏：EVO 标志、导航（总览、战绩、录像（2026-12-01 起常驻）、数据、赛季、赛事、反馈、设置，"反馈""设置"推到最下面）、「Evo 占用」、展开 / 收起按钮
+- 每一页都有侧边栏：EVO 标志、导航（总览、战绩、录像（2026-12-01 起常驻）、数据、电竞、工具、反馈、设置，"反馈""设置"推到最下面）、「Evo 占用」、展开 / 收起按钮
+- 「赛季」页 2026-12-03 并进数据页（数据页最上面的「赛季」标签）：侧边栏里没有「赛季」，在赛季页时「数据」算选中（"当前一组"）；
+  赛季倒计时同一天从侧边栏挪到总览页（给侧边栏的赞助位腾地方）
 - 导航每一项有图标和文字；这一页的那一项写着 aria-current，垫着底色（nav-pill）
 - 从别的页面点过来：底色带着"从第几项过来"，脚本按实际位置量出滑多远；同一页里的操作不滑
 - 主题按钮两个（展开时在标志右边、收起时在最下面），都能切换；展开 / 收起按钮控制侧边栏
@@ -25,7 +27,7 @@ import storage
 
 ROOT = Path(__file__).resolve().parent.parent
 FOLDER = Path(tempfile.mkdtemp(prefix="evo-side-", dir=storage.DB_PATH.parent.parent))
-PAGES = {"/": "总览", "/matches": "战绩", "/recordings": "录像", "/stats": "数据", "/seasons": "赛季", "/esports": "电竞", "/tools": "工具", "/feedback": "反馈",
+PAGES = {"/": "总览", "/matches": "战绩", "/recordings": "录像", "/stats": "数据", "/esports": "电竞", "/tools": "工具", "/feedback": "反馈",
          "/settings": "设置"}
 
 
@@ -55,7 +57,7 @@ def main():
         for s in sides.values())
     nav = re.findall(r'<nav class="nav".*?</nav>', sides["/"], re.S)[0]
     links = re.findall(r"<a .*?</a>", nav, re.S)
-    out["导航：总览、战绩、录像（常驻）、数据、赛季、电竞、工具、反馈、设置，每一项一个图标（工具 2026-12-02 加的）"] = (
+    out["导航：总览、战绩、录像（常驻）、数据、电竞、工具、反馈、设置，每一项一个图标（工具 2026-12-02 加的，赛季 2026-12-03 并进数据页）"] = (
         text(nav).split() == list(PAGES.values()) and all('class="nav-icon"' in a for a in links))
     out["\"反馈\"\"设置\"推到最下面：\"反馈\"上有 nav-end，只有它（2026-11-30 加的反馈）"] = (
         [text(a) for a in links if "nav-end" in a] == ["反馈"])
@@ -65,10 +67,26 @@ def main():
         current_ok &= len(here) == 1 and text(here[0]) == label and 'class="active' in here[0] and "nav-pill" in here[0]
     out["这一页的那一项：aria-current、active、垫着底色（每一页只有一项）"] = current_ok
 
+    seasons_page = client.get("/seasons").get_data(as_text=True)
+    group = re.findall(r'<a [^>]*class="active[^"]*"[^>]*>.*?</a>', side_of(seasons_page), re.S)
+    tabs = re.findall(r'<nav class="seg stats-tabs".*?</nav>', seasons_page, re.S)
+    out["赛季页（并进数据页）：侧边栏「数据」选中、念\"当前一组\"；最上面三个标签，「赛季」是这一页"] = (
+        len(group) == 1 and text(group[0]) == "数据" and 'aria-current="true"' in group[0] and "nav-pill" in group[0]
+        and 'aria-current="page"' not in side_of(seasons_page)
+        and len(tabs) == 1 and text(tabs[0]).split() == ["我的", "全体玩家", "赛季"]
+        and re.search(r'<a href="/seasons" class="on" aria-current="page">赛季</a>', tabs[0]) is not None)
+    stats_tabs = re.findall(r'<nav class="seg stats-tabs".*?</nav>', pages["/stats"], re.S)
+    out["数据页\"我的\"也有「赛季」标签，「我的」是这一页"] = (
+        len(stats_tabs) == 1 and '<a href="/seasons" class="">赛季</a>' in stats_tabs[0]
+        and re.search(r'class="on" aria-current="page">我的</a>', stats_tabs[0]) is not None)
+    out["侧边栏里没有赛季倒计时了，总览页左列有赛季倒计时卡片（每页都有的只剩 Evo 占用、素材池）"] = (
+        all("season-cd" not in s for s in sides.values())
+        and ('id="season-cd"' in pages["/"]) == (panel_app.seasons.countdown_card() is not None))
+
     came = client.get("/", headers={"Referer": "http://localhost/settings"}).get_data(as_text=True)
     same = client.get("/", headers={"Referer": "http://localhost/"}).get_data(as_text=True)
-    out["从设置页点过来：底色从下面第 8 项滑过来（脚本量距离；录像常驻、加了工具以后）；同一页里不滑"] = (
-        re.search(r'class="nav-pill slide" data-shift="8"', came) is not None
+    out["从设置页点过来：底色从下面第 7 项滑过来（脚本量距离；录像常驻、加了工具、赛季并进数据页以后）；同一页里不滑"] = (
+        re.search(r'class="nav-pill slide" data-shift="7"', came) is not None
         and "nav-pill slide" not in same and "offsetTop" in came)
 
     home = pages["/"]

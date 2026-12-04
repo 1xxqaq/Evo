@@ -1,0 +1,11 @@
+# Evo 的 GitHub 标签（Issue 表单用到的，和 GitHub 上建好的保持一致）
+# 先只用这几个：bug、enhancement 是仓库原有的；waiting-screenshots 给缺截图的识别适配 Issue 用（不勉强适配：没有真实截图不改识别规则）
+- name: "bug"
+  color: "d73a4a"
+  description: "Something isn't working"
+- name: "enhancement"
+  color: "a2eeef"
+  description: "New feature or request"
+- name: "waiting-screenshots"
+  color: "fef2c0"
+  description: "等玩家补充完整、未裁剪的游戏截图"

@@ -2,7 +2,8 @@
 // 用 Node 自带的 SQLite 当 D1（建表用 schema.sql）、假的 R2、假的限速、假的 Cloudflare 缓存、假的账户服务器：
 // 认人（Evo 的钥匙、网站的 Cookie、钥匙作废）、上传（格式、大小、SHA-256、重复、覆盖表、份数、截图时刻和局）、征集清单、贡献榜（只算网站上传的、默认匿名、
 // 自己选显示、邮箱前缀和词表不能显示、后台藏昵称、拉黑）、我的（列、下载、删、不能动别人的）、网站登录（钥匙马上作废、
-// Cookie、防跨站伪造、Turnstile）、注销时全删（能重复调、注销那一刻正好在传的不留）、后台（藏、删、征集清单）。
+// Cookie、防跨站伪造、Turnstile）、注销时全删（能重复调、注销那一刻正好在传的不留）、后台（藏、删、征集清单）、
+// 配额（2026-12-04：一共、24 小时的字节和份数，新账户每天少一些，超了回 429 quota）。
 
 import { readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
@@ -249,6 +250,59 @@ check(await pool.deleteItem(env, knockShot.json.id) && DB.one("SELECT n FROM cov
 const slow = { ...env, UPLOAD_LIMITER: new FakeLimiter(1) };
 await put(alice, jpeg(1100, 5), { environment: slow });
 check((await put(alice, jpeg(1100, 6), { environment: slow })).status === 429, "一分钟传太多：429");
+
+// ---------- 配额（2026-12-04 安全修复）：一共、24 小时的字节和份数，新账户每天少一些；超了回 429 quota，不存 ----------
+{
+  const qenv = { DB: new FakeD1(), FILES: new FakeR2(), ACCOUNT, UPLOAD_LIMITER: new FakeLimiter(100000) };
+  const now = Date.now();
+  let seq = 0;
+  const fakeItem = (accountId, at, bytes) => {  // 直接往 items 里放一行（假装以前传过、很大），不真占内存
+    seq += 1;
+    qenv.DB.run("INSERT INTO items (id, account_id, kind, source, content_type, bytes, sha256, r2_key, created_at) "
+      + "VALUES (?, ?, 'image', 'evo', 'image/jpeg', ?, ?, 'x', ?)", pool.newId(at), accountId, bytes, seq.toString(16).padStart(64, "0"), at);
+  };
+  const quotaPut = (token, n, seed) => put(token, jpeg(n, seed), { environment: qenv });
+  const stored = () => qenv.FILES.objects.size;
+
+  // 新账户（第一次传起 7 天内）：每天 QUOTA_DAY_NEW
+  const newId = ACCOUNT.add("newbie@example.com", "新人");
+  const newbie = ACCOUNT.token("newbie@example.com");
+  check((await quotaPut(newbie, 2000, 1)).status === 200, "新账户第一份：照收");
+  fakeItem(newId, now - 3600 * 1000, pool.QUOTA_DAY_NEW - 3000);
+  const before = stored();
+  const q1 = await quotaPut(newbie, 2000, 2);
+  check(q1.status === 429 && q1.json.error === "quota" && q1.json.which === "day" && q1.json.max === pool.QUOTA_DAY_NEW && stored() === before,
+    "新账户 24 小时里快传满 200 MB：429 quota（Evo 这一轮先停、过会儿再传，不会当成不收丢掉），文件不存");
+  const again = await put(newbie, jpeg(2000, 1), { environment: qenv });
+  check(again.status === 200 && again.json.duplicate === true, "超了配额时，传过的文件照样回\"传过了\"（不算新的一份）");
+
+  // 老账户（第一次传是 8 天以前）：每天 QUOTA_DAY
+  const oldId = ACCOUNT.add("veteran@example.com", "老玩家");
+  const veteran = ACCOUNT.token("veteran@example.com");
+  fakeItem(oldId, now - 8 * 86400 * 1000, 1000);
+  fakeItem(oldId, now - 25 * 3600 * 1000, pool.QUOTA_DAY - 1000);  // 25 小时以前的不算今天
+  fakeItem(oldId, now - 3600 * 1000, pool.QUOTA_DAY_NEW + 10 * pool.MB);
+  check((await quotaPut(veteran, 2000, 3)).status === 200, "老账户今天传了 210 MB（超过新账户的量、没到 1 GB），25 小时以前的不算：照收");
+  fakeItem(oldId, now - 1800 * 1000, pool.QUOTA_DAY - pool.QUOTA_DAY_NEW - 10 * pool.MB - 3000);
+  const q2 = await quotaPut(veteran, 4000, 4);
+  check(q2.status === 429 && q2.json.which === "day" && q2.json.max === pool.QUOTA_DAY, "老账户 24 小时里快传满 1 GB：429 quota");
+
+  // 24 小时最多 QUOTA_DAY_ITEMS 份
+  const manyId = ACCOUNT.add("many@example.com", "很多");
+  const many = ACCOUNT.token("many@example.com");
+  fakeItem(manyId, now - 9 * 86400 * 1000, 10);
+  for (let i = 0; i < pool.QUOTA_DAY_ITEMS; i += 1) fakeItem(manyId, now - 3600 * 1000 + i, 10);
+  const q3 = await quotaPut(many, 1500, 5);
+  check(q3.status === 429 && q3.json.which === "day_items" && q3.json.max === pool.QUOTA_DAY_ITEMS, `24 小时里传了 ${pool.QUOTA_DAY_ITEMS} 份：429 quota`);
+
+  // 一共最多 QUOTA_TOTAL（按算数的 contributors.bytes）
+  qenv.DB.run("UPDATE contributors SET bytes = ? WHERE account_id = ?", pool.QUOTA_TOTAL - 1000, oldId);
+  qenv.DB.run("DELETE FROM items WHERE account_id = ? AND created_at > ?", oldId, now - 86400 * 1000);  // 今天的清掉，只看一共的
+  const q4 = await quotaPut(veteran, 2000, 6);
+  check(q4.status === 429 && q4.json.which === "total" && q4.json.max === pool.QUOTA_TOTAL, "一共快到 20 GB：429 quota");
+  qenv.DB.run("UPDATE contributors SET bytes = ? WHERE account_id = ?", pool.QUOTA_TOTAL - 3000, oldId);
+  check((await quotaPut(veteran, 2000, 7)).status === 200, "删掉一些以后（一共没到）：照收");
+}
 
 // ---------- 贡献榜：只算网站上传的，默认匿名，自己选显示 ----------
 async function webLogin(email) {  // 网站登录，回 Cookie 和防跨站伪造的头

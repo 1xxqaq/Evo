@@ -2,7 +2,8 @@
 {% from "_season_import.html" import import_box, import_script with context %}
 {% block title %}赛季 · Evo{% endblock %}
 
-{# "赛季"页面（panel_seasons.py，2026-11-01 用户选的单独一页）：录入模式、待核对、保存过的历史赛季 #}
+{# 数据页的「赛季」标签（panel_seasons.py；2026-11-01 用户选的单独一页，2026-12-03 并进数据页，最上面和"我的""全体玩家"一样的切换）：
+   录入模式、待核对、保存过的历史赛季 #}
 {% set here = url_for('seasons.page', kind=None if kind == 'all' else kind) %}
 
 {# 15 个数的输入框（三行五列）。对不上的格子：黄框、aria-invalid，读屏软件念到时连着念原因；约数在名字后面标"约" #}
@@ -36,6 +37,10 @@
 {% macro whole(x) %}{{ '—' if x is none else '{:,.0f}'.format(x) }}{% endmacro %}
 
 {% block content %}
+
+<div class="stats-top">
+  {% with tab='seasons' %}{% include "_stats_tabs.html" %}{% endwith %}
+</div>
 
 <section class="card settings-card season-mode" aria-label="录入历史赛季数据">
   {{ import_box(mode, here) }}

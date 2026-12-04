@@ -35,11 +35,12 @@ bucket_name = "evo-pool"
 binding = "ACCOUNT"
 service = "evo-account"
 
-# 同一个账户一分钟最多传几份（只在 Cloudflare 那边短时间计数，不存下来）
+# 同一个账户一分钟最多传几份（只在 Cloudflare 那边短时间计数，不存下来）。2026-12-04 安全修复从 120 降到 30
+# （用户同意的；Evo 每份歇 0.5 秒，被挡了这一轮先停、10 分钟后接着传。每天、一共传多少由 pool.js 的配额管）
 [[ratelimits]]
 name = "UPLOAD_LIMITER"
 namespace_id = "3001"
-simple = { limit = 120, period = 60 }
+simple = { limit = 30, period = 60 }
 
 [observability]
 enabled = false  # 不记请求日志（里面会有登录钥匙、IP 地址）

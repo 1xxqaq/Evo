@@ -292,6 +292,19 @@ def play_checks(out):
     request = watch_bilibili._request("https://a.bilivideo.com/x.ts")
     out["向 B站的视频服务器取视频时带 B站自己网页那样的来源页（有的服务器不带就拒绝），不带登录凭证"] = (
         request.get_header("Referer") == "https://live.bilibili.com/" and request.get_header("Cookie") is None)
+    mixed = play_reply(250)
+    mixed["data"]["playurl_info"]["playurl"]["stream"][0]["format"][0]["codec"][0]["current_qn"] = 400
+    picked = watch_bilibili.parse(mixed, wanted=400)
+    watch_bilibili.remember("11", "400", picked, now=200)
+    watch_bilibili.remember("12", "10000", best, now=201)
+    r11 = watch_bilibili.resolve("11", "400", ask, cookie="", reuse=True, now=205)
+    r12 = watch_bilibili.resolve("12", "10000", ask, cookie="", reuse=True, now=205)
+    watch_bilibili.remember("11", "400", picked)
+    out["FLV 没给到要的清晰度、HLS 给到了：优先选 HLS；resolve 带上登录状态；多屏缓存不互相清空"] = (
+        picked["kind"] == "mpegts" and picked["rate"] == "400"
+        and [name for name, _ in watch_bilibili.open_relay("11", "400").makers] == ["HLS", "FLV"]
+        and best.get("logged") is True and watch_bilibili.resolve("6", "250", ask, cookie="").get("logged") is False
+        and r11 is picked and r12 is best)
 
 
 class FakeLogin:
@@ -396,11 +409,12 @@ def panel_checks(out):
         out["问扫了没有：回给页面的只有状态和昵称"] = (
             waiting == {"state": "waiting", "name": ""} and done == {"state": "ok", "name": "示例用户"})
 
-        guest = client.get("/esports/play/bilibili-6")
+        out["取播放地址要带面板的口令（别的网页不能让 Evo 去连平台）"] = client.get("/esports/play/bilibili-6").status_code == 403
+        guest = client.get(f"/esports/play/bilibili-6?t={token}")
         out["没登录：不给 B站的播放地址，也不去问 B站（页面用 B站官方播放器）"] = guest.status_code == 404 and player.asked == []
         login.state = {"logged_in": True, "name": "示例用户"}
-        info = client.get("/esports/play/bilibili-6").get_json()
-        chosen = client.get("/esports/play/bilibili-6?q=250").get_json()
+        info = client.get(f"/esports/play/bilibili-6?t={token}").get_json()
+        chosen = client.get(f"/esports/play/bilibili-6?q=250&t={token}").get_json()
         out["登录了：给清晰度和本机中转的地址（带口令、带实际那一档），告诉页面按 TS 流放；没选过要原画，选了按选的要"] = (
             info == {"ok": True, "applied": "10000", "kind": "mpegts", "logged": False,
                      "stream": f"/esports/stream/bilibili-6?q=10000&s=0&t={token}",
@@ -426,9 +440,16 @@ def panel_checks(out):
         page = client.get("/esports/live/watch").get_data(as_text=True)
         data = json.loads(page.split('id="watch-data">')[1].split("</script>")[0])
         out["登录以后看直播页知道登录着、叫什么"] = data["accounts"]["bilibili"] == {"logged_in": True, "name": "示例用户"}
+        out["看直播页：未登录 B站时给出无法切换清晰度的扫码登录提示条，清晰度切换支持内存兜底与被降档后重新请求"] = (
+            'id="watch-embed-login"' in page and 'id="watch-embed-login-go"' in page
+            and "renderEmbedLogin()" in page and "wantedQuality(" in page
+            and "cell.key = null;" in page and "（可能登录已失效）" in page and "主播未推这一档" not in page)
+        out["看直播页：提示条点过\"知道了\"记在这台电脑上（localStorage 的 evo-watch-embed-hint-平台），以后不再出现"] = (
+            'save("evo-watch-embed-hint-" + p.platform, "closed")' in page
+            and 'saved("evo-watch-embed-hint-" + platform, "") === "closed"' in page)
         left = client.post("/esports/login/bilibili/logout", data={"token": token}).get_json()
         out["退出登录：回到没登录，又不给 B站的播放地址了"] = (
-            left == {"ok": True} and login.calls[-1] == "logout" and client.get("/esports/play/bilibili-6").status_code == 404)
+            left == {"ok": True} and login.calls[-1] == "logout" and client.get(f"/esports/play/bilibili-6?t={token}").status_code == 404)
     finally:
         panel_esports.LOGINS, panel_esports.PLAYERS = real_logins, real_players
 

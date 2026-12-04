@@ -46,7 +46,7 @@ esports.json 由 tools/esports.py 从两张 CSV 表生成、上传：
 存储桶的密钥就算泄露，别人也只能改赛程上的字和房间号（只会去问这五个平台的直播间），不能让 Evo 打开别的网站。
 
 测试时用环境变量 EVO_ESPORTS_URL 换地址：可以是测试文件 https://dl.evotracker.cn/esports_test.json ，
-也可以是本机的一个文件（如 E:\\Evo\\dist\\esports.json，tools/esports.py --out 生成的）。
+也可以是本机的一个文件（如 E:\\Evo-Apex\\Evo\\dist\\esports.json，tools/esports.py --out 生成的）。
 用法：python code/esports_data.py   → 下载一次并打印
 """
 
@@ -180,9 +180,13 @@ def clean_teams(raw, known):
 
 
 def logo_url(data, team):
-    """这支队的队徽图片地址；没有队徽返回 None。"""
+    """这支队的队徽图片地址；没有队徽返回 None。正在走香港备用线路时（net_route.prefer_hk）给香港的地址：
+    图片是页面直接去拿的，不经过 net_route.urlopen。"""
     logo = ((data.get("teams") or {}).get(team) or {}).get("logo") if data else None
-    return live_status.CONFIG["logo_url"].format(file=logo) if logo and LOGO_RE.fullmatch(logo) else None
+    if not logo or not LOGO_RE.fullmatch(logo):
+        return None
+    url = live_status.CONFIG["logo_url"].format(file=logo)
+    return (net_route.hk_url(url) or url) if net_route.prefer_hk() else url
 
 
 def _unique(items, check):
@@ -249,7 +253,7 @@ def _fetch_routed(url=None, timeout=TIMEOUT):
     def primary():
         request = urllib.request.Request(address, headers={"User-Agent": f"Evo/{APP_VERSION}", "Cache-Control": "no-cache"})
         try:
-            with urllib.request.urlopen(request, timeout=timeout) as response:
+            with net_route.urlopen(request, timeout=timeout) as response:
                 return response.read(MAX_BYTES)
         except ValueError as e:
             raise EsportsError(f"连不上（{e}）") from e

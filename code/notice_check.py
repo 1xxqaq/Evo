@@ -22,6 +22,9 @@ notice.json 由 tools/notice.py 上传到 R2 和 COS：
 - until（可以没有）：过了这一天（电脑上的日期）就不显示
 - versions（可以没有）：只给这些版本的 Evo 看，如 "<=0.5.0"、">=0.5.1,<0.6.0"、"0.5.1"
 格式不对的那一条去掉，不影响别的。存储桶的密钥就算泄露，别人也只能让 Evo 显示几行字，不能让它打开别的网站。
+文件最外层还可以有 "hk_first": true（2026-12-04 起，香港备用线路的远程开关，tools/notice.py --hk-first on）：读到了就让
+所有连 evotracker.cn 的地方先走香港备用线路（net_route.set_remote），没有这一项或不是 true 就关上。只能开关，换不了地址
+（香港的地址写死在 net_route.HK_HOSTS 里），所以这个文件被人改了也引不走玩家的登录。旧版本 Evo 不认这一项、照常读公告。
 
 用到的设置（app_settings，存在数据文件夹的 settings.json）：
 - notice：上次读的结果 {"list": 公告（同上的格式）, "checked": 读的时间（time.time()）, "ok": 读到没有}。
@@ -163,12 +166,24 @@ def _fetch_routed(timeout):
         body, via, _age = net_route.get("notice", primary, official=URLS[-1] == DEFAULT_URL)
     except net_route.Unreachable as e:
         raise NoticeError(f"连不上（{e}）") from e
-    return _parse(body), via
+    notices = _parse(body)
+    if URLS[-1] == DEFAULT_URL:  # 测试换了地址时不碰远程开关
+        net_route.set_remote(hk_first(body))
+    return notices, via
+
+
+def hk_first(body):
+    """公告文件里的远程开关 hk_first 是不是 true（见文件开头）。"""
+    try:
+        data = json.loads(body.decode("utf-8"))
+    except ValueError:
+        return False
+    return isinstance(data, dict) and data.get(net_route.HK_REMOTE_KEY) is True
 
 
 def _download(url, timeout):
     request = urllib.request.Request(url, headers={"User-Agent": f"Evo/{APP_VERSION}", "Cache-Control": "no-cache"})
-    with urllib.request.urlopen(request, timeout=timeout) as response:
+    with net_route.urlopen(request, timeout=timeout) as response:
         return response.read(MAX_BYTES)
 
 

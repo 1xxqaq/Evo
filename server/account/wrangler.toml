@@ -57,7 +57,9 @@ binding = "COMMUNITY"
 service = "evo-community"
 entrypoint = "AccountHooks"
 
-# 限速（只在 Cloudflare 那边按 IP 短时间计数，不存 IP）：发验证码一分钟 5 次、登录一分钟 20 次、其余接口一分钟 60 次
+# 限速（只在 Cloudflare 那边按 IP 短时间计数，不存 IP；IPv6 按 /64 算，见 server/relay/client_ip.js 的 rateKey）：
+# 发验证码一分钟 5 次、登录一分钟 20 次、其余接口一分钟 60 次
+# 2026-12-04 安全修复要先建表：wrangler d1 execute evo-account --remote --file migrations/001_security.sql（再 wrangler deploy）
 [[ratelimits]]
 name = "CODE_LIMITER"
 namespace_id = "2001"

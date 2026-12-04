@@ -123,7 +123,7 @@ def fetch(now=None):
             request = urllib.request.Request(url, headers={
                 "User-Agent": f"Evo/{storage.APP_VERSION}", "Accept-Encoding": "gzip"})
             try:
-                with urllib.request.urlopen(request, timeout=TIMEOUT) as response:
+                with net_route.urlopen(request, timeout=TIMEOUT) as response:
                     raw = response.read(MAX_SIZE + 1)
                     gzipped = response.headers.get("Content-Encoding") == "gzip"
             except OSError as e:

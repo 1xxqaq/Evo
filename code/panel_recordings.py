@@ -90,9 +90,11 @@ DEFAULT_LIMIT_GB = 30  # 和 match_recording.DEFAULT_LIMIT_GB 一样（那个文
 # ---- 设置页"录像"一栏 ----
 ENABLED_KEY = "recording_enabled"  # 和 match_recording.SETTING 一样
 CHECK_KEY = "recording_check"  # {"obs": 内置 OBS 的文件夹, "version": CHECK_VERSION, "encoders": OBS 列出的视频编码器,
-# "why": 都不能用时给玩家看的原因, "h264": 挑中的编码器或 None, …（config 里每种编码格式一项）}：打开录像时检测，
+# "why": 都不能用时给玩家看的原因, "h264": 挑中的编码器或 None, …（config 里每种编码格式一项）,
+# "skipped": 有核显的编码器、因为 OBS 用的不是那块显卡没用时才有（obs_engine.fits）}：打开录像时检测，
 # 内置 OBS 换了、检测的做法变了（version）重新检测
-CHECK_VERSION = 4  # 2: 2026-11-28 用真的画面检测；3: 2026-11-29 Windows 10 用桌面复制检测；4: 2026-11-30 改成问内置 OBS（obs_engine.probe）
+CHECK_VERSION = 5  # 2: 2026-11-28 用真的画面检测；3: 2026-11-29 Windows 10 用桌面复制检测；4: 2026-11-30 改成问内置 OBS（obs_engine.probe）；
+# 5: 2026-12-03 核显的编码器只给用那块核显的 OBS（反馈版 #102：记着 h264_texture_amf 的要重新检测）
 NOTE_KEY = "recording_note"  # 刚保存的结果 {"where": 哪一项, "text": …, "error": 是不是出错}，显示在那一项下面一次
 NO_OBS = "找不到内置的 OBS（Evo 文件夹里的 obs），请重新安装 Evo"
 DRIVER_TOO_OLD = "NVIDIA 显卡驱动太旧，请更新至 {} 以上，更新以后请点击重新检测"  # 2026-11-28 用户定的说法
@@ -596,14 +598,20 @@ def check_encoders(obs_dir):
     """检测这台电脑上每种编码格式能用的硬件编码器，记进设置里：隐藏启动一次内置 OBS、读它日志里列的
     （obs_engine.probe，约 1–6 秒），和录的时候挑编码器是同一份结果、同一个顺序（config 的 obs_encoders）。
     每次都重新探（玩家可能刚更新了驱动）。N 卡驱动太旧时 OBS 的日志里写着，换算成要的最低版本（DRIVER_TOO_OLD）。
+    核显的编码器只给用那块核显的 OBS（obs_engine.fits；OBS 用哪块显卡按主显示器接的那块算，和录整个屏幕时一样）：
+    N 卡驱动太旧时不显示成"AMD 显卡"，照样说驱动太旧（反馈版 #102）。
     每次检测都在 evo.log 里写一行（check_log_text）：玩家说检测不过时，发来日志就看得出 OBS 列了哪些。"""
     rules = recorder.load_rules()
     result = obs_engine.probe(obs_dir, log=log.warning, fresh=True)
+    gpu = obs_engine.gpu_for(obs_engine.monitor_of(None))[2]
     found = {"obs": str(obs_dir), "version": CHECK_VERSION, "encoders": result["encoders"], "why": None}
     if result.get("nvenc"):  # N 卡插件探显卡失败的原因（只写进 evo.log 帮着排查）
         found["nvenc"] = result["nvenc"]
+    skipped = obs_engine.skipped_encoders(result["encoders"], gpu)
+    if skipped:
+        found["skipped"] = skipped
     for codec in rules["encoders"]:
-        picked = obs_engine.pick_encoder(rules, codec, result["encoders"])
+        picked = obs_engine.pick_encoder(rules, codec, result["encoders"], gpu)
         found[codec] = picked[1] if picked[0] == codec else None
     if not found.get(recorder.FALLBACK_CODEC):
         if result["driver"]:
@@ -624,8 +632,9 @@ def check_log_text(found, rules):
     picked = "、".join(f"{CODEC_NAMES.get(c, c)} 用 {found.get(c) or '不能用'}" for c in rules["encoders"])
     if found.get(recorder.FALLBACK_CODEC):
         return head + picked + nvenc
+    skipped = f"（{obs_engine.skipped_text(found['skipped'])}）" if found.get("skipped") else ""  # 没用的核显编码器（#102）
     return (head + (found.get("why") or NO_ENCODER) + "（OBS 列出的：" + (", ".join(found["encoders"]) or "一个都没有") + "）"
-            + nvenc)
+            + nvenc + skipped)
 
 
 def encoders(obs_dir, run=False):

@@ -158,7 +158,7 @@ def call(method, path, body=None, data=None, headers=None, raw=False, timeout=TI
         head["Authorization"] = f"Bearer {key}"
     request = urllib.request.Request(ACCOUNT_URL + path, data=data, method=method, headers=head)
     try:
-        with urllib.request.urlopen(request, timeout=timeout) as response:
+        with net_route.urlopen(request, timeout=timeout) as response:
             content = response.read() if raw else response.read(MAX_REPLY)
     except urllib.error.HTTPError as e:
         try:

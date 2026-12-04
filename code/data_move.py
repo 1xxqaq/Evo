@@ -164,7 +164,7 @@ def describe_data(folder):
     if not db.is_file():
         return None
     try:
-        conn = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
+        conn = sqlite3.connect(Path(db).resolve().as_uri() + "?mode=ro", uri=True)
         try:
             games, last = conn.execute("SELECT COUNT(*), MAX(ended_at) FROM matches").fetchone()
         finally:
@@ -387,7 +387,7 @@ def verify(src, target, files):
 
 
 def _games(db):
-    conn = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
+    conn = sqlite3.connect(Path(db).resolve().as_uri() + "?mode=ro", uri=True)
     try:
         return conn.execute("SELECT COUNT(*) FROM matches").fetchone()[0]
     finally:
@@ -395,7 +395,7 @@ def _games(db):
 
 
 def _integrity(db):
-    conn = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
+    conn = sqlite3.connect(Path(db).resolve().as_uri() + "?mode=ro", uri=True)
     try:
         return conn.execute("PRAGMA integrity_check").fetchone()[0]
     finally:

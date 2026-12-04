@@ -26,7 +26,9 @@ import telemetry
 
 ROOT = Path(__file__).resolve().parent.parent
 GONE = ("-eac_launcher_settings", "-resX", "-resY", "-freq", "-forcenovsync", "-high", "+r_drawparticles",
-        "+cl_ragdoll_collide", "+miles_channels", "-noforcem", "-dev", "+cl_fovScale")  # 核实下来没用、有风险或说不清的
+        "+cl_ragdoll_collide", "+miles_channels", "-noforcem", "-dev",
+        # 反馈版 #94 提的：游戏程序里没有这几个参数（12-04 在 r5apex_dx12.exe 里搜过）
+        "-threads", "-preload", "-maxthreads", "+m_rawinput")  # 核实下来没用、有风险或说不清的
 
 
 def text(html):
@@ -71,6 +73,10 @@ def checks():
     out["清单：核实下来没用、有风险的不在里面（DX12 那条、-resX、-freq……）"] = not any(bad in every for bad in GONE)
     out["清单：分辨率用 -w / -h，中文配音是 mandarin（游戏文件夹里有 general_mandarin.mstr）"] = (
         "-w {w} -h {h}" in every and "+miles_language mandarin" in every)
+    out["清单：N 卡低延迟写对了（gfx_nvnUseLowLatency 中间是下划线，反馈版 #94 写成了空格）"] = (
+        "+gfx_nvnUseLowLatency 1" in every and "+gfx nvn" not in every)
+    out["清单：视野是\"选一个\"，约 120 是 1.7、约 116 是 1.6325（12-04 用户同意加）"] = (
+        html.count('data-set="fov"') == 2 and "+cl_fovScale 1.7" in every and "+cl_fovScale 1.6325" in every)
 
     out["页面：每一项都在、写着参数（要填数字的先填默认值）"] = all(
         f'data-id="{item["id"]}"' in html and item["preview"] in html for _, _, item in launch_options.entries())

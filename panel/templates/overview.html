@@ -3,6 +3,7 @@
 {% from "_share.html" import share_button, share_dialog with context %}
 {% from "_radar.html" import radar_card, radar_script with context %}
 {% from "_range.html" import range_seg, range_empty_text with context %}
+{% from "_promo.html" import card_promo with context %}
 {% block title %}总览 · Evo{% endblock %}
 
 {# 总览页（/）：段位卡片和 RP 走势、统计数字、地图轮换、最近对局、猎杀线、关注我、六维图、传奇表现 #}
@@ -77,6 +78,7 @@
   Evo 当前还没有任何对局记录。
 </div>
 {% if maps %}{% with error=None %}{% include "_maps.html" %}{% endwith %}{% endif %}
+{% include "_season_countdown.html" %}
 {% if predator %}{% with error=None %}{% include "_predator.html" %}{% endwith %}{% endif %}
 {{ follow_card() }}
 {% else %}
@@ -89,7 +91,8 @@
     <div class="label">当前段位</div>
     <div class="rank-empty">段位按账号分开。在右上角选一个账号，就能看到它的段位。</div>
     {% elif rank %}
-    <div class="label">{{ '上赛季结束时的段位' if range_key == 'last' else '当前段位' }} · 截至 {{ rank.as_of }}</div>
+    {# 自选日期：这段时间里最后读到的段位（不一定是现在的） #}
+    <div class="label">{{ '上赛季结束时的段位' if range_key == 'last' else ('这段时间最后的段位' if custom else '当前段位') }} · 截至 {{ rank.as_of }}</div>
     <div class="rank-head">
       {% if rank.icon %}
       <div class="rank-emblem tier-{{ rank.tier_class }}" aria-hidden="true">
@@ -107,6 +110,9 @@
     {% elif range_key == 'last' %}
     <div class="label">上赛季结束时的段位</div>
     <div class="rank-empty">上赛季没有读到段位。</div>
+    {% elif custom %}
+    <div class="label">这段时间最后的段位</div>
+    <div class="rank-empty">{{ ranges[range_key] }} 没有读到段位。</div>
     {% else %}
     <div class="label">当前段位</div>
     {# 赛季：只看这个赛季读到的段位（新赛季刚开始、还没回过大厅时是空的） #}
@@ -128,7 +134,7 @@
     <div class="chart-empty">RP 走势按账号分开。在右上角选一个账号查看。</div>
     {% elif chart %}
     <div class="chart">
-      <svg viewBox="0 0 {{ chart.w }} {{ chart.h }}" preserveAspectRatio="none" role="img" aria-label="最近 {{ chart.count }} 局的段位分数走势">
+      <svg viewBox="0 0 {{ chart.w }} {{ chart.h }}" preserveAspectRatio="none" role="img" aria-label="{{ ranges[range_key] if custom else '最近' }} {{ chart.count }} 局的段位分数走势">
         {% for l in chart.lines %}
         <line class="chart-target" x1="0" x2="{{ chart.w }}" y1="{{ l.y }}" y2="{{ l.y }}"></line>
         {% endfor %}
@@ -139,9 +145,10 @@
       <span class="chart-dot" style="top: {{ chart.end_top }}%"></span>
     </div>
     <div class="chart-foot">
-      <span>{{ chart.count - 1 }} 局前</span>
+      {# 自选日期：两头写第一局、最后一局是什么时候打的 #}
+      <span>{{ chart.first_at if custom else (chart.count - 1) ~ ' 局前' }}</span>
       {% if chart.lines %}<span class="chart-legend">虚线 = 段位分界线</span>{% endif %}
-      <span>最近一局</span>
+      <span>{{ chart.last_at if custom else '最近一局' }}</span>
     </div>
     {% else %}
     <div class="chart-empty">至少要有 2 局带段位的数据才能画走势图</div>
@@ -169,16 +176,18 @@
 </div>
 
 <div class="ov-bottom">
-  {# 左边一列：地图轮换（还没问过时只问一句；不要了就没有）、最近对局、猎杀线（钻石以上的账号默认出现、先问一句；predator_line.py；
-     2026-12-01 用户要的：放在"最近对局"和下面放链接的"关注我"中间）、关注我 #}
+  {# 左边一列：地图轮换（还没问过时只问一句；不要了就没有）、赛季倒计时（2026-12-03 从侧边栏挪过来，给侧边栏的赞助位腾地方；
+     当天用户要求放到地图轮换下面，设置页"常规"里能关）、最近对局、
+     猎杀线（钻石以上的账号默认出现、先问一句；predator_line.py；2026-12-01 用户要的：放在"最近对局"和下面放链接的"关注我"中间）、关注我 #}
   <div class="ov-main">
   {% if maps %}{% with error=None %}{% include "_maps.html" %}{% endwith %}{% endif %}
+  {% include "_season_countdown.html" %}
 
   <section class="card list-card" aria-label="最近对局">
     <div class="card-head">
       <h2>最近对局</h2>
-      {# 战绩页没有"近 30 局"：近 30 局、全部都去全部赛季 #}
-      <a class="muted small" href="{{ url_for('matches', range={'last': 'last', '30': 'all', 'all': 'all'}.get(range_key)) }}">查看全部 →</a>
+      {# 战绩页没有"近 30 局"、自选日期：近 30 局、自选日期、全部都去全部赛季 #}
+      <a class="muted small" href="{{ url_for('matches', range={'last': 'last', '30': 'all', 'all': 'all'}.get(range_key, 'all' if custom else none)) }}">查看全部 →</a>
     </div>
     {% if not recent %}
     <div class="range-empty">{{ range_empty_text('overview') }}</div>
@@ -205,8 +214,9 @@
   {{ follow_card() }}
   </div>
 
-  {# 右边一列：六维图（小图，"详细"到数据页）、传奇表现 #}
+  {# 右边一列：赞助位（2026-12-03 用户定的：六维图上面；清单空着时不画，promo_data.py）、六维图（小图，"详细"到数据页）、传奇表现 #}
   <div class="ov-side">
+  {{ card_promo() }}
   {{ radar_card(radar, 'small', ranges[range_key]) }}
 
   {% if legends %}
@@ -352,10 +362,71 @@
         var at = slot.querySelector("[data-at]");  // 到点换了图、过了半夜（"明天"变成今天）都跟着变
         if (at) at.textContent = atText(end);
       });
-      if (due && !busy && Date.now() >= waitUntil) refresh();
+      // 48 小时时间表开着时不重画卡片（弹窗在卡片里面，重画会把它关掉），关了下一秒再说
+      if (due && !busy && Date.now() >= waitUntil && !document.querySelector("#maps-sched[open]")) refresh();
     }
     tick();
     setInterval(tick, 1000);
+
+    // 「当前地图」卡片的"48 小时时间表"（_maps.html 的 #maps-sched）：卡片会被重画，所以都用事件委托。
+    // 打开时、开着每 30 秒，按电脑的时间更新"现在"那条线和哪张正在打；今天那一页打开时滚到"现在"
+    function schedUpdate(dialog) {
+      var now = Date.now() / 1000, px = Number(dialog.dataset.hourPx) || 22;
+      dialog.querySelectorAll(".sched-blk").forEach(function (b) {
+        var start = Number(b.dataset.start), end = Number(b.dataset.end);
+        b.classList.toggle("past", end <= now);
+        b.classList.toggle("now", start <= now && now < end);
+      });
+      dialog.querySelectorAll(".sched-page").forEach(function (page) {
+        var line = page.querySelector(".sched-now"), start = Number(page.dataset.start), end = Number(page.dataset.end);
+        var on = start <= now && now < end;
+        line.hidden = !on;
+        if (!on) return;
+        line.style.top = ((now - start) / 3600 * px).toFixed(1) + "px";
+        var d = new Date();
+        line.querySelector("time").textContent = pad(d.getHours()) + ":" + pad(d.getMinutes());
+      });
+    }
+    function schedTab(tab, focus) {
+      var dialog = tab.closest("dialog");
+      dialog.querySelectorAll("[role=tab]").forEach(function (t) {
+        var on = t === tab;
+        t.setAttribute("aria-selected", on ? "true" : "false");
+        t.tabIndex = on ? 0 : -1;
+        document.getElementById(t.getAttribute("aria-controls")).hidden = !on;
+      });
+      dialog.querySelector(".sched-scroll").scrollTop = 0;
+      if (focus) tab.focus();
+    }
+    document.addEventListener("click", function (e) {
+      var dialog = document.getElementById("maps-sched");
+      if (!dialog) return;
+      if (e.target.closest("[data-maps-sched-open]")) {
+        schedTab(dialog.querySelector("[role=tab]"), false);
+        schedUpdate(dialog);
+        dialog.showModal();
+        var line = dialog.querySelector(".sched-page:not([hidden]) .sched-now:not([hidden])");
+        if (line) dialog.querySelector(".sched-scroll").scrollTop = Math.max(0, line.offsetTop - 60);
+        dialog.querySelector("#h-maps-sched").focus();
+        return;
+      }
+      if (e.target.closest("[data-maps-sched-close]") || e.target === dialog) { dialog.close(); return; }  // 点弹窗外面（背景）也关
+      var tab = e.target.closest("#maps-sched [role=tab]");
+      if (tab) schedTab(tab, false);
+    });
+    document.addEventListener("keydown", function (e) {  // 日子之间用左右键换（标签页的常规按法）
+      var tab = e.target.closest && e.target.closest("#maps-sched [role=tab]");
+      if (!tab) return;
+      var tabs = Array.prototype.slice.call(tab.parentNode.querySelectorAll("[role=tab]")), i = tabs.indexOf(tab);
+      var to = { ArrowRight: i + 1, ArrowLeft: i - 1, Home: 0, End: tabs.length - 1 }[e.key];
+      if (to === undefined) return;
+      e.preventDefault();
+      schedTab(tabs[(to + tabs.length) % tabs.length], true);
+    });
+    setInterval(function () {
+      var dialog = document.querySelector("#maps-sched[open]");
+      if (dialog) schedUpdate(dialog);
+    }, 30000);
   })();
 </script>
 {% endif %}

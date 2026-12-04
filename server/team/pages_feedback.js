@@ -1,13 +1,13 @@
 // 后台「反馈」页（2026-11-30）：玩家在 Evo 反馈版发的反馈。数据和谁能做什么见 feedback.js。外框、颜色在 pages.js。
 // 一条一行：编号、类型、状态、顶的人数、举报数、标题、内容、回复；能改的人每条多一个"回复 / 改状态"（展开一个表单）、
-// "藏起来 / 放出来"、"删除"，附了日志的写短码和"下载日志"，留了 QQ 号的写 QQ 号（这两样只读的看不到）。
+// "藏起来 / 放出来"（有人举报、还没看过的多一个"没问题"）、"删除"，附了日志的写短码和"下载日志"，留了 QQ 号的写 QQ 号（这两样只读的看不到）。
 
 import { can } from "./auth.js";
 import { CACHE_SECONDS, KIND_NAMES, LOG_DAYS, REPLY_MAX, STATUS_NAMES, VIEWS, logExpired } from "./feedback.js";
 import { ago, escape, layout } from "./pages.js";
 
-const OK = { saved: "保存好了", nochange: "没有改动", hidden: "藏起来了：玩家看不到了", shown: "放出来了：以后再有人举报也不会自动藏",
-             deleted: "删掉了" };
+const OK = { saved: "保存好了", nochange: "没有改动", hidden: "藏起来了：玩家看不到了",
+             shown: "标成没问题了：玩家看得到，以后再有人举报也不再进「被举报的」", deleted: "删掉了" };
 
 function badge(text, cls = "") {
   return `<span class="badge${cls ? ` ${cls}` : ""}">${escape(text)}</span>`;
@@ -67,6 +67,7 @@ function item(row, me, now, view, kind, q) {
   const reply = row.reply ?`<div class="fb-reply"><p class="small"><b>${escape(row.reply_by ?? "")}</b> 回复 · ${escape(ago(Date.parse(row.replied_at), now))}</p>
       <p class="fb-text">${escape(row.reply)}</p></div>` : "";
   const actions = editor ? `<div class="fb-actions">${editForm(row, hidden)}
+      ${!row.hidden && row.reports && !row.kept ? `<form method="post" action="/feedback/${row.id}/show">${hidden}<button class="btn btn-quiet" type="submit">没问题</button></form>` : ""}
       <form method="post" action="/feedback/${row.id}/${row.hidden ? "show" : "hide"}">${hidden}<button class="btn btn-quiet" type="submit">${row.hidden ? "没问题，放出来" : "藏起来"}</button></form>
       <details class="act"><summary class="btn btn-danger">删除</summary>
         <div class="panel"><p class="small">删掉第 ${row.id} 条？删了找不回来，顶的票、举报也一起删。</p>
@@ -89,7 +90,8 @@ export function feedbackPage(me, { rows, counts, view, kind, q, now, ok = "", er
   const kinds = [["", "全部类型"], ...Object.entries(KIND_NAMES)]
     .map(([key, name]) => `<option value="${key}"${key === kind ? " selected" : ""}>${name}</option>`).join("");
   const empty = q || kind ? "没有找到。换个词，或者看看别的分页。" : { open: "没有没解决的反馈。", closed: "还没有解决了的反馈。",
-    hidden: "没有藏起来的反馈（3 个人举报的会自动藏到这里）。", all: "还没有人发过反馈。" }[view];
+    reported: "没有要看的举报（玩家举报不会自动藏，都先到这里；点过\"没问题\"的不再进来）。",
+    hidden: "没有藏起来的反馈。", all: "还没有人发过反馈。" }[view];
   return layout({ title: "反馈", me, current: "feedback", body: `
 <section class="card stack">
   <div class="title-row"><h1>反馈</h1></div>

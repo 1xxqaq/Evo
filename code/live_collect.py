@@ -907,6 +907,10 @@ def collect(db_path=storage.DB_PATH, interval=1.0, fast=0.3, summary_timeout=10.
     看游戏画面认，见 game_aspect.py），每隔几秒看一眼；"16:10" 等 = 整次记录都这样（测试时直接指定）
     usage_root：量对局中的占用时从哪个进程算起（托盘程序传它自己的进程号，连同窗口一起算）；None = 只算记录程序自己
     返回这次一共记下了几局。"""
+    # 截图转色、缩放和模板匹配都用 OpenCV；默认会按 CPU 核数开线程。
+    # 每 0.3 秒一张时，多线程唤醒的开销反而更大，也会和游戏抢 CPU。
+    # 必须在建截屏对象之前设置：WGC、dxcam 的转色同样会用到它。
+    cv2.setNumThreads(1)
     set_low_priority()
     dx_warnings = capture.DxcamWarnings.attach(log)  # dxcam 自己的警告写进日志（以前没人接，截屏卡住时日志里看不出来）
     # 先建截屏对象（按设置页的截屏方式，默认截整个屏幕，见 wgc_capture.py）：建不起来（或要新开进程才生效，

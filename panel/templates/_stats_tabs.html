@@ -1,5 +1,9 @@
-{# 数据页最上面的切换："我的"（stats.html）/ "全体玩家"（stats_all.html，见 global_stats.py）。everyone：现在看的是不是全体玩家 #}
-<nav class="seg stats-tabs" aria-label="看谁的数据">
-  <a href="{{ url_for('stats') }}" class="{{ 'on' if not everyone }}"{% if not everyone %} aria-current="page"{% endif %}>我的</a>
-  <a href="{{ url_for('stats', view='all') }}" class="{{ 'on' if everyone }}"{% if everyone %} aria-current="page"{% endif %}>全体玩家</a>
+{# 数据页最上面的切换："我的"（stats.html）/ "全体玩家"（stats_all.html，见 global_stats.py）/ "赛季"（seasons.html，录入历史赛季数据，
+   panel_seasons.py；2026-12-03 用户定的：原来是侧边栏里单独一页，并进数据页，给侧边栏的赞助位腾地方；地址还是 /seasons）。
+   tab：现在看的是哪一个（"mine" / "all" / "seasons"）；没给时按 everyone（现在看的是不是全体玩家）算 #}
+{% set tab = tab or ('all' if everyone else 'mine') %}
+<nav class="seg stats-tabs" aria-label="看哪些数据">
+  <a href="{{ url_for('stats') }}" class="{{ 'on' if tab == 'mine' }}"{% if tab == 'mine' %} aria-current="page"{% endif %}>我的</a>
+  <a href="{{ url_for('stats', view='all') }}" class="{{ 'on' if tab == 'all' }}"{% if tab == 'all' %} aria-current="page"{% endif %}>全体玩家</a>
+  <a href="{{ url_for('seasons.page') }}" class="{{ 'on' if tab == 'seasons' }}"{% if tab == 'seasons' %} aria-current="page"{% endif %}>赛季</a>
 </nav>

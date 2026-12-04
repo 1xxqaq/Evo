@@ -252,7 +252,7 @@ def upload(data, url=None, timeout=TIMEOUT):
         "Content-Type": "application/zip", "User-Agent": f"Evo/{storage.APP_VERSION}",
         "X-Evo-Version": storage.APP_VERSION})
     try:
-        with urllib.request.urlopen(request, timeout=timeout) as response:
+        with net_route.urlopen(request, timeout=timeout) as response:
             reply = json.loads(response.read(MAX_REPLY).decode("utf-8"))
     except urllib.error.HTTPError as e:
         if e.code == 429:

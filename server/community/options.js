@@ -50,6 +50,13 @@ export const OPTIONS = [
     "fields": []
   },
   {
+    "id": "reflex",
+    "set": null,
+    "label": "N 卡低延迟（Reflex）",
+    "args": "+gfx_nvnUseLowLatency 1",
+    "fields": []
+  },
+  {
     "id": "fullscreen",
     "set": "window",
     "label": "全屏",
@@ -68,6 +75,20 @@ export const OPTIONS = [
     "set": "window",
     "label": "无边框窗口",
     "args": "-window -noborder",
+    "fields": []
+  },
+  {
+    "id": "fov_120",
+    "set": "fov",
+    "label": "视野约 120",
+    "args": "+cl_fovScale 1.7",
+    "fields": []
+  },
+  {
+    "id": "fov_116",
+    "set": "fov",
+    "label": "视野约 116",
+    "args": "+cl_fovScale 1.6325",
     "fields": []
   },
   {

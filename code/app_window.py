@@ -6,6 +6,8 @@
 - 在标题栏按下鼠标时，告诉 Windows"用户按住了标题栏"，拖动交给 Windows 处理，手感和普通窗口一样；
   四边和四角的细条同理，交给 Windows 改大小
 - 最小化 / 最大化 / 关闭是网页里的按钮，通过 window.pywebview.api 调用下面的 WindowApi
+- 去掉边框时 Windows 窗体顺带拿掉了标题栏样式和"能最小化"的标记，点任务栏图标缩不下去、也没有缩小放大的动画（反馈版 #61）：
+  窗口出来后加回去，再接住 WM_NCCALCSIZE 让标题栏和边框不占地方（_native_frame），看起来还是没有边框
 - 网页里的视频全屏（录像、看直播）时窗口撑满整块显示器，退出时回到原样（WindowApi._set_fullscreen；pywebview 自己不管）
 - 网页画出来之前先盖着启动画面（splash.py），网页画好了调 WindowApi.page_shown 拿掉
 
@@ -32,10 +34,45 @@ WM_NCLBUTTONDOWN = 0x00A1
 HIT = {"caption": 2, "left": 10, "right": 11, "top": 12, "topleft": 13, "topright": 14,
        "bottom": 15, "bottomleft": 16, "bottomright": 17}
 
+GWL_STYLE = -16
+WS_CAPTION = 0x00C00000  # 有它 Windows 才放最小化 / 还原的动画
+WS_MINIMIZEBOX = 0x00020000  # 有它点任务栏图标才缩下去
+NATIVE_STYLE = WS_CAPTION | WS_MINIMIZEBOX
+WM_NCDESTROY = 0x0082
+WM_NCCALCSIZE = 0x0083
+SWP_FRAME = 0x0020 | 0x0001 | 0x0002 | 0x0004 | 0x0010  # FRAMECHANGED，不动大小、位置、前后、焦点
+FRAME_SUBCLASS_ID = 61
+
 _user32 = ctypes.WinDLL("user32")
 _user32.SendMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
 _user32.SendMessageW.restype = ctypes.c_ssize_t
+_user32.GetWindowLongPtrW.argtypes = [wintypes.HWND, ctypes.c_int]
+_user32.GetWindowLongPtrW.restype = ctypes.c_ssize_t
+_user32.SetWindowLongPtrW.argtypes = [wintypes.HWND, ctypes.c_int, ctypes.c_ssize_t]
+_user32.SetWindowLongPtrW.restype = ctypes.c_ssize_t
+_user32.SetWindowPos.argtypes = [wintypes.HWND, wintypes.HWND, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int,
+                                 wintypes.UINT]
+_user32.IsZoomed.argtypes = [wintypes.HWND]
+_user32.MonitorFromWindow.argtypes = [wintypes.HWND, wintypes.DWORD]
+_user32.MonitorFromWindow.restype = wintypes.HANDLE
+_user32.GetMonitorInfoW.argtypes = [wintypes.HANDLE, ctypes.c_void_p]
+_comctl32 = ctypes.WinDLL("comctl32")
+_SUBCLASSPROC = ctypes.WINFUNCTYPE(ctypes.c_ssize_t, wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM,
+                                   ctypes.c_size_t, ctypes.c_size_t)
+_comctl32.SetWindowSubclass.argtypes = [wintypes.HWND, _SUBCLASSPROC, ctypes.c_size_t, ctypes.c_size_t]
+_comctl32.RemoveWindowSubclass.argtypes = [wintypes.HWND, _SUBCLASSPROC, ctypes.c_size_t]
+_comctl32.DefSubclassProc.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+_comctl32.DefSubclassProc.restype = ctypes.c_ssize_t
 _dwmapi = ctypes.WinDLL("dwmapi")
+
+
+class _NcCalcSizeParams(ctypes.Structure):
+    _fields_ = [("rgrc", wintypes.RECT * 3), ("lppos", ctypes.c_void_p)]
+
+
+class _MonitorInfo(ctypes.Structure):
+    _fields_ = [("cbSize", wintypes.DWORD), ("rcMonitor", wintypes.RECT), ("rcWork", wintypes.RECT),
+                ("dwFlags", wintypes.DWORD)]
 
 
 class WindowApi:
@@ -94,6 +131,7 @@ class WindowApi:
                 area, bounds = screen.WorkingArea, screen.Bounds
                 form.MaximizedBounds = Rectangle(area.X - bounds.X, area.Y - bounds.Y, area.Width, area.Height)
                 form.WindowState = FormWindowState.Maximized
+            _native_frame(form)  # 窗体换状态时可能重算样式：再补一次
 
         self._on_ui(go)
         return self._maximized()
@@ -124,6 +162,7 @@ class WindowApi:
             form.Bounds = bounds
             if state == FormWindowState.Maximized:
                 form.WindowState = FormWindowState.Maximized  # MaximizedBounds 还是工作区（toggle_maximize 设的），不盖任务栏
+        _native_frame(form)
 
     def _hook_fullscreen(self):
         """网页加载好以后（WebView2 已经建好）挂上全屏事件，只挂一次。CoreWebView2 只能在窗口线程里碰。"""
@@ -235,9 +274,39 @@ def _set_corners(form, preference):
     _dwmapi.DwmSetWindowAttribute(hwnd, 33, ctypes.byref(value), ctypes.sizeof(value))
 
 
-def _style_window(window):
-    """Windows 11：窗口四角改成圆角（没有边框的窗口默认是直角）。"""
-    _set_corners(window.native, 2)
+@_SUBCLASSPROC
+def _frame_proc(hwnd, msg, wparam, lparam, _id, _data):
+    """Evo 窗口收到的系统消息先过这里（_native_frame 挂上的）。只管 WM_NCCALCSIZE：标题栏和边框不占地方，整个窗口都是网页。"""
+    if msg == WM_NCCALCSIZE and wparam:
+        if _user32.IsZoomed(hwnd):  # 最大化时有标题栏样式的窗口会往屏幕外多出一圈边框：网页只占这块屏幕的工作区（不盖任务栏）
+            info = _MonitorInfo(cbSize=ctypes.sizeof(_MonitorInfo))
+            if _user32.GetMonitorInfoW(_user32.MonitorFromWindow(hwnd, 2), ctypes.byref(info)):  # 2：最近的那块屏幕
+                _NcCalcSizeParams.from_address(lparam).rgrc[0] = info.rcWork
+        return 0
+    if msg == WM_NCDESTROY:
+        _comctl32.RemoveWindowSubclass(hwnd, _frame_proc, FRAME_SUBCLASS_ID)
+    return _comctl32.DefSubclassProc(hwnd, msg, wparam, lparam)
+
+
+def _native_frame(form):
+    """点任务栏上的 Evo 图标能把窗口缩下去、再点放回来，带 Windows 自己的动画（反馈版 #61）。在窗口线程里调。
+    pywebview 去掉边框时把窗体的边框样式设成"无"，Windows 窗体这时既不给标题栏样式（WS_CAPTION，没有它就没有动画），
+    也不给"能最小化"的标记（WS_MINIMIZEBOX，没有它任务栏点了不缩；标题栏上的"—"直接调最小化，不受影响）。
+    这里把两样加回去，再用 _frame_proc 让标题栏和边框不占地方，看起来照旧没有边框；顺带 Win + ↓ 也能最小化。
+    窗体换状态时可能重算样式，最大化、视频全屏以后再调一次（已经有了就不动）。"""
+    hwnd = wintypes.HWND(form.Handle.ToInt64())
+    _comctl32.SetWindowSubclass(hwnd, _frame_proc, FRAME_SUBCLASS_ID, 0)  # 已经挂过的再挂一次只是更新，不会挂两层
+    style = _user32.GetWindowLongPtrW(hwnd, GWL_STYLE)
+    if style and (style & NATIVE_STYLE) != NATIVE_STYLE:
+        _user32.SetWindowLongPtrW(hwnd, GWL_STYLE, style | NATIVE_STYLE)
+        _user32.SetWindowPos(hwnd, None, 0, 0, 0, 0, SWP_FRAME)  # 让 Windows 按新样式重新算一次（经过 _frame_proc）
+
+
+def _style_window(api):
+    """Windows 11：窗口四角改成圆角（没有边框的窗口默认是直角）；点任务栏图标能最小化，带动画。"""
+    form = api._form()
+    _set_corners(form, 2)
+    api._on_ui(lambda: _native_frame(form))
 
 
 def _watch_focus(api, focus):
@@ -276,7 +345,7 @@ def run(url, focus=None):
             api._splash = None
 
     def shown():
-        _style_window(window)
+        _style_window(api)
         # 打开时调到最前：一键更新后新版本自己打开，不调的话窗口会被刚才在用的程序挡住，像是没打开
         api._bring_to_front()
 

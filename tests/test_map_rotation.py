@@ -8,6 +8,8 @@
 - 服务器出错、格式不对：写原因，不覆盖存着的
 - 设置页"常规"里能随时开关（没问过显示成关）
 - 卡片在"最近对局"上面（左边一列），六维图那一列不动；没有对局时也显示
+- 往后 48 小时的时间表（2026-12-04，反馈版 #41，用户选的 C 版日历）：服务器给了才有按钮和弹窗；今天 / 明天 / 后天三页，
+  块一张接一张、位置按时间算；"明天这个时候"；Split、赛季更新的时刻截断；不写"以后的先不排"（用户要求）；老的回答、存着的老文件照样能用
 
 运行：python tests/test_map_rotation.py
 """
@@ -50,6 +52,19 @@ def answer(now=NOW + SKEW, ltm=True):
                             "next": {"map": "Fragment East", "code": "fragment_control", "event": "Control",
                                      "start": now + 511, "end": now + 1411}}
     return {"v": 1, "now": now, "modes": modes}
+
+
+def schedule(now, hours=50):
+    """服务器给的往后时间表（格式见 server/stats/maps.js）：匹配三张图每张 90 分钟，排位三张每张 4.5 小时，从 now − 600 起。"""
+    out = {}
+    for key, cycle, minutes in (("pubs", ("Storm Point", "World's Edge", "Kings Canyon"), 90),
+                                ("ranked", ("Kings Canyon", "Storm Point", "World's Edge"), 270)):
+        t, i, slots = now - 600, 0, []
+        while t < now + hours * 3600:
+            slots.append({"map": cycle[i % 3], "start": t, "end": t + minutes * 60})
+            t, i = t + minutes * 60, i + 1
+        out[key] = slots
+    return out
 
 
 class Handler(http.server.BaseHTTPRequestHandler):
@@ -212,6 +227,8 @@ def checks():
     panel_app.app.config["DB"] = db
     out["没有对局时也显示地图"] = "还没有任何对局记录" in no_games and "风暴点" in card(no_games)
 
+    schedule_checks(out, client, overview, refresh)
+
     # ---- 不要了、设置页的开关 ----
     settings = client.get("/settings").get_data(as_text=True)
     out["打开以后设置页的开关是开的"] = re.search(r'id="maps-name">.*?aria-checked="true"', settings, re.S) is not None
@@ -227,6 +244,97 @@ def checks():
         back.headers["Location"].endswith("/settings") and map_rotation.enabled() and "maps-card" in overview())
     out["没带口令：下载被拒绝"] = client.post("/maps/refresh").status_code == 403
     return out
+
+
+def schedule_checks(out, client, overview, refresh):
+    """往后 48 小时的时间表（2026-12-04，反馈版 #41）。"""
+    from datetime import datetime
+
+    old = card(overview())
+    out["服务器没给时间表（老的服务器、还没摸清规律）：卡片上没有按钮、没有弹窗"] = (
+        "风暴点" in old and "data-maps-sched-open" not in old and "maps-sched" not in old)
+
+    server_now = NOW + SKEW
+    sched = schedule(server_now)
+    parsed = map_rotation._schedule(sched)
+    gap = [dict(x) for x in sched["pubs"]]
+    gap[3]["start"] += 60
+    out["时间表：匹配、排位照收；轮换模式不收；一张没接上、没有开始时间、太多的那个模式不要"] = (
+        len(parsed["pubs"]) == len(sched["pubs"]) and len(parsed["ranked"]) == len(sched["ranked"])
+        and map_rotation._schedule({**sched, "mixtape": sched["pubs"]}).keys() == {"pubs", "ranked"}
+        and "pubs" not in map_rotation._schedule({**sched, "pubs": gap})
+        and "pubs" not in map_rotation._schedule({**sched, "pubs": [{**sched["pubs"][0], "start": None}]})
+        and "pubs" not in map_rotation._schedule({**sched, "pubs": sched["pubs"] * 20})
+        and map_rotation._schedule("坏的") == {} and map_rotation._schedule(None) == {})
+
+    cache = {"offset": SKEW, "modes": {}, "schedule": parsed}
+    view = map_rotation.schedule_view(cache, now=NOW, meta={})
+    pages = view["pages"] if view else []
+    first_day = datetime.fromtimestamp(NOW).replace(hour=0, minute=0, second=0).timestamp()
+    out["弹窗分今天 / 明天 / 后天三页，日期是电脑上的"] = (
+        [p["tab"] for p in pages] == ["今天", "明天", "后天"]
+        and pages[0]["date"] == datetime.fromtimestamp(NOW).strftime("%m-%d"))
+    out["今天从正在打的那张开始的整点起（不是半夜；那张是昨天开始的才从 0 点起）"] = (
+        pages[0]["start"] == max(first_day, datetime.fromtimestamp(NOW - 600).replace(minute=0, second=0).timestamp()))
+    blocks = [b for p in pages for c in p["cols"] if c["key"] == "pubs" for b in c["blocks"]]
+    same_page = all(b["top"] + b["height"] == round(n["top"], 1) or n["top"] == 0
+                    for p in pages for c in p["cols"] for b, n in zip(c["blocks"], c["blocks"][1:]))
+    out["块一张接一张；位置按电脑上的时间算（一小时 22 像素）"] = (
+        same_page and blocks[0]["start"] == server_now - 600 - SKEW and blocks[0]["now"]
+        and pages[0]["cols"][0]["blocks"][0]["height"] > 0 and view["hour_px"] == 22)
+    last_start = max(b["start"] for p in pages for c in p["cols"] for b in c["blocks"])
+    out["排到开始时间在 48 小时以内的最后一张为止（那一张画完整）"] = (
+        last_start < NOW + 48 * 3600 and last_start + 90 * 60 > NOW + 48 * 3600 - 270 * 60
+        and pages[-1]["end"] >= max(b["end"] for c in pages[-1]["cols"] for b in c["blocks"]))
+    colors = {}
+    for p in pages:
+        for c in p["cols"]:
+            for b in c["blocks"]:
+                colors.setdefault(b["map"], set()).add(b["color"])
+    out["同一张图在排位、匹配、每一天都是同一个颜色，不同的图颜色不同"] = (
+        all(len(v) == 1 for v in colors.values()) and len({min(v) for v in colors.values()}) == len(colors) == 3)
+    target = NOW + 86400
+    expect = [("排位", map_rotation.zh_map(next(x["map"] for x in sched["ranked"] if x["start"] <= target + SKEW < x["end"]))),
+              ("匹配", map_rotation.zh_map(next(x["map"] for x in sched["pubs"] if x["start"] <= target + SKEW < x["end"])))]
+    out[f"\"明天这个时候\"：{view and view['same_time']}"] = (
+        view["same_time"]["maps"] == expect and view["same_time"]["hm"] == datetime.fromtimestamp(target).strftime("%H:%M")
+        and pages[1]["same_top"] is not None and pages[0]["same_top"] is None and view["cut"] is None)
+
+    split2 = server_now + 30 * 3600
+    cut = map_rotation.schedule_view(cache, now=NOW, meta={31: {"start": 1, "split2_start": split2, "end": None}})
+    ends = [b["end"] for p in cut["pages"] for c in p["cols"] for b in c["blocks"]]
+    out[f"48 小时内 Split 2 开始：截在那一刻，写明（{cut['cut']}）"] = (
+        cut["cut"]["why"] == "排位 Split 2 开始" and cut["cut"]["at"] == split2 - SKEW
+        and max(ends) == split2 - SKEW and cut["same_time"] is not None)
+    soon = map_rotation.schedule_view(cache, now=NOW, meta={31: {"start": 1, "split2_start": None, "end": server_now + 10 * 3600},
+                                                             32: {"start": server_now + 20 * 3600}})
+    out["10 小时后赛季结束：截在那里，\"明天这个时候\"不写（那时可能换图了）"] = (
+        soon["cut"]["why"] == "第 31 赛季结束" and soon["same_time"] is None and len(soon["pages"]) <= 2)
+    out["服务器没给、存着的是老文件（没有 schedule）：没有时间表"] = (
+        map_rotation.schedule_view({"offset": 0, "modes": {}, "schedule": {}}, now=NOW) is None
+        and map_rotation.schedule_view(None) is None)
+
+    # 页面上（用真实时间）
+    real = int(time.time())
+    Handler.body = json.dumps({**answer(now=real), "schedule": schedule(real)}).encode("utf-8")
+    result = refresh()
+    html = result["html"]
+    tabs = re.findall(r'<button type="button" class="sched-tab" role="tab"[^>]*aria-selected="(true|false)"[^>]*>([^<]+)', html)
+    out["页面上：卡片标题右边有\"48 小时时间表\"按钮，点开是弹窗（今天、明天、后天三个标签，第一个选中）"] = (
+        result["ok"] and re.search(r'data-maps-sched-open aria-haspopup="dialog">.*?48 小时时间表', html, re.S) is not None
+        and '<dialog class="dialog maps-sched-dialog" id="maps-sched"' in html and 'role="tablist"' in html
+        and [(sel, text.strip()) for sel, text in tabs] == [("true", "今天"), ("false", "明天"), ("false", "后天")]
+        and html.count('role="tabpanel"') == 3 and html.count(" hidden>") >= 2)
+    out["弹窗里：明天这个时候、按现在的轮换规律推算；不写\"以后的先不排\"（用户要求）"] = (
+        "明天这个时候" in html and "按现在的轮换规律推算" in html and "先不排" not in html and "48 小时以后" not in html)
+    out["每一块写地图名和起止时间（读屏能读到），按地图上色"] = (
+        re.search(r'<li class="sched-blk c\d[^"]*" style="top: [\d.]+px; height: [\d.]+px"[^>]*><b>风暴点</b> '
+                  r'<span class="num">\d\d:\d\d–\d\d:\d\d</span></li>', html) is not None)
+    page = overview()
+    out["开着弹窗时卡片不重画；\"现在\"那条线、正在打的由页面上的脚本按电脑的时间更新"] = (
+        '!document.querySelector("#maps-sched[open]")' in page and "function schedUpdate" in page)
+    saved = map_rotation.cached()
+    out["时间表存进数据文件夹（重开页面不用重下）"] = saved is not None and len(saved["schedule"].get("pubs", [])) > 30
 
 
 def main():

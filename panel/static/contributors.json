@@ -1,0 +1,33 @@
+{
+  "_说明": "tools/contributors.py 生成的，不要手改：发版时 release.py 自动重新数一遍",
+  "contributors": [
+    {
+      "login": "Koileo",
+      "merged": 4
+    },
+    {
+      "login": "KellyCaesar",
+      "merged": 3
+    },
+    {
+      "login": "wzxlll33",
+      "merged": 3
+    },
+    {
+      "login": "Relogys",
+      "merged": 3
+    },
+    {
+      "login": "EvilScho1ar",
+      "merged": 2
+    },
+    {
+      "login": "MirrorChyanDesu",
+      "merged": 1
+    },
+    {
+      "login": "C1ouD220",
+      "merged": 1
+    }
+  ]
+}

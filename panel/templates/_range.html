@@ -1,12 +1,50 @@
 {# 范围按钮（总览页、数据页"我的"、战绩页）：本赛季 / 上赛季 / 近 30 局 / 全部，默认本赛季（2026-11-03 用户决定：
    新赛季从 0 开始算，能切到上赛季；战绩页没有"近 30 局"）。默认的那个不写进网址；悬停写着是第几赛季、从哪天起。
-   用到的变量：ranges、range_key、range_titles（panel_app 传进来）、default_range（全局）。 #}
+   总览页、数据页"我的"在按钮后面还有"自选日期"：任选一段日期看这段时间的 RP 走势和统计（panel_app.custom_dates，
+   网址里写成 range=2026-11-01~2026-12-03；日期框提交的 from / to 由 panel_app.picked_dates_redirect 换成 range）。
+   用到的变量：ranges、range_key、range_titles（panel_app 传进来）、default_range（全局）；
+   range_pick（panel_app.range_pick：日期框里填的、能选的最早和最晚一天）：没有它的页面（战绩页）不显示"自选日期"。 #}
 
 {% macro range_seg(endpoint, label='统计范围') -%}
+<div class="range-bar">
 <div class="seg" role="group" aria-label="{{ label }}">
-  {% for key, name in ranges.items() %}
+  {% for key, name in ranges.items() if '~' not in key %}
   <a href="{{ url_for(endpoint, range=none if key == default_range else key, **kwargs) }}" class="{{ 'on' if range_key == key }}"{% if range_key == key %} aria-current="true"{% endif %}{% if range_titles[key] %} title="{{ range_titles[key] }}"{% endif %}>{{ name }}</a>
   {% endfor %}
+</div>
+{% if range_pick %}
+{# 自选日期：点开是两个日期框和"查看"。选中时按钮上写着是哪几天（和上面的按钮一样标成选中） #}
+<details class="range-pick">
+  <summary class="{{ 'on' if range_pick.on }}"{% if range_pick.on %} aria-current="true" title="{{ range_titles[range_key] }}"{% else %} title="任选一段日期，看这段时间的 RP 走势和战绩"{% endif %}>
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2"></rect><path d="M3 10 L21 10"></path><path d="M8 3 L8 7"></path><path d="M16 3 L16 7"></path></svg>
+    <span>{{ ranges[range_key] if range_pick.on else '自选日期' }}</span>
+  </summary>
+  <form class="range-pick-pop" method="get" action="{{ url_for(endpoint, **kwargs) }}" aria-label="自选日期">
+    <div class="range-pick-fields">
+      <label class="filter"><span class="label">从</span>
+        <input type="date" name="from" value="{{ range_pick.from }}" min="{{ range_pick.min }}" max="{{ range_pick.max }}" required></label>
+      <label class="filter"><span class="label">到</span>
+        <input type="date" name="to" value="{{ range_pick.to }}" min="{{ range_pick.min }}" max="{{ range_pick.max }}" required></label>
+    </div>
+    <p class="range-pick-note">每天从早上 5 点算起，打到凌晨的局仍算前一天</p>
+    <button class="btn btn-primary" type="submit">查看</button>
+  </form>
+</details>
+<script>
+  // 自选日期：点别的地方、按 Esc 收起；"从"改到"到"后面时，"到"跟着挪过去（反过来也一样），免得选出一段倒着的日期
+  (function () {
+    var box = document.currentScript.previousElementSibling;
+    var from = box.querySelector('input[name="from"]'), to = box.querySelector('input[name="to"]');
+    document.addEventListener('click', function (e) { if (box.open && !box.contains(e.target)) box.open = false; });
+    box.addEventListener('keydown', function (e) {
+      if (e.key === 'Escape' && box.open) { box.open = false; box.querySelector('summary').focus(); }
+    });
+    box.addEventListener('toggle', function () { if (box.open) from.focus(); });
+    from.addEventListener('change', function () { if (from.value && to.value && from.value > to.value) to.value = from.value; });
+    to.addEventListener('change', function () { if (from.value && to.value && to.value < from.value) from.value = to.value; });
+  })();
+</script>
+{% endif %}
 </div>
 {%- endmacro %}
 

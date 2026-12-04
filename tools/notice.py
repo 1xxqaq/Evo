@@ -6,6 +6,9 @@
                 --versions "<=0.5.0"（只给这些版本看，逗号隔开的都要满足，如 ">=0.5.1,<0.6.0"）
     python tools/notice.py --clear                              撤下（传一个没有公告的文件）
     python tools/notice.py --show                               看线上现在是什么
+    python tools/notice.py --hk-first on                        香港备用线路的远程开关（2026-12-04 起）：让新版 Evo 都先走
+                                                                香港（*.cnevo.cn），off 关上、照常先直连；公告不变。发公告、
+                                                                撤公告时开关照原样留着（见 code/notice_check.py、net_route.py）
 
 一次只发一条：新的换掉旧的。原文先在聊天里给用户确认；加 --yes 不再问"确认上传吗"。
 传到 R2（https://dl.evotracker.cn/notice.json）和 COS（国内线路）各一份，都下载回来核对。COS 传不上或读不到时
@@ -53,9 +56,14 @@ def build(args):
 
 
 def describe(data):
+    hk = isinstance(data, dict) and data.get("hk_first") is True
+    return _describe_notices(data) + f"\n  先走香港备用线路（远程开关）：{'开' if hk else '关'}"
+
+
+def _describe_notices(data):
     notices = notice_check.clean_list(data.get("notices")) if isinstance(data, dict) else []
     if not notices:
-        return "（没有公告）"
+        return "  （没有公告）"
     return "\n".join(f"  [{'重要' if n['level'] == 'important' else '普通'}] {n['id']}：{n['text']}"
                      + (f"\n    链接 {n['link']}" if n["link"] else "") + (f"\n    到 {n['until']}" if n["until"] else "")
                      + (f"\n    只给 {n['versions']}" if n["versions"] else "") for n in notices)
@@ -97,6 +105,8 @@ def main():
     parser.add_argument("--versions", help='只给这些版本看，如 "<=0.5.0"')
     parser.add_argument("--clear", action="store_true", help="撤下公告")
     parser.add_argument("--show", action="store_true", help="看线上现在是什么")
+    parser.add_argument("--hk-first", choices=("on", "off"),
+                        help="香港备用线路的远程开关：on 让新版 Evo 都先走香港，off 照常先直连（公告不变）")
     parser.add_argument("--yes", action="store_true", help="不再问确认")
     args = parser.parse_args()
     try:
@@ -104,10 +114,18 @@ def main():
             data = online()
             print(f"{R2_URL}：" + ("没有这个文件" if data is None else f"\n{describe(data)}"))
             return 0
-        if bool(args.text) == args.clear:
+        if args.text and args.clear:
             parser.error("写公告正文，或者用 --clear 撤下（两个只能选一个）")
-        data = build(args)
+        if not args.text and not args.clear and not args.hk_first:
+            parser.error("写公告正文、用 --clear 撤下，或者用 --hk-first on/off 拨远程开关")
         current = online()
+        if args.text or args.clear:
+            data = build(args)
+        else:  # 只拨开关：公告照原样
+            data = {"notices": current.get("notices", []) if isinstance(current, dict) else []}
+        keep = isinstance(current, dict) and current.get("hk_first") is True
+        if (args.hk_first == "on") if args.hk_first else keep:
+            data["hk_first"] = True
         print("线上现在：\n" + ("  没有这个文件" if current is None else describe(current)))
         print("要换成：\n" + describe(data))
         if not args.yes and input("\n确认上传吗？输入 y 上传：").strip().lower() != "y":

@@ -1,0 +1,38 @@
+{# 赞助位（panel_promo.py、promo_data.py；2026-12-03 用户定的两个位置）：清单里没有、图片还没下载好时什么都不画，也不占位置。
+   - side_promo：侧边栏「Evo 占用」下面一张小卡，只有一张 2:1 的图；左上角标签（广告 / 赞助 / 推荐）。**常驻、没有 ×**（用户 12-03 定的）。侧边栏收起时藏着
+   - card_promo：总览页右列「六维图」上面一张卡片：标题"合作推荐"、标签、×（关掉这一条 7 天，用户 12-03 定的）；2:1 的图、赞助商写的标题和一句话、"前往 某网站 ↗"
+   链接都在系统浏览器里打开（target=_blank）；服务器回来的文字由 Jinja 转义，只当纯文字显示。计数、关掉的脚本在 base.html #}
+{% macro promo_x() %}<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"></path></svg>{% endmacro %}
+
+{% macro side_promo() %}
+{% set ad = promo_pick('side') %}
+{% if ad %}
+<div class="promo-side" data-promo="{{ ad.id }}" data-promo-slot="side">
+  <a class="promo-side-link" href="{{ ad.link }}" target="_blank" rel="noopener noreferrer sponsored" data-promo-link
+     aria-label="{{ ad.tag }}：{{ ad.sponsor }}（在浏览器里打开 {{ ad.domain }}）">
+    <img class="promo-img" src="{{ ad.image }}" alt="" width="368" height="184" decoding="async">
+  </a>
+  <span class="promo-tag" aria-hidden="true">{{ ad.tag }}</span>
+</div>
+{% endif %}
+{% endmacro %}
+
+{% macro card_promo() %}
+{% set ad = promo_pick('card') %}
+{% if ad %}
+<section class="card promo-card" data-promo="{{ ad.id }}" data-promo-slot="card" aria-labelledby="h-promo">
+  <div class="card-head">
+    <h2 id="h-promo">合作推荐</h2>
+    <span class="promo-tag">{{ ad.tag }}</span>
+    <button type="button" class="promo-x" data-promo-close aria-label="关掉这条{{ ad.tag }}（{{ ad.sponsor }}），7 天内不再显示">{{ promo_x() }}</button>
+  </div>
+  <a class="promo-card-img" href="{{ ad.link }}" target="_blank" rel="noopener noreferrer sponsored" data-promo-link tabindex="-1" aria-hidden="true">
+    <img class="promo-img" src="{{ ad.image }}" alt="" width="704" height="352" decoding="async">
+  </a>
+  <p class="promo-title">{{ ad.title or ad.sponsor }}</p>
+  {% if ad.text %}<p class="promo-text">{{ ad.text }}</p>{% endif %}
+  <a class="btn promo-go" href="{{ ad.link }}" target="_blank" rel="noopener noreferrer sponsored" data-promo-link
+     aria-label="{{ ad.tag }}：{{ ad.sponsor }}，在浏览器里打开 {{ ad.domain }}">前往 {{ ad.domain }} ↗</a>
+</section>
+{% endif %}
+{% endmacro %}

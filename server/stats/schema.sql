@@ -91,6 +91,7 @@ CREATE TABLE IF NOT EXISTS daily (
   live TEXT,  -- JSON {平台: 在 Evo 里看直播播了几秒}（不记看的是谁）
   jump TEXT,  -- JSON {平台: 从 Evo 跳到浏览器看直播几次}
   hours TEXT,  -- JSON {"0"–"23": 那个小时开了几局}（开局时间 = 结束时间减去存活时间）
+  promo TEXT,  -- JSON {赞助编号: [侧边栏展示, 侧边栏点击, 总览页展示, 总览页点击, 关掉]}（2026-12-03，Evo 的赞助位；线上的表当天用一次性的 ALTER TABLE 加了这一列）
   profile_at TEXT,  -- 收到电脑和设置的时间（UTC）
   activity_at TEXT,  -- 收到使用情况的时间（UTC）
   PRIMARY KEY (id, day)

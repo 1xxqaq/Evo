@@ -1,7 +1,7 @@
 """Evo 窗口的"赛季"页面（panel_seasons.py、seasons.html、_season_import.html）和设置页上的录入按钮。
 不用截图，不开浏览器（Flask 自带的测试客户端）。
 
-- 导航里有"赛季"，在"数据"和"设置"之间；还没有数据时写怎么开始
+- 2026-12-03 并进数据页：侧边栏里没有"赛季"，数据页最上面的「赛季」标签进来；还没有数据时写怎么开始
 - 录入模式：开始 / 结束（要带口令；只能回到设置页或"赛季"页面）；看演示数据时不能开；开着时显示倒计时、读到几项、
   "结束录入"；设置页"识别"一节有同样一行，有待核对时有"去核对"
 - 待核对：每项一张卡片；对不上的格子标出来（aria-invalid，连到写原因的那一行）；约数标"约"；
@@ -80,9 +80,11 @@ def main():
     client = panel_app.app.test_client()
     home = client.get("/").get_data(as_text=True)
     nav = re.findall(r'<nav class="nav".*?</nav>', home, re.S)[0]
-    out["导航里有\"赛季\"，在\"数据\"后面（再后面是 2026-11-17 加的\"赛事\"和\"设置\"）"] = (
-        text(nav).split() == ["总览", "战绩", "录像", "数据", "赛季", "电竞", "工具", "反馈", "设置"])
     raw = client.get("/seasons").get_data(as_text=True)
+    out["侧边栏里没有\"赛季\"（2026-12-03 并进数据页），数据页最上面有「赛季」标签进来"] = (
+        text(nav).split() == ["总览", "战绩", "录像", "数据", "电竞", "工具", "反馈", "设置"]
+        and '<a href="/seasons" class="">赛季</a>' in client.get("/stats").get_data(as_text=True)
+        and '<a href="/seasons" class="on" aria-current="page">赛季</a>' in raw)
     page = text(raw)
     out["还没有数据：写怎么开始，有\"开始录入\"按钮，没有\"待核对\"一节"] = (
         "还没有保存过历史赛季。点上面的\"开始录入\"" in page and "开始录入" in page and 'id="pending"' not in raw)

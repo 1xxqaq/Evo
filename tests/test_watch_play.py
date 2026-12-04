@@ -48,6 +48,11 @@ from flv_relay import AUDIO, SCRIPT, VIDEO
 HEADER = b"FLV\x01\x05\x00\x00\x00\x09\x00\x00\x00\x00"
 
 
+def play_url(path):
+    """取播放地址的网址带上面板的口令（t=；2026-12-03 起要带，别的网页不能让 Evo 去连平台）。"""
+    return path + ("&" if "?" in path else "?") + "t=" + panel_app.app.config["TOKEN"]
+
+
 def tag(kind, ts, payload):
     return (bytes([kind]) + len(payload).to_bytes(3, "big") + (ts & 0xFFFFFF).to_bytes(3, "big") + bytes([(ts >> 24) & 255])
             + b"\x00\x00\x00" + payload + (11 + len(payload)).to_bytes(4, "big"))
@@ -650,20 +655,20 @@ def panel_checks(out):
             and (Path(panel_app.app.static_folder) / "vendor" / "mpegts.LICENSE.txt").read_text(encoding="utf-8").lstrip()
             .startswith("Apache License"))
 
-        info = client.get("/esports/play/douyu-520013").get_json()
+        info = client.get(play_url("/esports/play/douyu-520013")).get_json()
         out["问清晰度：回有哪些档、实际给的是哪一档（没指定时要最好的），和带口令、带实际那一档的播放地址"] = (
             info["ok"] and [q["name"] for q in info["qualities"]] == ["原画1080P60", "蓝光4M", "超清"] and info["applied"] == "4"
             and info["stream"] == f"/esports/stream/douyu-520013?q=4&s=0&t={token}"
             and fake.asked == [("resolve", "520013", None), ("remember", "520013", "4")])
-        chosen = client.get("/esports/play/douyu-520013?q=3").get_json()
-        junk = client.get("/esports/play/douyu-520013?q=3;drop").get_json()
+        chosen = client.get(play_url("/esports/play/douyu-520013?q=3")).get_json()
+        junk = client.get(play_url("/esports/play/douyu-520013?q=3;drop")).get_json()
         out["玩家选了清晰度就按选的要；写得不对的清晰度当作没选"] = (
             chosen["applied"] == "3" and ("resolve", "520013", "3") in fake.asked and junk["applied"] == "4"
             and fake.asked[-2] == ("resolve", "520013", None))
         fake.fail = "斗鱼的取流接口回了 error=-5（房间未开播）"
-        failed = client.get("/esports/play/douyu-520013").get_json()
+        failed = client.get(play_url("/esports/play/douyu-520013")).get_json()
         fake.fail = None
-        codes = [client.get(url).status_code for url in ("/esports/play/bilibili-6", "/esports/play/nobody")]
+        codes = [client.get(play_url(url)).status_code for url in ("/esports/play/bilibili-6", "/esports/play/nobody")]
         out["取不到地址：说明原因（页面显示退路）；不是用 Evo 的播放器播的选手、名单里没有的人：404"] = (
             failed == {"ok": False, "reason": "upstream", "detail": "斗鱼的取流接口回了 error=-5（房间未开播）"} and codes == [404, 404])
 
@@ -684,8 +689,8 @@ def panel_checks(out):
         relay_side = panel_esports._playing["1"]
         out["多屏同看：别的格子开一路，不停第一格的；格子写得不对当作第一格；问播放地址时带着格子"] = (
             side.status_code == 200 and relay_side is not relay_one and not relay_one.closed
-            and "s=1" in client.get("/esports/play/douyu-520013?s=1").get_json()["stream"]
-            and "s=0" in client.get("/esports/play/douyu-520013?s=9").get_json()["stream"])
+            and "s=1" in client.get(play_url("/esports/play/douyu-520013?s=1")).get_json()["stream"]
+            and "s=0" in client.get(play_url("/esports/play/douyu-520013?s=9")).get_json()["stream"])
         side.close()
         fake.bodies = [Body(data_two)]
         two = client.get(f"/esports/stream/douyu-520014?q=4&t={token}", buffered=False)
@@ -702,12 +707,12 @@ def panel_checks(out):
             hevc.status_code == 502 and hevc.get_json()["reason"] == "not_h264"
             and dead.status_code == 502 and dead.get_json()["reason"] == "upstream")
 
-        stage = client.get("/esports/play/douyu-777").get_json()
+        stage = client.get(play_url("/esports/play/douyu-777")).get_json()
         out["主舞台的直播间（不在选手名单里）也能问到播放地址"] = (
             stage["ok"] and stage["stream"] == f"/esports/stream/douyu-777?q=4&s=0&t={token}" and ("resolve", "777", None) in fake.asked)
-        direct = client.get("/esports/play/douyin-800").get_json()
-        named = client.get("/esports/play/douyin-800?q=hd").get_json()
-        shouted = client.get("/esports/play/douyin-800?q=HD!").get_json()
+        direct = client.get(play_url("/esports/play/douyin-800")).get_json()
+        named = client.get(play_url("/esports/play/douyin-800?q=hd")).get_json()
+        shouted = client.get(play_url("/esports/play/douyin-800?q=HD!")).get_json()
         out["抖音：给页面的是抖音自己的视频地址（页面直接连），清晰度用档名选；写得不对的当作没选"] = (
             direct["ok"] and direct["stream"] == "https://pull-q5.douyincdn.com/thirdgame/stream-1_x.flv?sign=s"
             and direct["applied"] == "uhd" and [q["id"] for q in direct["qualities"]] == ["uhd", "hd"]
@@ -718,12 +723,12 @@ def panel_checks(out):
             client.get(f"/esports/stream/douyin-800?q=hd&t={token}").status_code == 404 and len(fake.bodies) == 1)
         serve({"douyin": False})
         out["抖音的平台开关关了：不给地址"] = (
-            client.get("/esports/play/douyin-800").status_code == 404 and len(fake_douyin.asked) == 3)
+            client.get(play_url("/esports/play/douyin-800")).status_code == 404 and len(fake_douyin.asked) == 3)
 
         serve({"douyu": False})
         fake.bodies = [Body(data_one)]
         out["平台开关关了：不给地址、不中转（页面改成去平台看）"] = (
-            client.get("/esports/play/douyu-520013").status_code == 404
+            client.get(play_url("/esports/play/douyu-520013")).status_code == 404
             and client.get(f"/esports/stream/douyu-520013?q=4&t={token}").status_code == 404 and len(fake.bodies) == 1)
     finally:
         panel_esports.PLAYERS = real
@@ -783,8 +788,8 @@ def twitch_panel_checks(out):
         page = client.get("/esports/live/watch").get_data(as_text=True)
         data = json.loads(page.split('id="watch-data">')[1].split("</script>")[0])
         member = {p["id"]: p for p in data["players"]}["twitch-imperialhal__"]
-        info = client.get("/esports/play/twitch-imperialhal__").get_json()
-        chosen = client.get("/esports/play/twitch-imperialhal__?q=720p60").get_json()
+        info = client.get(play_url("/esports/play/twitch-imperialhal__")).get_json()
+        chosen = client.get(play_url("/esports/play/twitch-imperialhal__?q=720p60")).get_json()
         out["面板：Twitch 选手带着问清晰度的接口和弹幕地址（没有嵌入播放器）；回清晰度、实际那一档和中转地址"] = (
             member["play"] == "/esports/play/twitch-imperialhal__" and member["embed"] is None
             and member["danmaku"] == "/esports/danmaku/twitch-imperialhal__"
@@ -794,13 +799,13 @@ def twitch_panel_checks(out):
             and info["stream"] == f"/esports/stream/twitch-imperialhal__?q=chunked&s=0&t={token}"
             and chosen["applied"] == "720p60" and ("resolve", "imperialhal__", "720p60") in fake.asked)
         fake.fail = ("连不上 Twitch（在国内要能访问国外网站）", True)
-        down = client.get("/esports/play/twitch-imperialhal__").get_json()
+        down = client.get(play_url("/esports/play/twitch-imperialhal__")).get_json()
         fake.fail = None
         fake.relay_fail = ("连不上 Twitch（在国内要能访问国外网站）", True)
         relay_down = client.get(f"/esports/stream/twitch-imperialhal__?q=chunked&t={token}")
         fake.relay_fail = None
         serve({"twitch": False})
-        off = client.get("/esports/play/twitch-imperialhal__").status_code
+        off = client.get(play_url("/esports/play/twitch-imperialhal__")).status_code
         out["面板：Twitch 连不上回 reason \"unreachable\"（播放地址和中转都算）；平台开关关了回 404"] = (
             down == {"ok": False, "reason": "unreachable", "detail": "连不上 Twitch（在国内要能访问国外网站）"}
             and relay_down.status_code == 502 and relay_down.get_json()["reason"] == "unreachable"

@@ -35,6 +35,9 @@ SETTING_KEY = "show_maps"  # True 显示（联网）/ False 不显示 / 没有 =
 TIMEOUT = 15  # 秒：和匿名统计一样，国内有的网络到 Cloudflare 绕得远
 MAX_SIZE = 64 * 1024
 FORMAT = 1  # 服务器回答的格式版本
+SCHEDULE_MODES = ("ranked", "pubs")  # 有往后时间表的模式（服务器 maps.js 的 SCHEDULE_MODES），按这个顺序显示
+SCHEDULE_HOURS = 48  # 时间表显示到多少小时以后（服务器排到 50 小时）
+MAX_SCHEDULE = 400  # 一个模式的时间表最多收这么多张（服务器最多给 200）
 RULES = json.loads((CONFIG_DIR / "rotation.json").read_text(encoding="utf-8"))
 _MAPS = {k.lower(): v for k, v in RULES["maps"].items()}
 _EVENTS = {k.lower(): v for k, v in RULES["events"].items()}
@@ -92,8 +95,32 @@ def _modes(raw):
     return out or None
 
 
+def _schedule(raw):
+    """服务器回答里的 schedule → {模式: [{map, start, end}, …]}（只有 SCHEDULE_MODES；按时间排、一张接一张）。
+    某个模式格式不对、不连着就不要这个模式；一个都没有返回 {}。"""
+    out = {}
+    if not isinstance(raw, dict):
+        return out
+    for key in SCHEDULE_MODES:
+        items = raw.get(key)
+        if not isinstance(items, list) or not items or len(items) > MAX_SCHEDULE:
+            continue
+        slots = []
+        for o in items:
+            slot = _slot(o)
+            start = o.get("start") if isinstance(o, dict) else None
+            if not slot or not isinstance(start, (int, float)) or isinstance(start, bool) or not 0 < start < slot["end"]:
+                break
+            if slots and int(start) != slots[-1]["end"]:
+                break
+            slots.append({"map": slot["map"], "start": int(start), "end": slot["end"]})
+        else:
+            out[key] = slots
+    return out
+
+
 def cached():
-    """存着的轮换 {"fetched_at", "offset", "modes"}；没有、格式不对返回 None。"""
+    """存着的轮换 {"fetched_at", "offset", "modes", "schedule"}；没有、格式不对返回 None。"""
     try:
         data = json.loads(CACHE_PATH.read_text(encoding="utf-8"))
     except (OSError, ValueError):
@@ -101,7 +128,7 @@ def cached():
     if not isinstance(data, dict) or not isinstance(data.get("offset"), (int, float)):
         return None
     modes = _modes(data.get("modes"))
-    return {**data, "modes": modes} if modes else None
+    return {**data, "modes": modes, "schedule": _schedule(data.get("schedule"))} if modes else None
 
 
 def fetch(now=None):
@@ -115,7 +142,7 @@ def fetch(now=None):
             request = urllib.request.Request(url, headers={
                 "User-Agent": f"Evo/{storage.APP_VERSION}", "Accept-Encoding": "gzip"})
             try:
-                with urllib.request.urlopen(request, timeout=TIMEOUT) as response:
+                with net_route.urlopen(request, timeout=TIMEOUT) as response:
                     raw = response.read(MAX_SIZE + 1)
                     gzipped = response.headers.get("Content-Encoding") == "gzip"
             except OSError as e:
@@ -144,7 +171,7 @@ def fetch(now=None):
         server_now += age  # 备用线路存着的回答里的"现在"是取到那时的
         local_now = time.time() if now is None else now
         data = {"fetched_at": datetime.fromtimestamp(local_now).strftime("%Y-%m-%d %H:%M:%S"),
-                "offset": round(server_now - local_now), "modes": modes}
+                "offset": round(server_now - local_now), "modes": modes, "schedule": _schedule(answer.get("schedule"))}
         CACHE_PATH.parent.mkdir(parents=True, exist_ok=True)
         temp = CACHE_PATH.with_name(CACHE_PATH.name + ".tmp")
         temp.write_text(json.dumps(data, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
@@ -174,7 +201,7 @@ def _title(slot):
 
 
 def view(cache=None, now=None):
-    """总览页的地图卡片：{"modes": [每个模式一格], "fetch": 要不要马上下载}。
+    """总览页的地图卡片：{"modes": [每个模式一格], "fetch": 要不要马上下载, "schedule": 往后 48 小时的时间表（schedule_view）}。
     每格：key、name（匹配 / 排位 / 轮换模式）、title（地图，轮换模式是玩法）、sub（轮换模式的地图）、
     end（换图的时间，电脑时间的秒，页面上的倒计时用）、left（还剩多久）、at（换图的时刻，如 "20:00"，见 at_text）、
     next（下一张 / 下一场，不知道是 None）、next_end（下一张结束的时间）。
@@ -199,4 +226,124 @@ def view(cache=None, now=None):
                             next_end=nxt["end"] - offset)
         slots.append(slot)
     ended = cache is None or any(p["current"]["end"] <= server_now for p in cache["modes"].values())
-    return {"modes": slots, "fetch": ended}
+    return {"modes": slots, "fetch": ended, "schedule": schedule_view(cache, now) if cache else None}
+
+
+# ---------- 48 小时时间表（2026-12-04，反馈版 #41） ----------
+
+def _boundary(server_now, until, meta=None):
+    """server_now 到 until 之间最早的一个"之后可能换图"的时刻（Split 2 开始、赛季结束、新赛季开始，config/seasons.json）：
+    (时刻（秒，真实时间）, 为什么)；没有返回 None。"""
+    if meta is None:
+        import seasons  # 用的时候才 import（只有面板用到）
+
+        meta = seasons.SEASON_META
+    found = []
+    for number, entry in meta.items():
+        for key, why in (("start", f"第 {number} 赛季开始"), ("split2_start", "排位 Split 2 开始"),
+                         ("end", f"第 {number} 赛季结束")):
+            t = entry.get(key)
+            if t and server_now < t < until:
+                found.append((int(t), why))
+    return min(found) if found else None
+
+
+HOUR_PX = 22  # 时间表弹窗里一小时多高（像素）
+DAY_TABS = ("今天", "明天", "后天")
+MAP_COLORS = 5  # 地图的颜色用面板的 --series-0 … 4（色盲也分得开），按第一次出现的顺序给
+
+
+def _day_start(stamp):
+    """stamp（电脑上的时间，秒）那一天的 0 点。"""
+    return datetime.fromtimestamp(stamp).replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
+
+
+def _hour_floor(stamp):
+    """往前取整点（按电脑上的时间，半小时时区也对）。"""
+    return datetime.fromtimestamp(stamp).replace(minute=0, second=0, microsecond=0).timestamp()
+
+
+def _hour_ceil(stamp):
+    """往后取整点。"""
+    floor = _hour_floor(stamp)
+    return floor if floor == stamp else _hour_floor(floor + 3600 + 60)
+
+
+def schedule_view(cache=None, now=None, meta=None):
+    """总览页「当前地图」卡片点开的往后 48 小时时间表（2026-12-04 用户选的 C 版：一天一页的竖排日历，今天 / 明天 / 后天切换）。
+    服务器还没给（还没摸清规律、老的服务器）返回 None。时间都按服务器时间算，减掉 offset 换成电脑上的时间。
+    {"same_time": 明天这个时候 {"at", "hm": "20:30", "maps": [(模式名, 中文地图名), …]} 或 None（那时候已经过了 cut）,
+     "cut": {"at", "text", "why": "排位 Split 2 开始"} 或 None（config/seasons.json 里 48 小时内的时刻，之后可能换图，不往下排）,
+     "pages": [每一天一页], "names": [(模式名) …]}
+    每一页：tab（今天 / 明天 / 后天）、date（"12-05"）、start / end（这一页从几点到几点，电脑时间的秒；今天从正在打的那张开始的整点起，
+    最后一页到最后一张结束的整点）、height（像素）、hours（[(标签 "08:00", 离顶上多少像素)]，每 2 小时一个）、
+    same_top（"明天这个时候"那条线离顶上多少像素，不在这一页是 None）、cols（[{key, name, blocks}]）。
+    每一块：map、color（0–4）、top / height（像素，被这一页的上下边截掉的部分不算）、text（"08:00–09:30"，真实的起止）、
+    past（已经打完）、now（正在打）、start / end（电脑时间的秒，页面上的脚本用来更新"正在打"）。
+    48 小时：排到开始时间在 48 小时以内的最后一张为止（那一张整张画完）；Split、赛季更新的时刻（cut）截断，不往下排。"""
+    if not cache or not cache.get("schedule"):
+        return None
+    now = time.time() if now is None else now
+    offset = cache["offset"]
+    server_now = now + offset
+    until = server_now + SCHEDULE_HOURS * 3600
+    boundary = _boundary(server_now, until, meta)
+    cut = boundary[0] if boundary else None
+    colors = {}
+    modes = []
+    for key in SCHEDULE_MODES:
+        slots = cache["schedule"].get(key) or []
+        if not slots or slots[0]["start"] > server_now:
+            continue
+        rows = []
+        for s in slots:
+            if s["end"] <= server_now or s["start"] >= (cut or until):
+                continue
+            end = min(s["end"], cut) if cut else s["end"]
+            color = colors.setdefault(s["map"], len(colors) % MAP_COLORS)
+            rows.append({"map": zh_map(s["map"]), "color": color, "start": s["start"] - offset, "end": end - offset,
+                         "now": s["start"] <= server_now < s["end"]})
+        if rows:
+            modes.append({"key": key, "name": next(m["name"] for m in RULES["modes"] if m["key"] == key), "rows": rows})
+    if not modes:
+        return None
+    local_now = server_now - offset
+    first = max(_day_start(local_now), _hour_floor(min(m["rows"][0]["start"] for m in modes)))
+    last = max(m["rows"][-1]["end"] for m in modes)
+    target = local_now + 86400
+    same_time = None
+    if target < last:
+        maps = [(m["name"], r["map"]) for m in modes for r in m["rows"] if r["start"] <= target < r["end"]]
+        if maps:
+            same_time = {"at": target, "hm": f"{datetime.fromtimestamp(target):%H:%M}", "maps": maps}
+    pages = []
+    day = _day_start(local_now)
+    for tab in DAY_TABS:
+        next_day = datetime.fromtimestamp(day + 36 * 3600).replace(hour=0, minute=0, second=0).timestamp()  # 夏令时那天也对
+        start = max(day, first)
+        end = min(next_day, _hour_ceil(last))
+        if end <= start:
+            break
+        px = lambda t, start=start: round((t - start) / 3600 * HOUR_PX, 1)  # noqa: E731
+        cols = []
+        for m in modes:
+            blocks = []
+            for r in m["rows"]:
+                a, b = max(r["start"], start), min(r["end"], end)
+                if b <= a:
+                    continue
+                blocks.append({"map": r["map"], "color": r["color"], "top": px(a), "height": px(b) - px(a),
+                               "text": f"{datetime.fromtimestamp(r['start']):%H:%M}–{datetime.fromtimestamp(r['end']):%H:%M}",
+                               "past": r["end"] <= local_now, "now": r["now"], "start": r["start"], "end": r["end"]})
+            cols.append({"key": m["key"], "name": m["name"], "blocks": blocks})
+        hours = []
+        h = _hour_ceil(start + 3600) if datetime.fromtimestamp(start).hour % 2 else start  # 标签只写双数的整点
+        while h <= end:
+            hours.append((f"{datetime.fromtimestamp(h):%H}:00" if h < next_day else "24:00", px(h)))
+            h = _hour_floor(h + 2 * 3600 + 60)
+        pages.append({"tab": tab, "date": f"{datetime.fromtimestamp(day):%m-%d}", "start": start, "end": end,
+                      "height": px(end), "hours": hours, "cols": cols,
+                      "same_top": px(target) if same_time and start <= target < end else None})
+        day = next_day
+    cut_view = {"at": cut - offset, "text": at_text(cut - offset, now), "why": boundary[1]} if boundary else None
+    return {"same_time": same_time, "cut": cut_view, "pages": pages, "names": [m["name"] for m in modes], "hour_px": HOUR_PX}

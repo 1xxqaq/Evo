@@ -32,7 +32,8 @@
     "你是从哪儿知道 Evo 的"的答案（总览页顶部问一次，只问开了匿名统计的人；跳过就是空的）
   - 每天的使用情况（daily，那一天过完以后跟下一份日活一起发，daily_pending）：Evo 窗口里每个页面在前台的秒数和
     打开次数（只发页面名，窗口最小化、在后面时不算）、看直播每个平台播了多少秒（不发看的是谁）、从 Evo 跳到浏览器
-    去哪个平台看了几次、那天各个小时开了几局（开局时间 = 结束时间减去存活时间）。本机先按天累加在
+    去哪个平台看了几次、那天各个小时开了几局（开局时间 = 结束时间减去存活时间）、赞助位每一条（按清单里的编号）
+    展示、点击、关掉了几次（promo，2026-12-03，给赞助商看的数；没放赞助时没有这一项）。本机先按天累加在
     data/telemetry_daily.json（add_activity），服务器回答里说收下了（"daily"）才删；老的服务器不认识，就留着下次再发
 不发：游戏名、ID、队友的名字和 ID、截图、日志、备注（可能有用户自己写的字）、文件路径、看了哪个主播、
 电脑的名字和序列号这类能认出是哪台电脑的信息。
@@ -93,7 +94,8 @@ MATE_FIELDS = ("kills", "assists", "knockdowns", "damage")  # 队友每局发的
 COUNT_AFTER = game_lang.load("weapons.json")["count_after_seconds"]  # 武器只算第一次拿到武器多少秒以后的（同数据页）
 _lock = threading.Lock()  # 托盘的定时发送和设置页的按钮可能同时来，一次只让一个发
 # 每天的使用情况、来源问卷（2026-11-30）
-DAILY_PATH = DB_PATH.parent / "telemetry_daily.json"  # {日期: {"pages": {页面: [秒数, 打开次数]}, "live": {平台: 秒数}, "jump": {平台: 次数}}}
+DAILY_PATH = DB_PATH.parent / "telemetry_daily.json"  # {日期: {"pages": {页面: [秒数, 打开次数]}, "live": {平台: 秒数}, "jump": {平台: 次数},
+#                                                      "promo": {赞助编号: [侧边栏展示, 侧边栏点击, 总览页展示, 总览页点击, 关掉]}}}
 DAILY_FROM_KEY, DAILY_DONE_KEY, SOURCE_KEY = "telemetry_daily_from", "telemetry_daily_done", "telemetry_source"
 SOURCES = ("bilibili", "douyin", "xiaoheihe", "qq", "friend", "other")  # 问卷的选项（页面上的名字见 panel_app.SOURCE_LABELS）
 SKIPPED = "skip"
@@ -102,6 +104,9 @@ DAY_SECONDS = 86400
 MAX_REPORT_SECONDS = 600  # 页面一次报上来的秒数最多算这么多（正常一分钟报一次）
 MAX_JUMPS = 1000
 KEY = re.compile(r"[a-z][a-z_]{0,23}")  # 页面名、平台名的写法（服务器也这样查）
+PROMO_KEY = re.compile(r"[a-z][a-z0-9_]{0,23}")  # 赞助的编号（promo_data.ID_RE，服务器也这样查）
+PROMO_FIELDS = 5  # 每条赞助每天的 [侧边栏展示, 侧边栏点击, 总览页展示, 总览页点击, 关掉]
+MAX_PROMO, MAX_PROMO_COUNT = 20, 100000  # 一天最多记几条赞助、每个数最多多少
 # Evo 窗口里的页面：网址对应的 Flask 端点 → 发出去的页面名（不在这里的页面不记）
 PAGES = {"overview": "overview", "matches": "matches", "recordings.page": "recordings", "recordings.watch": "recording_play",
          "stats": "stats", "seasons.page": "seasons", "esports.page": "esports", "esports.watch": "esports_watch",
@@ -386,9 +391,10 @@ def _count(value, high):
     return value if isinstance(value, int) and not isinstance(value, bool) and 0 <= value <= high else None
 
 
-def add_activity(page=None, seconds=0, opened=False, live=None, jump=None, now=None):
+def add_activity(page=None, seconds=0, opened=False, live=None, jump=None, promo=None, now=None):
     """面板报上来的（每分钟一次、离开页面时一次）：这一页在前台的秒数、是不是刚打开，看直播各平台播了几秒、
-    跳到浏览器去哪个平台看了几次。按今天的日期累加进 DAILY_PATH。没同意匿名统计时什么都不记，返回 False。
+    跳到浏览器去哪个平台看了几次、赞助位每一条的展示 / 点击 / 关掉次数（{编号: [5 个数]}）。按今天的日期累加进 DAILY_PATH。
+    没同意匿名统计时什么都不记，返回 False。
     页面名要在 PAGES 里，平台名只查写法（哪几个平台由面板查）；数字不对的那一项不记。"""
     if consent() is not True:
         return False
@@ -408,6 +414,15 @@ def add_activity(page=None, seconds=0, opened=False, live=None, jump=None, now=N
                 if isinstance(key, str) and KEY.fullmatch(key) and value:
                     counts = entry.setdefault(field, {})
                     counts[key] = min(counts.get(key, 0) + value, high)
+        for key, values in (promo or {}).items() if isinstance(promo, dict) else ():
+            if not (isinstance(key, str) and PROMO_KEY.fullmatch(key) and isinstance(values, list) and len(values) == PROMO_FIELDS):
+                continue
+            values = [_count(v, MAX_PROMO_COUNT) for v in values]
+            known = entry.get("promo", {})
+            if None in values or not any(values) or (key not in known and len(known) >= MAX_PROMO):
+                continue
+            old = known.get(key, [0] * PROMO_FIELDS)
+            entry.setdefault("promo", {})[key] = [min(a + b, MAX_PROMO_COUNT) for a, b in zip(old, values)]
         if not entry:
             del data[day]
         oldest = ((now or datetime.now()) - timedelta(days=MAX_DAILY_DAYS)).strftime("%Y-%m-%d")
@@ -437,7 +452,8 @@ def match_hours(conn, since, start, end):
 
 def daily_pending(conn, today):
     """要发的使用情况：过完了的日子（今天以前）、服务器还没收下的（telemetry_daily_done 以后）、从开始记的那天起、
-    最近 MAX_DAILY_DAYS 天，那天有页面时长、看直播或者开过局的。返回 [{"day", "pages", "live", "jump", "hours"}]。"""
+    最近 MAX_DAILY_DAYS 天，那天有页面时长、看直播或者开过局的。返回 [{"day", "pages", "live", "jump", "hours"}]，
+    那天有赞助位的数时多一项 "promo"（老的服务器不认识，丢掉也不影响别的）。"""
     since, start = app_settings.get(SINCE_KEY), app_settings.get(DAILY_FROM_KEY)
     if not isinstance(since, str) or not (isinstance(start, str) and DAY.fullmatch(start)):
         return []
@@ -450,8 +466,11 @@ def daily_pending(conn, today):
     out = []
     for day in sorted({d for d in activity if lower <= d < today} | set(hours)):
         entry = activity.get(day, {})
-        out.append({"day": day, "pages": entry.get("pages", {}), "live": entry.get("live", {}),
-                    "jump": entry.get("jump", {}), "hours": hours.get(day, {})})
+        item = {"day": day, "pages": entry.get("pages", {}), "live": entry.get("live", {}),
+                "jump": entry.get("jump", {}), "hours": hours.get(day, {})}
+        if entry.get("promo"):
+            item["promo"] = entry["promo"]
+        out.append(item)
     return out
 
 
@@ -475,7 +494,7 @@ def _post(path, body, timeout=TIMEOUT):
     request = urllib.request.Request(STATS_URL + path, data=data, method="POST", headers={
         "Content-Type": "application/json", "User-Agent": f"Evo/{storage.APP_VERSION}"})
     try:
-        with urllib.request.urlopen(request, timeout=timeout) as response:
+        with net_route.urlopen(request, timeout=timeout) as response:
             reply = json.loads(response.read(MAX_REPLY).decode("utf-8"))
     except urllib.error.HTTPError as e:
         raise SendError(f"统计服务器拒绝了（{e.code}）") from e

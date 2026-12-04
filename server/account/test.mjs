@@ -2,11 +2,13 @@
 // 假的 D1（node:sqlite 内存数据库，表照 schema.sql）、假的 R2、假的限速、假的发信：
 // 发验证码和限频、登录（新建账户、输错、过期、作废）、登录钥匙、改昵称、换邮箱、退出、云备份（上传、只留 7 天、列出、下载、别人拿不到）、
 // 注销、定时清理；Cloudflare 额度用完时换腾讯云邮件推送（假的 fetch）、腾讯云签名（拿官方文档的示例核对）。
+// 2026-12-04 安全修复加的：同时来的请求猜验证码、兑现同一个验证码，24 小时输错锁定，所有邮箱的发信上限，IPv6 按 /64 限速，
+// 换邮箱不泄露邮箱注册过没有，撞上 UNIQUE(email)，备份只能传登录的那台电脑、所有电脑加起来的上限。
 
 import { readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
-import worker, { KEEP_DAYS, MAX_TRIES, SENDS_PER_HOUR, cleanEmail, cleanText, newCode, newToken, oneEditApart, sha256, tc3Sign }
-  from "./worker.js";
+import worker, { FAILS_PER_DAY, GLOBAL_PER_DAY, GLOBAL_PER_HOUR, KEEP_DAYS, MAX_BACKUP_TOTAL, MAX_TRIES, SENDS_PER_HOUR, cleanEmail,
+  cleanText, newCode, newToken, oneEditApart, sha256, tc3Sign } from "./worker.js";
 
 const schema = readFileSync(new URL("./schema.sql", import.meta.url), "utf-8");
 
@@ -21,6 +23,10 @@ class FakeD1 {
       bind: (...more) => make(more),
       exec() {
         const stmt = db.prepare(sql);
+        if (/\bRETURNING\b/i.test(sql)) {
+          const results = stmt.all(...args).map((r) => ({ ...r }));
+          return { results, meta: { changes: results.length } };
+        }
         if (/^\s*(INSERT|UPDATE|DELETE)/i.test(sql)) return { results: [], meta: { changes: Number(stmt.run(...args).changes) } };
         return { results: stmt.all(...args).map((r) => ({ ...r })), meta: {} };
       },
@@ -59,8 +65,9 @@ class FakeR2 {
     const keys = [...this.objects.keys()].filter((k) => k.startsWith(prefix)).sort();
     const start = cursor ? Number(cursor) : 0;
     const page = keys.slice(start, start + 3);  // 一页 3 个：顺便测翻页
+    const sizeOf = (o) => o.fakeSize ?? o.body.length;  // fakeSize：测总数上限时假装很大，不真占内存
     return {
-      objects: page.map((key) => ({ key, size: this.objects.get(key).body.length, customMetadata: this.objects.get(key).customMetadata })),
+      objects: page.map((key) => ({ key, size: sizeOf(this.objects.get(key)), customMetadata: this.objects.get(key).customMetadata })),
       truncated: start + 3 < keys.length, cursor: String(start + 3),
     };
   }
@@ -386,9 +393,16 @@ check(cleanText("一二三四五六七八九十一二三四五六七", 16).lengt
   const [, r14] = await call(env, "GET", "/v1/me", { token: onB.token });
   check(r14.account.nickname === "黄指导", "另一台电脑上看到的也是新昵称");
 
-  // 换邮箱
-  const [, e1] = await call(env, "POST", "/v1/email/code", { token: again.token, body: { email: "someone@163.com" } });
-  check(e1.error === "email_taken", "换成别人用着的邮箱：email_taken");
+  // 换邮箱：别人用着的邮箱也照常发验证码、回答和平常一样（不然能一个一个试出哪些邮箱注册过），核对验证码以后才说被占用
+  const sentBefore = env.EMAIL.sent.length;
+  const [s1e, e1] = await call(env, "POST", "/v1/email/code", { token: again.token, body: { email: "someone@163.com" } });
+  check(s1e === 200 && e1.ok && e1.wait === 60 && Object.keys(e1).sort().join() === "ok,wait"
+        && env.EMAIL.sent.length === sentBefore + 1 && env.EMAIL.sent.at(-1).to === "someone@163.com",
+        "换成别人用着的邮箱：照常发验证码，回答和平常一模一样");
+  const [, e1b] = await call(env, "POST", "/v1/email", { token: again.token, body: { email: "someone@163.com", code: env.EMAIL.lastCode("someone@163.com") } });
+  check(e1b.error === "email_taken", "收得到那个邮箱、核对了验证码：才回 email_taken");
+  const [, e1c] = await call(env, "GET", "/v1/me", { token: again.token });
+  check(e1c.account.email === "me@qq.com", "邮箱没换");
   const [, e2] = await call(env, "POST", "/v1/email/code", { token: again.token, body: { email: "ME@qq.com" } });
   check(e2.error === "same_email", "换成同一个邮箱：same_email");
   const [, e3] = await call(env, "POST", "/v1/email/code", { token: again.token, body: { email: "new@outlook.com" } });
@@ -408,6 +422,151 @@ check(cleanText("一二三四五六七八九十一二三四五六七", 16).lengt
 
   const [s404] = await call(env, "GET", "/v1/nothing", { token: again.token });
   check(s404 === 404, "不认识的地址：404");
+}
+
+// ---------- 并发：一个验证码最多猜 MAX_TRIES 次、只能兑现一次（2026-12-04 安全修复） ----------
+// 假的 D1 每句是一下子做完的（和真的 D1 一样），但两次 await 之间别的请求能插进来：原来"先读输错几次、比完再加一"，
+// 几十个请求同时来，都读到 0 次，一个验证码能猜几十次
+{
+  const env = newEnv();
+  await call(env, "POST", "/v1/code", { body: { email: "race@qq.com" } });
+  const right = env.EMAIL.lastCode("race@qq.com");
+  const guesses = [];
+  for (let n = 0; guesses.length < 60; n += 1) {
+    const g = String(n).padStart(6, "0");
+    if (g !== right) guesses.push(g);
+  }
+  guesses.splice(30, 0, right);  // 对的那个混在第 31 个
+  const results = await Promise.allSettled(guesses.map((code) =>
+    call(env, "POST", "/v1/login", { body: { email: "race@qq.com", code, device: DEVICE_A } })));
+  const answers = results.map((x) => (x.status === "fulfilled" ? x.value[1] : { error: "crash" }));
+  const bad = answers.filter((r) => r.error === "bad_code").length;
+  check(bad <= MAX_TRIES - 1, `同时猜 61 次：最多 ${MAX_TRIES - 1} 次回"不对、还能再试"（实际 ${bad} 次）`);
+  check(!answers.some((r) => r.ok), "同时猜 61 次：混在第 31 个的对的验证码也不让登录（前面已经用完 5 次）");
+  check(!answers.some((r) => r.error === "crash"), "同时猜：没有一个请求出错崩掉");
+  const [, after] = await call(env, "POST", "/v1/login", { body: { email: "race@qq.com", code: right, device: DEVICE_A } });
+  check(!after.ok, "猜完以后对的验证码也不行了");
+}
+{
+  const env = newEnv();
+  await call(env, "POST", "/v1/code", { body: { email: "twice@qq.com" } });
+  const right = env.EMAIL.lastCode("twice@qq.com");
+  const devices = Array.from({ length: 20 }, (_, i) => i.toString(16).padStart(32, "0"));
+  const results = await Promise.allSettled(devices.map((device) =>
+    call(env, "POST", "/v1/login", { body: { email: "twice@qq.com", code: right, device } })));
+  const wins = results.filter((x) => x.status === "fulfilled" && x.value[1].ok).length;
+  check(wins === 1, `同一个对的验证码同时用 20 次：只有 1 次登录成功（实际 ${wins} 次）`);
+  check(results.every((x) => x.status === "fulfilled"), "同时用：没有一个请求出错崩掉（同一个邮箱同时注册不报 500）");
+  check(env.DB.rows("SELECT * FROM sessions").length === 1 && env.DB.rows("SELECT * FROM accounts").length === 1,
+        "只建了一个账户、一把登录钥匙");
+}
+
+// ---------- 一个邮箱 24 小时里一共输错 FAILS_PER_DAY 次：先锁着，重发新验证码不清零 ----------
+{
+  const env = newEnv();
+  const email = "lock@qq.com";
+  const wrongFor = (right) => (right === "000000" ? "111111" : "000000");
+  const resend = async () => {
+    env.DB.db.prepare("UPDATE codes SET sent_at = 0").run();
+    env.DB.db.prepare("DELETE FROM code_sends").run();
+    return call(env, "POST", "/v1/code", { body: { email } });
+  };
+  const rounds = FAILS_PER_DAY / MAX_TRIES;
+  let last;
+  for (let round = 1; round <= rounds; round += 1) {
+    await resend();
+    const right = env.EMAIL.lastCode(email);
+    for (let i = 0; i < MAX_TRIES; i += 1) {
+      [, last] = await call(env, "POST", "/v1/login", { body: { email, code: wrongFor(right), device: DEVICE_A } });
+    }
+    if (round === rounds - 1) check(last.error === "too_many_tries", `锁之前（一共输错 ${round * MAX_TRIES} 次）：照常是 too_many_tries，能重发`);
+  }
+  check(last.error === "too_often" && last.wait > 23 * 3600 && last.wait <= 24 * 3600,
+        `24 小时里一共输错 ${FAILS_PER_DAY} 次（重发了 ${rounds} 次验证码也不清零）：锁着，too_often，约 24 小时以后（${last.wait} 秒）`);
+  const sent = env.EMAIL.sent.length;
+  const [s1, r1] = await resend();
+  check(s1 === 429 && r1.error === "too_often" && r1.wait > 23 * 3600 && env.EMAIL.sent.length === sent, "锁着时再要验证码：too_often，不发信");
+  env.DB.db.prepare("INSERT INTO codes (email, purpose, h, expires_at, tries, sent_at) VALUES (?, 'login', ?, ?, 0, 0)")
+    .run(email, await sha256(`${email}|login|123456`), Date.now() + 600000);
+  const [, r2] = await call(env, "POST", "/v1/login", { body: { email, code: "123456", device: DEVICE_A } });
+  check(r2.error === "too_often", "锁着时连对的验证码也不让登录");
+  const [s3] = await call(env, "POST", "/v1/code", { body: { email: "free@qq.com" } });
+  check(s3 === 200, "别的邮箱不受影响");
+  env.DB.db.prepare("UPDATE code_fails SET at = at - 86400000").run();  // 过了 24 小时
+  const [s4] = await resend();
+  const [s5, r5] = await call(env, "POST", "/v1/login", { body: { email, code: env.EMAIL.lastCode(email), device: DEVICE_A } });
+  check(s4 === 200 && s5 === 200 && r5.ok, "满 24 小时以后：能发、能登录");
+}
+
+// ---------- 所有邮箱加起来的发信上限（/v1/code 公开，挡住拿它刷额度） ----------
+{
+  const env = newEnv();
+  const now = Date.now();
+  const insert = env.DB.db.prepare("INSERT INTO code_sends (email, at) VALUES (?, ?)");
+  for (let i = 0; i < GLOBAL_PER_HOUR; i += 1) insert.run(`p${i}@qq.com`, now - 1000 * (i + 1));
+  const [s1, r1] = await call(env, "POST", "/v1/code", { body: { email: "hour@qq.com" } });
+  check(s1 === 429 && r1.error === "too_often" && r1.wait > 3000 && r1.wait <= 3600 && env.EMAIL.sent.length === 0,
+        `1 小时里所有邮箱一共发了 ${GLOBAL_PER_HOUR} 封：too_often（等最早那封满 1 小时，${r1.wait} 秒），不发信`);
+  env.DB.db.prepare("UPDATE code_sends SET at = at - 7200000").run();
+  const [s2] = await call(env, "POST", "/v1/code", { body: { email: "hour@qq.com" } });
+  check(s2 === 200 && env.EMAIL.sent.length === 1, "过了 1 小时：照常发");
+  env.DB.db.prepare("DELETE FROM code_sends").run();
+  for (let i = 0; i < GLOBAL_PER_DAY; i += 1) insert.run(`d${i}@qq.com`, now - 7200000 - i * 1000);
+  const [s3, r3] = await call(env, "POST", "/v1/code", { body: { email: "day@qq.com" } });
+  check(s3 === 503 && r3.error === "busy" && env.EMAIL.sent.length === 1, `24 小时里一共发了 ${GLOBAL_PER_DAY} 封：busy（今天的名额用完了），不发信`);
+  env.DB.db.prepare("UPDATE code_sends SET at = at - 86400000").run();
+  const [s4] = await call(env, "POST", "/v1/code", { body: { email: "day@qq.com" } });
+  check(s4 === 200, "满 24 小时以后：照常发");
+}
+
+// ---------- 按 IP 限速：IPv6 按 /64 算 ----------
+{
+  const env = { ...newEnv(), CODE_LIMITER: new FakeLimiter(5) };
+  const statuses = [];
+  for (let i = 1; i <= 6; i += 1) {
+    const [s] = await call(env, "POST", "/v1/code", { body: { email: `v6_${i}@qq.com` },
+                                                      headers: { "CF-Connecting-IP": `2408:8207:1:2::${i.toString(16)}` } });
+    statuses.push(s);
+  }
+  check(statuses.slice(0, 5).every((s) => s === 200) && statuses[5] === 429, "同一段 IPv6（/64）里换着地址发：算同一个 IP，第 6 次 too_often");
+  const [sOther] = await call(env, "POST", "/v1/code", { body: { email: "v6_x@qq.com" }, headers: { "CF-Connecting-IP": "2408:8207:1:3::1" } });
+  check(sOther === 200, "另一段 /64：不受影响");
+}
+
+// ---------- 同一个邮箱同时建账户、换邮箱撞上 UNIQUE(email)：不报 500 ----------
+{
+  const env = newEnv();
+  await call(env, "POST", "/v1/code", { body: { email: "dup@qq.com" } });
+  const code = env.EMAIL.lastCode("dup@qq.com");
+  const realPrepare = env.DB.prepare.bind(env.DB);
+  const FIRST = "c".repeat(32);
+  let raced = false;
+  env.DB.prepare = (sql) => {  // 正要建账户的时候，别处先用这个邮箱建好了一个
+    if (!raced && /^INSERT INTO accounts/.test(sql)) {
+      raced = true;
+      env.DB.db.prepare("INSERT INTO accounts (id, email, nickname, created_at, seen_at) VALUES (?, 'dup@qq.com', '先到的', 1, 1)").run(FIRST);
+    }
+    return realPrepare(sql);
+  };
+  const [s1, r1] = await call(env, "POST", "/v1/login", { body: { email: "dup@qq.com", code, device: DEVICE_A } });
+  check(raced && s1 === 200 && r1.ok && r1.account.id === FIRST && env.DB.rows("SELECT * FROM accounts").length === 1,
+        "建账户时邮箱刚被占：登进先建好的那个账户，不报 500");
+
+  env.DB.prepare = realPrepare;
+  const [, other] = await signIn(env, "mover@qq.com");
+  await call(env, "POST", "/v1/email/code", { token: other.token, body: { email: "target@qq.com" } });
+  const changeCode = env.EMAIL.lastCode("target@qq.com");
+  raced = false;
+  env.DB.prepare = (sql) => {  // 核对完、正要换的时候，有人用这个邮箱注册了
+    if (!raced && /^UPDATE accounts SET email/.test(sql)) {
+      raced = true;
+      env.DB.db.prepare("INSERT INTO accounts (id, email, nickname, created_at, seen_at) VALUES (?, 'target@qq.com', '抢先的', 1, 1)").run("d".repeat(32));
+    }
+    return realPrepare(sql);
+  };
+  const [s2, r2] = await call(env, "POST", "/v1/email", { token: other.token, body: { email: "target@qq.com", code: changeCode } });
+  check(raced && s2 === 400 && r2.error === "email_taken", "换邮箱时邮箱刚被占：email_taken，不报 500");
+  env.DB.prepare = realPrepare;
 }
 
 // ---------- 云备份 ----------
@@ -430,6 +589,9 @@ check(cleanText("一二三四五六七八九十一二三四五六七", 16).lengt
   check(s3 === 400, "设备编号不对：不收");
   const [s4] = await call(env, "PUT", "/v1/backup", { body, headers });
   check(s4 === 401, "没登录：不收");
+  const [s4b, r4b] = await call(env, "PUT", "/v1/backup", { token: a.token, body, headers: { ...headers, "X-Evo-Device": DEVICE_B } });
+  check(s4b === 401 && r4b.error === "signed_out" && env.SYNC.objects.size === 1,
+        "写的不是登录的那台电脑（随便编一个设备编号多占 7 份）：不收，回 signed_out");
 
   // 同一天再传：盖掉；只留最近 KEEP_DAYS 天
   await call(env, "PUT", "/v1/backup", { token: a.token, body: gzipBytes(6000), headers });
@@ -467,6 +629,27 @@ check(cleanText("一二三四五六七八九十一二三四五六七", 16).lengt
   check(sGone === 401, "注销以后钥匙不能用");
   const [sB] = await call(env, "GET", "/v1/backups", { token: b.token });
   check(sB === 200 && env.SYNC.objects.size === 1, "别的账户不受影响");
+}
+
+// ---------- 云备份：一个账户所有电脑加起来最多 MAX_BACKUP_TOTAL ----------
+{
+  const env = newEnv();
+  const [, a] = await signIn(env, "quota@qq.com", DEVICE_A);
+  const headers = { "X-Evo-Device": DEVICE_A };
+  const fake = (device, day, size) => env.SYNC.objects.set(`b/${a.account.id}/${device}/${day}.gz`,
+                                                           { body: gzipBytes(20), customMetadata: {}, fakeSize: size });
+  fake(DEVICE_B, "2026-11-01", MAX_BACKUP_TOTAL - 3000);  // 以前那台电脑的备份占得快满了
+  const [s1, r1] = await call(env, "PUT", "/v1/backup", { token: a.token, body: gzipBytes(5000), headers });
+  check(s1 === 413 && r1.error === "too_big" && env.SYNC.objects.size === 1, "所有电脑加起来超过 1 GB：too_big，不存");
+  const [s2] = await call(env, "PUT", "/v1/backup", { token: a.token, body: gzipBytes(2000), headers });
+  check(s2 === 200 && env.SYNC.objects.size === 2, "没超：照存");
+  const [s3] = await call(env, "PUT", "/v1/backup", { token: a.token, body: gzipBytes(2900), headers });
+  check(s3 === 200, "同一天再传：要盖掉的那份不重复算");
+  env.SYNC.objects.clear();
+  for (let d = 1; d <= KEEP_DAYS; d += 1) fake(DEVICE_A, `2026-10-0${d}`, Math.floor(MAX_BACKUP_TOTAL / KEEP_DAYS));
+  const [s4] = await call(env, "PUT", "/v1/backup", { token: a.token, body: gzipBytes(5000), headers });
+  check(s4 === 200 && env.SYNC.objects.size === KEEP_DAYS && !env.SYNC.objects.has(`b/${a.account.id}/${DEVICE_A}/2026-10-01.gz`),
+        "这台电脑已经有 7 份：传完要删掉的最旧那份不算进去，照存，最旧的删掉");
 }
 
 // ---------- 注销时先删素材池（server/pool 的 AccountHooks.deleteAccount，经 service binding） ----------
@@ -533,8 +716,10 @@ check(cleanText("一二三四五六七八九十一二三四五六七", 16).lengt
   const env = newEnv();
   env.DB.db.prepare("INSERT INTO code_sends (email, at) VALUES ('old@a.com', 1), ('new@a.com', ?)").run(Date.now());
   env.DB.db.prepare("INSERT INTO codes (email, purpose, h, expires_at, sent_at) VALUES ('old@a.com', 'login', 'x', 1, 1), ('new@a.com', 'login', 'y', ?, 1)").run(Date.now() + 60000);
+  env.DB.db.prepare("INSERT INTO code_fails (email, at) VALUES ('old@a.com', 1), ('new@a.com', ?)").run(Date.now());
   await worker.scheduled({}, env);
   check(env.DB.rows("SELECT email FROM code_sends").map((r) => r.email).join() === "new@a.com", "定时清理：删掉一天以前的发信记录");
+  check(env.DB.rows("SELECT email FROM code_fails").map((r) => r.email).join() === "new@a.com", "定时清理：删掉一天以前的输错记录");
   check(env.DB.rows("SELECT email FROM codes").map((r) => r.email).join() === "new@a.com", "定时清理：删掉过期的验证码");
 }
 
