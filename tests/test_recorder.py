@@ -68,15 +68,18 @@ def pure_checks(tmp):
     old = recorder.options_from({"recording_quality": "low", "recording_size": "4k", "recording_fps": "144",
                                  "recording_codec": "h265"}, rules)
     kept = recorder.options_from({"recording_quality": "small", "recording_size": "720p", "recording_fps": "30"}, rules)
+    high_fps = recorder.options_from({"recording_fps": "120"}, rules)
     sound = recorder.options_from({"recording_audio_source": "system", "recording_mic": True}, rules)
     bad_sound = recorder.options_from({"recording_audio_source": "everything", "recording_mic": "yes"}, rules)
     out["声音设置：默认只录 Apex、不录麦克风；选了电脑上所有的声音、麦克风照用；乱填的用默认"] = (
         (default.audio_source, default.mic) == ("game", False) and (sound.audio_source, sound.mic) == ("system", True)
         and (bad_sound.audio_source, bad_sound.mic) == ("game", False))
-    out["画质设置：默认 1080p 60 帧标准；以前的、乱填的那一档用默认；设过的照用（帧数存成字符串也认）"] = (
+    out["画质设置：默认 1080p 60 帧标准；以前的、乱填的那一档用默认；设过的照用（支持 120 帧，帧数存成字符串也认）"] = (
         (default.size, default.fps, default.quality, default.codec) == ("1080p", 60, "standard", "h264")
         and (old.size, old.fps, old.quality, old.codec) == ("1080p", 60, "standard", "h264")
-        and (kept.size, kept.fps, kept.quality) == ("720p", 30, "small"))
+        and (kept.size, kept.fps, kept.quality) == ("720p", 30, "small")
+        and high_fps.fps == 120 and recorder.bitrate(rules, 1920, 1080, 120, "h264", "standard")
+        == recorder.bitrate(rules, 1920, 1080, 60, "h264", "standard") * 2)
     custom = recorder.options_from({"recording_quality": "custom", "recording_kbps": "100000"}, rules)
     odd = recorder.options_from({"recording_quality": "custom", "recording_kbps": 12345}, rules)
     out["自定义码率（2026-11-28）：选了几 kbps 就按几录，不管分辨率、帧数、编码格式；能选 2000 到 100000；"
