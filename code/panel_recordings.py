@@ -751,6 +751,7 @@ def settings_view():
     used = sum(v.stat().st_size for v in videos)
     note = session.pop(NOTE_KEY, None)
     picked = highlights.choices(settings, rules)
+    keep = highlights.keep_rules(settings)
     obs_conf = obs_control.saved_conf(settings)
     return {
         # 剪高光（2026-11-21）：录制模式、高光包括哪些事件、每种事件前后录几秒（滑块）
@@ -758,6 +759,14 @@ def settings_view():
         "hl_events": [{"kind": k, "name": HIGHLIGHT_NAMES.get(k) or EVENTS.get(k, (k, ""))[0], "css": EVENTS.get(k, ("", ""))[1], **c}
                       for k, c in picked.items()],
         "hl_max": highlights.config(rules).get("max_seconds", 60),
+        # 整局录像按条件保留（2026-12-04）：整局模式下可选只保留吃鸡 / 击杀≥N / 击倒 / 助攻，不满足则自动删整局
+        "keep_rules": {
+            "enabled": keep["enabled"],
+            "min_kills": keep["min_kills"],
+            "min_kills_range": highlights.KEEP_MIN_KILLS_RANGE,
+            "events": [{"kind": k, "name": highlights.KEEP_LABELS[k], "css": EVENTS.get(k, ("", ""))[1],
+                        "on": k in keep["events"]} for k in highlights.KEEP_EVENTS],
+        },
         "shown": bool(ffmpeg) or enabled,  # 没带 ffmpeg（GitHub 上的源码没编过）：没开着就整栏不显示（开着时照样显示，能关掉）
         "enabled": enabled, "blocked": blocked,
         # 录制策略（2026-11-29）：选 OBS 时画质、声音、麦克风那几项不显示（OBS 里设置），下面写 OBS 连没连上
@@ -1009,6 +1018,41 @@ def save_highlights():
     if is_fetch:
         return jsonify({"ok": True, "text": text, "picked": picked})
     return _done("highlights", text)
+
+
+@bp.post("/settings/recording/keep")
+def save_keep():
+    """整局录像的保留条件（2026-12-04）：keep_mode=all（全部保留）/ filtered（只保留满足任一条件的局）。
+    filtered 时至少要勾一种条件（吃鸡 / 有击杀 / 有击倒 / 有助攻），min_kills 限在 KEEP_MIN_KILLS_RANGE。"""
+    is_fetch = request.headers.get("X-Evo-Fetch") == "1"
+
+    def fail(msg):
+        if is_fetch:
+            return jsonify({"ok": False, "error": msg}), 400
+        return _done("keep", msg, error=True)
+
+    form = request.form
+    keep_mode = form.get("keep_mode")
+    if keep_mode not in ("all", "filtered"):
+        return fail("没保存：选项不对，刷新一下页面再试")
+    lo, hi = highlights.KEEP_MIN_KILLS_RANGE
+    min_kills = form.get("min_kills", type=int)
+    if min_kills is None:
+        min_kills = highlights.keep_rules(app_settings.load())["min_kills"]
+    if not lo <= min_kills <= hi:
+        return fail(f"没保存：最少击杀数要在 {lo} 到 {hi} 之间")
+    picked = [k for k in highlights.KEEP_EVENTS if form.get(f"keep_{k}") == "1"]
+    if keep_mode == "filtered" and not picked:
+        return fail("没保存：按条件保留时至少要勾一项")
+    saved = {"enabled": keep_mode == "filtered",
+             "events": picked or list(highlights.KEEP_DEFAULT_EVENTS),
+             "min_kills": min_kills}
+    app_settings.set_value(highlights.KEEP_RULES_KEY, saved)
+    text = (f"已保存：从下一局开始只保留满足「{highlights.describe_keep(saved)}」的整局录像"
+            if saved["enabled"] else "已保存：整局录像恢复为全部保留")
+    if is_fetch:
+        return jsonify({"ok": True, "text": text, "rules": saved})
+    return _done("keep", text)
 
 
 @bp.post("/settings/recording/mic")

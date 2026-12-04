@@ -139,6 +139,45 @@
     </div>
   </form>
 
+  {# 整局录像保留条件（2026-12-04）：只在录制模式为"整局录像"时显示；开启后对局结束读完击杀事件，不满足任一勾选条件的整局自动删掉 #}
+  <form method="post" action="{{ url_for('recordings.save_keep') }}" class="rec-group" id="rec-keep-form" {{ 'hidden' if rec.mode != 'full' }}>
+    <input type="hidden" name="token" value="{{ token }}">
+    <div class="setting">
+      <div class="setting-text">
+        <label class="setting-name" for="rec-keep-mode">整局保留条件</label>
+        <div class="setting-desc" id="rec-keep-desc">默认每局都留；开启后，打完一局并读完击杀事件，不满足任一勾选条件的局（如落地成盒）会自动删掉，节省硬盘</div>
+      </div>
+      <select id="rec-keep-mode" name="keep_mode" aria-describedby="rec-keep-desc">
+        <option value="all" {{ 'selected' if not rec.keep_rules.enabled }}>全部保留</option>
+        <option value="filtered" {{ 'selected' if rec.keep_rules.enabled }}>只保留满足条件的局</option>
+      </select>
+    </div>
+    <div class="setting rec-hl-pick" id="rec-keep-options" role="group" aria-label="满足任一项即保留整局" {{ 'hidden' if not rec.keep_rules.enabled }}>
+      <div class="setting-desc">满足以下<strong>任意一项</strong>即保留整局：</div>
+      <div class="rec-hl-chips">
+        {% for e in rec.keep_rules.events %}
+        <label class="rec-hl-chip {{ e.css }}">
+          <input type="checkbox" name="keep_{{ e.kind }}" value="1" data-keep-on="{{ e.kind }}" {{ 'checked' if e.on }}>
+          {{ ev_icon(e.css, 16) }}<span>{{ e.name }}</span>
+        </label>
+        {% endfor %}
+        {% set kill_on = rec.keep_rules.events | selectattr('kind', 'equalto', 'kill') | map(attribute='on') | first %}
+        <label class="rec-keep-kills" id="rec-keep-kills-wrap" {{ 'hidden' if not kill_on }}>
+          <span>至少</span>
+          <input type="number" id="rec-keep-min-kills" name="min_kills"
+                 min="{{ rec.keep_rules.min_kills_range[0] }}" max="{{ rec.keep_rules.min_kills_range[1] }}" step="1"
+                 value="{{ rec.keep_rules.min_kills }}" inputmode="numeric" aria-label="保留整局所需的最少击杀数">
+          <span>杀</span>
+        </label>
+      </div>
+    </div>
+    <div class="rec-hl-foot">
+      <div class="setting-desc rec-note-line" id="rec-keep-status" role="status" aria-live="polite"></div>
+      {{ note(rec, "keep") }}
+      <noscript><div class="setting"><div class="setting-text"></div><button type="submit" class="btn">保存</button></div></noscript>
+    </div>
+  </form>
+
   {% if rec.strategy == 'evo' %}{# 用 OBS 录时画质、声音、麦克风都在 OBS 里设置，这几项不显示（2026-11-29 用户定的：不显示，不是变灰） #}
   {# 画质：几项一起提交，改了哪一项都马上存（settings.html 的 data-autosave，2026-11-28）；下面那一行随选的变（estimates 里先算好了每种组合，脚本只是查表） #}
   <form method="post" action="{{ url_for('recordings.save_quality') }}" class="rec-group" id="rec-quality" data-autosave
@@ -380,9 +419,53 @@
         });
       });
       var modeSel = document.getElementById("rec-mode");
-      if (modeSel) modeSel.addEventListener("change", function () { save(false); });
+      var keepForm = document.getElementById("rec-keep-form");
+      if (modeSel) modeSel.addEventListener("change", function () {
+        if (keepForm) keepForm.hidden = modeSel.value !== "full";
+        save(false);
+      });
       var resetBtn = form.querySelector(".rec-hl-reset");
       if (resetBtn) resetBtn.addEventListener("click", function (e) { e.preventDefault(); save(true); });
+    })();
+    // 整局保留条件（2026-12-04）：切"只保留满足条件的局"露出条件勾选和最少击杀数，改了自动保存
+    (function () {
+      var form = document.getElementById("rec-keep-form");
+      if (!form) return;
+      var modeSel = document.getElementById("rec-keep-mode");
+      var opts = document.getElementById("rec-keep-options");
+      var killBox = form.querySelector('[data-keep-on="kill"]');
+      var killsWrap = document.getElementById("rec-keep-kills-wrap");
+      var minKills = document.getElementById("rec-keep-min-kills");
+      var status = document.getElementById("rec-keep-status");
+      var seq = 0, fade = null;
+      function say(text, isError) {
+        if (!status) return;
+        clearTimeout(fade);
+        status.textContent = text;
+        status.className = "setting-desc rec-note-line " + (isError ? "update-error" : "rec-saved");
+        status.setAttribute("role", isError ? "alert" : "status");
+        if (!isError && text) fade = setTimeout(function () { status.textContent = ""; }, 2600);
+      }
+      function syncUi() {
+        if (opts && modeSel) opts.hidden = modeSel.value !== "filtered";
+        if (killsWrap && killBox) killsWrap.hidden = !killBox.checked;
+      }
+      function save() {
+        var id = ++seq;
+        fetch(form.action, { method: "POST", body: new FormData(form), headers: { "X-Evo-Fetch": "1" } })
+          .then(function (r) { return r.json().then(function (d) { return { ok: r.ok && d.ok, data: d }; }); })
+          .then(function (res) {
+            if (id !== seq) return;
+            if (!res.ok) { say(res.data.error || "没保存", true); return; }
+            say(res.data.text || "已保存", false);
+          })
+          .catch(function () { if (id === seq) say("没保存：Evo 没有回答", true); });
+      }
+      if (modeSel) modeSel.addEventListener("change", function () { syncUi(); save(); });
+      form.querySelectorAll("[data-keep-on]").forEach(function (box) {
+        box.addEventListener("change", function () { syncUi(); save(); });
+      });
+      if (minKills) minKills.addEventListener("change", save);
     })();
     // 画质那几项一改，下面那一行跟着换（每种组合的估算在 data-estimates 里，panel_recordings.estimate）；
     // 画质下拉框每一档后面的码率跟着分辨率、帧数、编码格式换（data-quality-labels）；选"自定义"才显示码率那一行（2026-11-28）

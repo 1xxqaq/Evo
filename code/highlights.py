@@ -35,6 +35,13 @@ import recorder
 MODE_KEY = "recording_mode"  # 录制模式：full = 整局录像（默认）/ highlights = 只录高光
 MODES = ("full", "highlights")
 CHOICES_KEY = "recording_highlights"  # 玩家改过的 {事件: {"on": 勾没勾, "before": 前几秒, "after": 后几秒}}
+# 整局录像按条件保留（2026-12-04）：整局模式下可选"只保留满足任一条件的局"（如吃鸡 / 击杀≥N / 击倒 / 助攻），
+# 落地成盒等不满足条件的局在一局结束、击杀读完以后自动删掉（和"只录高光"同一个节点，不占硬盘）。默认关闭（全部保留）
+KEEP_RULES_KEY = "recording_keep_rules"
+KEEP_EVENTS = ("champion", "kill", "knock", "assist")
+KEEP_LABELS = {"champion": "吃鸡（冠军）", "kill": "有击杀", "knock": "有击倒", "assist": "有助攻"}
+KEEP_MIN_KILLS_RANGE = (1, 20)
+KEEP_DEFAULT_EVENTS = ("champion", "kill")
 NAMES = {  # 片段的名字、日志里写的
     "kill": "击杀", "knock": "击倒", "assist_knock": "助攻击倒", "assist": "助攻", "champion": "冠军",
     "knocked": "倒地", "revived": "被扶起", "respawned": "被复活", "dead": "成盒",
@@ -82,6 +89,80 @@ def choices(settings, rules=None):
         on = mine.get("on", default["on"])
         out[kind] = {"on": on if isinstance(on, bool) else default["on"], "before": seconds("before"), "after": seconds("after")}
     return out
+
+
+def keep_rules(settings):
+    """整局录像的保留条件：{"enabled": bool, "events": [KEEP_EVENTS 里的几项], "min_kills": 1..20}。
+    默认关闭（全部保留）；配置损坏或没勾任何一项时当作关闭（绝不误删全部录像）。"""
+    raw = (settings or {}).get(KEEP_RULES_KEY)
+    raw = raw if isinstance(raw, dict) else {}
+    lo, hi = KEEP_MIN_KILLS_RANGE
+    mk = raw.get("min_kills", lo)
+    min_kills = mk if (not isinstance(mk, bool) and isinstance(mk, int) and lo <= mk <= hi) else lo
+    picked = raw.get("events")
+    if isinstance(picked, list):
+        events = [k for k in KEEP_EVENTS if k in picked]
+    else:
+        events = list(KEEP_DEFAULT_EVENTS)
+    enabled = raw.get("enabled") is True and bool(events)
+    if not events:
+        events = list(KEEP_DEFAULT_EVENTS)
+    return {"enabled": enabled, "events": events, "min_kills": min_kills}
+
+
+def describe_keep(rules):
+    """把保留条件写成给玩家看的简短说明（"吃鸡（冠军） / 击杀 ≥ 1"）。"""
+    if not rules or not rules.get("enabled"):
+        return "全部保留"
+    parts = []
+    for k in rules.get("events") or ():
+        if k == "kill":
+            n = rules.get("min_kills", 1)
+            parts.append(f"击杀 ≥ {n}" if n > 1 else "有击杀")
+        elif k in KEEP_LABELS:
+            parts.append(KEEP_LABELS[k])
+    return " / ".join(parts)
+
+
+def matches_keep(events, rules):
+    """这一局的事件是否满足保留条件（勾选多项时满足任一项即保留）。没开启时始终返回 True。"""
+    if not rules or not rules.get("enabled"):
+        return True
+    wanted = set(rules.get("events") or ())
+    if not wanted:
+        return True
+    events = events or []
+    if "champion" in wanted and any(e.get("kind") == "champion" for e in events):
+        return True
+    if "kill" in wanted:
+        kills = sum(int(e.get("count") or 1) for e in events if e.get("kind") == "kill")
+        if kills >= max(1, int(rules.get("min_kills") or 1)):
+            return True
+    if "knock" in wanted and any(e.get("kind") == "knock" for e in events):
+        return True
+    if "assist" in wanted and any(e.get("kind") == "assist" for e in events):
+        return True
+    return False
+
+
+def prune_unmatched(video, rules, log=print):
+    """整局模式开启了保留条件时：读 .json 里的事件，满足任一条件保留（返回 True），否则删掉整局 MP4 及旁边的 .json、.jpg
+    （返回 False）。读不到 .json（如未完成录像）时不删。"""
+    if not rules or not rules.get("enabled"):
+        return True
+    video = Path(video)
+    meta = read_meta(video)
+    if meta is None or is_clip(meta):
+        return True
+    if matches_keep(meta.get("events") or [], rules):
+        return True
+    try:
+        _remove(video)
+    except OSError as e:
+        log(f"录像：这一局没满足保留条件（{describe_keep(rules)}），整局删不掉（{e}），留着")
+        return True
+    log(f"录像：这一局没满足保留条件（{describe_keep(rules)}），整局删了（{video.name}）")
+    return False
 
 
 # ---------- 算片段 ----------

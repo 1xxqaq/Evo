@@ -2302,6 +2302,11 @@ button.watch-mate:focus-visible { outline: 2px solid var(--p3-bg); outline-offse
 .rec-hl-chevron { flex: none; color: var(--muted); transition: transform 0.18s ease; }
 .rec-hl-more[open] .rec-hl-chevron { transform: rotate(180deg); }
 .rec-hl-foot { padding-bottom: 4px; }
+.rec-keep-kills { display: inline-flex; align-items: center; gap: 6px; min-height: 36px; padding: 4px 10px; border: 1px solid var(--border);
+  border-radius: 999px; font-size: 13px; color: var(--muted); background: var(--inset); }
+.rec-keep-kills input { width: 54px; padding: 3px 6px; border: 1px solid var(--border); border-radius: 6px; background: var(--card);
+  color: var(--text); font: inherit; text-align: center; }
+.rec-keep-kills[hidden] { display: none; }
 .rec-hl-foot:has(#rec-hl-status:empty):not(:has(#rec-note-highlights)) { padding-bottom: 0; }
 #rec-hl-status:empty { display: none; }
 .rec-hl-more + .setting { border-top: 1px solid var(--row-border); }
