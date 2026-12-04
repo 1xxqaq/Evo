@@ -312,7 +312,7 @@ def main(argv=None):
     parser.add_argument("--screen", default="", help="只要这几种画面，逗号隔开（summary 总结页、xp 经验值页、lobby 大厅、in_match 对局中……）")
     parser.add_argument("--event", default="", help="只要这几种事件，逗号隔开（summary、knock、kill、in_match……，见 server/pool/pool.js 的 EVENTS）")
     parser.add_argument("--lang", default="", help="只要这几种游戏语言，逗号隔开（zh-CN、zh-TW、en）")
-    parser.add_argument("--aspect", default="", help="只要这几种画面比例，逗号隔开（16:9、16:10、4:3-stretch、4:3-black……）")
+    parser.add_argument("--aspect", default="", help="只要这几种画面比例，逗号隔开（16:9、16:10、4:3-stretch 拉伸、4:3-bars 带黑边、5:4、21:9……）")
     parser.add_argument("--limit", type=int, default=None, help="这次最多下载几份（试一下用；剩下的下次接着下）")
     parser.add_argument("--jobs", type=int, default=4, help="几份一起下（默认 4）")
     parser.add_argument("--key-file", default=str(KEY_FILE), help=f"钥匙文件（默认 {KEY_FILE}）")
