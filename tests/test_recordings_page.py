@@ -1049,6 +1049,12 @@ def checks(extra=None):
     out["对上的战绩：名次、击杀、伤害，点了去战绩页展开那一局"] = (
         f'href="/matches?open={linked}"' in raw and "在战绩里看" in raw)
     out["删除要先确认（写着文件名、多大、不能恢复）"] = "data-confirm" in raw and new.name in raw and "不能恢复" in raw
+    watched = re.findall(r'sessionStorage\.setItem\("evo-rec-watched", ("[^"]*")\)', raw)
+    listed = client.get("/recordings").get_data(as_text=True)
+    out["从播放页回录像列表停在原来的地方（2026-12-04）：播放页记下这一局的 id，列表每张卡片带着 id、刚从播放页回来时滚回原位置"] = (
+        len(watched) == 1 and json.loads(watched[0]) == rid and f'<li data-group="{html.escape(rid)}">' in listed
+        and 'sessionStorage.getItem("evo-rec-watched")' in listed and '"evo-rec-top"' in listed
+        and '"/recordings/watch?"' in listed)
 
     # 挨得很近的事件合成一个标记（11-21 那局：6:21.8 倒地、6:22.1 助攻击倒；2:50.3 击杀、2:50.6 助攻）
     close = make_recording(base, NOW - timedelta(minutes=50), "挨得近", 617, events=[
@@ -1112,6 +1118,26 @@ def checks(extra=None):
     out["删除：没有口令不让删；有口令时 MP4、.json、.jpg 一起删，回到列表"] = (
         still and r.status_code == 302 and r.headers["Location"].endswith("/recordings") and not new.exists()
         and not new.with_suffix(".json").exists() and not new.with_suffix(".jpg").exists() and old.exists())
+
+    # 战绩页翻到后面几页看录像再切回（2026-12-04）：补足超过一页的对局，让三天前的那一局落到第 2 页
+    older = storage.insert_match(conn, {"player_name": "Me", "ended_at": f"{NOW - timedelta(days=3):%Y-%m-%d %H:%M:%S}",
+                                        "placement": 5, "kills": 3, "damage": 900, "mode": "ranked", "legend": "恶灵"})
+    for i in range(panel_app.PER_PAGE + 2):
+        stamp = NOW - timedelta(minutes=1 + i)
+        storage.insert_match(conn, {"player_name": "Me", "ended_at": f"{stamp:%Y-%m-%d %H:%M:%S}",
+                                    "placement": 10, "mode": "ranked", "legend": "班加罗尔"})
+    idx = storage.match_index(conn, older)
+    want_page = (idx // panel_app.PER_PAGE + 1) if idx is not None else 0
+    opened_old = client.get("/matches", query_string={"open": str(older)}).get_data(as_text=True)
+    explicit_p1 = client.get("/matches", query_string={"open": str(older), "page": "1"}).get_data(as_text=True)
+    out[f"战绩页：/matches?open= 指向后面页的对局时自动跳到第 {want_page} 页并展开、保留页码（不再跳回第一页）"] = (
+        want_page >= 2 and storage.match_index(conn, 999999) is None
+        and storage.match_index(conn, older, legend="班加罗尔") is None
+        and f'id="m{older}"' in opened_old and f'aria-expanded="true" aria-label="收起第 {older} 号对局的队友"' in opened_old
+        and f"当前显示 {(want_page - 1) * panel_app.PER_PAGE + 1}–" in opened_old
+        and f"page={want_page}" in opened_old and f"page={want_page - 1}" in opened_old
+        and f'id="m{older}"' not in explicit_p1 and "当前显示 1–20" in explicit_p1
+        and '"evo-matches-back"' in opened_old and '"/recordings/watch?"' in opened_old)
     conn.close()
     return report(out)
 

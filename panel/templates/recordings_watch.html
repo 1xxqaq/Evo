@@ -277,6 +277,10 @@
 
 {% block scripts %}
 <script>
+  // 记下看的是哪一局（整局和它的高光片段是同一张卡片）：回到列表时停在原来翻到的地方、滚到这一局（recordings.html）
+  try { sessionStorage.setItem("evo-rec-watched", {{ item.group | tojson }}); } catch (e) {}
+</script>
+<script>
   (function () {
     var video = document.getElementById("rec-video");
     var box = document.getElementById("rec-timeline");
