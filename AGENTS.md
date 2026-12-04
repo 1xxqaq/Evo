@@ -99,9 +99,9 @@ RP：游戏里没有单一的"总 RP"，只有"段位 + 段内进度"。**总分
 改完东西、决定跑哪些测试时，照 [docs/测试SOP.md](docs/测试SOP.md) 做。简单说：
 
 - 只改文档、注释：不跑（加、删、改名文件时只跑代码地图那一组）
-- 改页面、底座、测试工具、开发脚本：只跑相关的那一两组，`python tests/test_xxx.py`
-- 改模型（识别、`config/`、记录程序、录像）：跑用到模型的几组 `python tests/run_all.py --model`（整局重放的组，加上 import 了这次改到的程序的组；整局重放只跑一组，约 1 分钟）
-- 改数据库 `storage.py`、新赛季更新以后：跑全部 `python tests/run_all.py`（约 4 分钟）。发版时 `release.py` 自己会跑全部
+- 改了代码（页面、底座、模型、`config/`、数据库 `storage.py`、测试工具、开发脚本）：提交之前跑 `python tests/run_all.py --quick`。它看 git 里还没提交的改动，自动挑和改动有关的组，几秒到约 1 分钟；整局重放只加跑最短的一组。只想跑某一组：`python tests/test_xxx.py`
+- 全部 `python tests/run_all.py`（约 4 分钟，八成时间花在整局重放上）留给发版：`release.py` 自己会跑全部，没通过不打包。审网友的 PR 时，改了模型、`storage.py` 的也跑全部（作者那里没有截图）
+- 想现在就看识别有没有坏（大改识别、适配新界面）：`python tests/run_all.py --model`（所有整局重放，约 3.5 分钟）
 - 改服务器：跑那个服务器的 `node server/<名字>/test*.mjs`（CI 在每个 PR 上会跑全部服务器测试）
 - `run_all.py` 几组同时跑（默认 8 组，`-j N` 改），很吃 CPU：打游戏时别跑
 - 截图（`captures/`）只在维护者本机：没有截图时，用到截图的测试显示"⏭ 跳过"、退出码 3。**跳过不等于通过**，汇报时写清哪些真的过了、哪些跳过了

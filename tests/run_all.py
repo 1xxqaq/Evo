@@ -1,4 +1,4 @@
-"""运行测试：python tests/run_all.py 跑全部（约 4 分钟）；改了模型时 python tests/run_all.py --model 只跑用到的几组
+"""运行测试：平时 python tests/run_all.py --quick 只跑和改动有关的组；python tests/run_all.py 跑全部（约 4 分钟，发版时）；--model 跑所有整局重放
 
 什么时候跑哪一档、什么时候只跑相关的一组（python tests/test_xxx.py）、什么时候不用跑：见 docs/测试SOP.md。
 全部 ✅ 才说明没改坏。结果表里每一组后面写着用了几秒。tests/ 里的 test_*.py 都会跑：TESTS 里写了名字的按 TESTS 的顺序，
