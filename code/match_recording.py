@@ -172,6 +172,7 @@ class MatchRecorder:
         self.pending = []  # 录完了、还没读击杀数的几局（回到大厅后读，见 _read_kills；上次没读完的先读，见 _load_pending）
         self.hud = None  # 读击杀数用（InMatchWatcher 的 hud，停止记录时还要用）
         self.keep_only = None  # 这一局的录制模式是"只录高光"时：勾了哪些事件、前后几秒（highlights.choices）
+        self.keep_rules = None  # 整局录像开启了按条件保留时：规则字典（highlights.keep_rules），否则 None
         self.genuine = False  # 正在录的这一段看到过开局画面或结算画面（是正式的一局）；都没看到的多半是靶场，录完不留
         self.banner_at = None  # 录制起点是"跳伞时"：这一局看到开局画面的时刻（等认出左下角再开录，到时候没认出就兜底开录）
         self.fallback = False  # 这一次开录是兜底的（开局画面以后很久没认出左下角）
@@ -335,7 +336,13 @@ class MatchRecorder:
         self.kp_snips, self.kp_last = [], {}
         self.limit = float(settings.get("recording_limit_gb", DEFAULT_LIMIT_GB)) * 2 ** 30
         # 只录高光：这一局结束、击杀读完以后剪（勾哪些事件、前后几秒也按开录时的设置）
-        self.keep_only = highlights.choices(settings, self.rules) if highlights.mode(settings) == "highlights" else None
+        if highlights.mode(settings) == "highlights":
+            self.keep_only = highlights.choices(settings, self.rules)
+            self.keep_rules = None
+        else:
+            self.keep_only = None
+            kr = highlights.keep_rules(settings)
+            self.keep_rules = kr if kr["enabled"] else None
         self.next_poll = self.clock() + POLL_SECONDS
         if fallback:
             self.log(f"录像：开局画面以后 {self._fallback_seconds():.0f} 秒还没认出左下角你的传奇，先开始录了（设置里选的是跳伞时开始录）")
@@ -439,6 +446,8 @@ class MatchRecorder:
             self.log(f"录像：标上了 {'、'.join(said)}（读了 {len(job['values'])} 块右上角）")
         if job["keep_only"] is not None:  # 只录高光：击杀、助攻都标上了，现在剪（几秒，放后台）
             self._background(lambda: self._keep_only(job), "录像剪高光")
+        elif job.get("keep_rules") is not None:  # 整局按条件保留：击杀、助攻读完以后看留不留
+            self._background(lambda: self._prune_unmatched(job), "录像按条件清理")
 
     # ---------- 停止记录时没读完的：存到硬盘上，下次接着读 ----------
 
@@ -458,6 +467,7 @@ class MatchRecorder:
             if any(s is None for s in states):
                 continue
             meta = {"version": 1, "path": str(job["path"]), "keep_only": job["keep_only"],
+                    "keep_rules": job.get("keep_rules"),
                     "ffmpeg": None if job["ffmpeg"] is None else str(job["ffmpeg"]), "out_dir": str(job["out_dir"]),
                     "limit": job["limit"], "values": [[t, v] for t, v in job["values"]],
                     "snips": [{"t": t, **s} for (t, _), s in zip(rest, states)]}
@@ -496,7 +506,8 @@ class MatchRecorder:
             finished = threading.Event()
             finished.set()
             self.pending.append({"snips": snips, "next": 0, "values": [(t, v) for t, v in meta["values"]], "path": path,
-                                 "finished": finished, "keep_only": meta["keep_only"], "ffmpeg": meta["ffmpeg"],
+                                 "finished": finished, "keep_only": meta["keep_only"],
+                                 "keep_rules": meta.get("keep_rules"), "ffmpeg": meta["ffmpeg"],
                                  "out_dir": Path(meta["out_dir"]), "limit": meta["limit"], "saved": f})
         if self.pending:
             self.rules = self.rules or recorder.load_rules()
@@ -509,6 +520,10 @@ class MatchRecorder:
 
     def _keep_only(self, job):
         highlights.keep_only(job["ffmpeg"], job["path"], job["keep_only"], log=self.log)
+        recorder.enforce_limit(job["out_dir"], job["limit"], log=self.log)
+
+    def _prune_unmatched(self, job):
+        highlights.prune_unmatched(job["path"], job["keep_rules"], log=self.log)
         recorder.enforce_limit(job["out_dir"], job["limit"], log=self.log)
 
     def _finish(self):
@@ -530,8 +545,8 @@ class MatchRecorder:
             self._background(drop, "录像删掉靶场")
             return
         job = {"snips": self.kp_snips, "next": 0, "values": [], "path": None, "finished": threading.Event(),
-               "keep_only": self.keep_only, "ffmpeg": getattr(rec, "ffmpeg", None), "out_dir": rec.out_dir,
-               "limit": self.limit}
+               "keep_only": self.keep_only, "keep_rules": self.keep_rules, "ffmpeg": getattr(rec, "ffmpeg", None),
+               "out_dir": rec.out_dir, "limit": self.limit}
         self.kp_snips, self.kp_last = [], {}
         if job["snips"]:
             self.pending.append(job)
@@ -542,6 +557,8 @@ class MatchRecorder:
                 if path is not None:
                     if job["keep_only"] is not None and not job["snips"]:  # 只录高光、没有要读的击杀：拼好就剪
                         highlights.keep_only(job["ffmpeg"], path, job["keep_only"], log=self.log)
+                    elif job["keep_rules"] is not None and not job["snips"]:  # 整局按条件保留、没有要读的击杀：拼好就判
+                        highlights.prune_unmatched(path, job["keep_rules"], log=self.log)
                     recorder.enforce_limit(job["out_dir"], job["limit"], log=self.log)
             finally:
                 manual_recording.clear_active("auto", self.data_dir)

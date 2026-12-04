@@ -458,7 +458,8 @@ def main():
         shutil.rmtree(panel_recordings.folder(), ignore_errors=True)
         for key in ("recording_enabled", panel_recordings.CHECK_KEY, "recording_size", "recording_fps",
                     "recording_quality", "recording_kbps", "recording_codec", "recording_limit_gb", "recording_audio_source", "recording_mic",
-                    "recording_mic_volume", "recording_mode", "recording_highlights", "recording_audio_device", "recording_audio_apps"):
+                    "recording_mic_volume", "recording_mode", "recording_highlights", "recording_keep_rules",
+                    "recording_audio_device", "recording_audio_apps"):
             app_settings.set_value(key, None)
         panel_recordings.PLAYBACK_DEVICES = None
         panel_recordings.MANUAL_RECORDER = None
@@ -573,6 +574,48 @@ def highlight_form(box):
     for side, kind, value in re.findall(r'name="(before|after)_(\w+)" min="0" max="\d+" step="1"\s*value="([\d.]+)"', form):
         seconds.setdefault(kind, [None, None])[side == "after"] = float(value)
     return (mode[0] if mode else None), on, {k: tuple(v) for k, v in seconds.items()}, form
+
+
+def keep_settings_checks(client, token):
+    """设置页"整局保留条件"（2026-12-04）：整局模式下显示、只录高光时隐藏；默认全部保留；切到按条件保留可存、
+    至少勾一项、最少击杀数 1–20；切回全部保留恢复。"""
+    import highlights
+    out = {}
+    app_settings.set_value(highlights.MODE_KEY, "full")
+    app_settings.set_value(highlights.KEEP_RULES_KEY, None)
+    box = section(client.get("/settings").get_data(as_text=True))
+    form = (re.findall(r'<form[^>]*id="rec-keep-form".*?</form>', box, re.S) or [""])[0]
+    out["设置页整局保留条件：默认全部保留、条件区藏着；切到只录高光时整块藏着"] = (
+        "整局保留条件" in form and '<option value="all" selected>全部保留</option>' in form
+        and re.search(r'id="rec-keep-options"[^>]*hidden', form) is not None
+        and re.search(r'id="rec-keep-form"[^>]*hidden', form) is None)
+    r = client.post("/settings/recording/keep",
+                    data={"keep_mode": "filtered", "keep_champion": "1", "keep_kill": "1", "min_kills": "3", "token": token},
+                    headers={"X-Evo-Fetch": "1"})
+    data = r.get_json() or {}
+    box = section(client.get("/settings").get_data(as_text=True))
+    out[f"设置页保存按条件保留（吃鸡 / 击杀 ≥ 3）：存上了并显示条件勾选（{data}）"] = (
+        r.status_code == 200 and data.get("ok") is True and "击杀 ≥ 3" in data.get("text", "")
+        and app_settings.get(highlights.KEEP_RULES_KEY) == {"enabled": True, "events": ["champion", "kill"], "min_kills": 3}
+        and '<option value="filtered" selected>只保留满足条件的局</option>' in box
+        and 'id="rec-keep-min-kills"' in box and 'value="3"' in box)
+    bad_empty = client.post("/settings/recording/keep", data={"keep_mode": "filtered", "min_kills": "1", "token": token},
+                            headers={"X-Evo-Fetch": "1"})
+    bad_num = client.post("/settings/recording/keep",
+                          data={"keep_mode": "filtered", "keep_kill": "1", "min_kills": "99", "token": token},
+                          headers={"X-Evo-Fetch": "1"})
+    out["设置页按条件保留校验：一个都不勾、最少击杀数越界都存不上"] = (
+        bad_empty.status_code == 400 and bad_num.status_code == 400
+        and app_settings.get(highlights.KEEP_RULES_KEY)["min_kills"] == 3)
+    back = client.post("/settings/recording/keep", data={"keep_mode": "all", "min_kills": "3", "token": token},
+                       headers={"X-Evo-Fetch": "1"})
+    app_settings.set_value(highlights.MODE_KEY, "highlights")
+    hl_box = section(client.get("/settings").get_data(as_text=True))
+    app_settings.set_value(highlights.MODE_KEY, "full")
+    out["设置页切回全部保留存得上；只录高光模式下整局保留条件藏着"] = (
+        back.status_code == 200 and app_settings.get(highlights.KEEP_RULES_KEY)["enabled"] is False
+        and re.search(r'<form[^>]*id="rec-keep-form"[^>]*hidden', hl_box) is not None)
+    return out
 
 
 def start_point_checks(client, token):
@@ -955,6 +998,7 @@ def settings_checks(client, token, base):
         shutil.rmtree(elsewhere, ignore_errors=True)
 
         out.update(highlight_settings_checks(client, token))
+        out.update(keep_settings_checks(client, token))
         out.update(start_point_checks(client, token))
 
         box, said = note(client, "/settings/recording", {"on": "0"}, token)

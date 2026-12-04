@@ -1133,6 +1133,102 @@ def manual_recording_checks(tmp):
     return out
 
 
+def keep_filter_checks(tmp):
+    """整局录像按条件保留（2026-12-04）：默认全部保留；开启后满足任一勾选条件（吃鸡 / 击杀≥N / 击倒 / 助攻）留，
+    落地成盒（0 杀未吃鸡）在读完击杀事件后自动删掉整局 MP4、.json、.jpg；无 .json 时不删；跨局 pending .npz 保留规则。"""
+    import highlights
+    import match_recording
+    out = {}
+    default = highlights.keep_rules({})
+    bad = highlights.keep_rules({"recording_keep_rules": {"enabled": True, "events": [], "min_kills": 99}})
+    custom = highlights.keep_rules({"recording_keep_rules": {"enabled": True, "events": ["champion", "kill", "nope"], "min_kills": 3}})
+    out["整局保留条件解析：默认关闭（全部保留）；损坏或未勾任何一项自动关闭；min_kills 限在 1–20"] = (
+        default == {"enabled": False, "events": ["champion", "kill"], "min_kills": 1}
+        and bad["enabled"] is False and bad["min_kills"] == 1
+        and custom == {"enabled": True, "events": ["champion", "kill"], "min_kills": 3})
+
+    out["事件匹配：吃鸡 / 击杀（按 count 累加达到 min_kills）/ 击倒 / 助攻，满足任一项即保留，落地成盒不留"] = (
+        highlights.matches_keep([], default) is True
+        and highlights.matches_keep([{"kind": "dead"}], custom) is False
+        and highlights.matches_keep([{"kind": "champion"}], custom) is True
+        and highlights.matches_keep([{"kind": "kill", "count": 2}], custom) is False
+        and highlights.matches_keep([{"kind": "kill", "count": 1}, {"kind": "kill", "count": 2}], custom) is True
+        and highlights.matches_keep([{"kind": "knock"}], {"enabled": True, "events": ["knock"], "min_kills": 1}) is True
+        and highlights.matches_keep([{"kind": "assist"}], {"enabled": True, "events": ["assist"], "min_kills": 1}) is True)
+
+    logs = []
+    v_drop = tmp / "keep-drop" / "match.mp4"
+    v_drop.parent.mkdir(parents=True, exist_ok=True)
+    v_drop.write_bytes(b"mp4")
+    v_drop.with_suffix(".jpg").write_bytes(b"jpg")
+    recorder.write_sidecar(v_drop, {"events": [{"t": 30, "kind": "dead"}]})
+    v_win = tmp / "keep-win" / "match.mp4"
+    v_win.parent.mkdir(parents=True, exist_ok=True)
+    v_win.write_bytes(b"mp4")
+    recorder.write_sidecar(v_win, {"events": [{"t": 600, "kind": "champion"}]})
+    v_unfinished = tmp / "keep-unfinished" / "match_未完成.mp4"
+    v_unfinished.parent.mkdir(parents=True, exist_ok=True)
+    v_unfinished.write_bytes(b"mp4")
+    r_drop = highlights.prune_unmatched(v_drop, custom, log=logs.append)
+    r_win = highlights.prune_unmatched(v_win, custom, log=logs.append)
+    r_unfin = highlights.prune_unmatched(v_unfinished, custom, log=logs.append)
+    out["prune_unmatched：落地成盒删 MP4/.json/.jpg 并记日志；吃鸡的保留；没 .json 的未完成录像不删"] = (
+        r_drop is False and not v_drop.exists() and not v_drop.with_suffix(".json").exists()
+        and not v_drop.with_suffix(".jpg").exists() and any("没满足保留条件" in x and "整局删了" in x for x in logs)
+        and r_win is True and v_win.exists() and r_unfin is True and v_unfinished.exists())
+
+    # 接进 MatchRecorder：整局模式 + 只留吃鸡或击杀≥2；一局 0 杀没 snips 拼好就删，一局 2 杀读完 snips 后保留
+    clock = [0.0]
+    settings = {"recording_enabled": True, "recording_mode": "full", "recording_start": "select",
+                "recording_keep_rules": {"enabled": True, "events": ["champion", "kill"], "min_kills": 2}}
+
+    def run_one(kills_seq):
+        FakeRecording.made, FakeRecording.fail = [], None
+        m = match_recording.MatchRecorder(logs.append, settings=lambda: dict(settings), data_dir=tmp / "keep-mr",
+                                          factory=FakeRecording, clock=lambda: clock[0], find_pid=lambda: 1, engine=QUIET_ENGINE)
+        im = FakeInMatch()
+        cells = {0: np.zeros((28, 26), np.uint8), 1: np.full((28, 26), 255, np.uint8)}
+        current = [None]
+        im.hud.kp_snip = lambda frame: current[0]
+        im.hud.kp_cells = lambda snip: {"kills": cells[snip[0]], "assists": None}
+        im.hud.read_kp = lambda snip: {"kills": snip[1], "assists": None}
+        im.hud.knock, im.hud.cfg = (lambda frame: None), {}
+        clock[0] += 0.3
+        im.saw_start = True
+        m.update("match_start", im)
+        im.started, im.active, im.state = 3, True, "存活"
+        rec = FakeRecording.made[-1]
+        video = tmp / "keep-mr" / f"m-{clock[0]:.0f}" / "match.mp4"
+        video.parent.mkdir(parents=True, exist_ok=True)
+        video.write_bytes(b"mp4")
+        recorder.write_sidecar(video, {"first_frame": 0.0, "events": []})
+        rec.finish = lambda info: video
+        for i, k in enumerate(kills_seq):
+            current[0] = (i, k)
+            im.tops = list(im.tops) + [current[0]]
+            clock[0] += 0.3
+            m.update(None, im, frame="截图")
+        im.done, im.active = True, False
+        for seconds in (0.3, 3.5):
+            clock[0] += seconds
+            m.update("summary", im)
+        for w in m.workers:
+            w.join(5)
+        for _ in range(4):
+            clock[0] += 0.3
+            m.update("lobby", im)
+        m.close()
+        return video
+
+    hot_drop = run_one([])  # 落地成盒，无击杀变化
+    one_kill = run_one([0, 1])  # 1 杀 < min_kills=2，读完后删
+    two_kills = run_one([0, 2])  # 2 杀 >= min_kills=2，保留
+    out["接进记录程序：整局按条件保留时，落地成盒拼好即删、1 杀不够门槛读完击杀后删、达到 2 杀保留整局"] = (
+        not hot_drop.exists() and not one_kill.exists() and two_kills.exists())
+
+    return out
+
+
 def main():
     print("录像共用的部分、剪高光、接进记录程序")
     with tempfile.TemporaryDirectory() as folder:
@@ -1141,7 +1237,10 @@ def main():
         checks.update(highlight_checks())
         checks.update(match_checks(tmp))
         checks.update(match_highlight_checks(tmp))
+
         checks.update(manual_recording_checks(tmp))
+        checks.update(keep_filter_checks(tmp))
+
         checks.update(backlog_checks(tmp))
         checks.update(sidecar_checks(tmp))
         checks.update(knock_checks())
