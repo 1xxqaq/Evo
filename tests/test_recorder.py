@@ -512,6 +512,160 @@ def match_checks(tmp):
     return out
 
 
+def mode_filter_checks(tmp):
+    """录哪些模式（2026-12-04 用户要的，比如只录排位）：开局横幅读到没勾的模式不开录；选传奇时开录的、录的途中才认出来的停下删掉；
+    看到了横幅、读不出是哪种（混战等）算其他；没看到横幅（中途才打开）的照样录；没设过全录。"""
+    import match_recording
+    out = {}
+    clock = [0.0]
+    settings = {"recording_enabled": True}
+    logs = []
+    banner = [None]  # 开局横幅读到的模式（PostMatch.info 的 mode）
+
+    def make(with_mode=True):
+        FakeRecording.made, FakeRecording.fail = [], None
+        return match_recording.MatchRecorder(logs.append, settings=lambda: dict(settings), data_dir=tmp,
+                                             factory=FakeRecording, clock=lambda: clock[0], find_pid=lambda: 4321,
+                                             engine=QUIET_ENGINE, mode=(lambda: banner[0]) if with_mode else None)
+
+    def step(m, screen, im, seconds=0.3):
+        clock[0] += seconds
+        if screen == "match_start":
+            im.saw_start = True
+        m.update(screen, im)
+
+    def play(m, im, mode, legend_at=21):
+        """一局：开局画面（第二张起横幅读出了模式）、认出左下角、打到结算画面。"""
+        banner[0] = None
+        step(m, "match_start", im)
+        banner[0] = mode
+        for _ in range(3):
+            step(m, "match_start", im)
+        step(m, None, im)
+        im.started, im.active, im.state = legend_at, True, "存活"
+        for _ in range(3):
+            step(m, None, im)
+        im.done, im.active = True, False
+        step(m, "summary", im)
+        step(m, "summary", im, seconds=3.5)
+        for w in m.workers:
+            w.join(5)
+
+    out["没设过：全都勾上（和以前一样全录）；不认得的值不算"] = (
+        recorder.wanted_modes({}) == {"ranked", "pubs", "wildcard", "other"}
+        and recorder.wanted_modes({"recording_modes": ["ranked", "外星"]}) == {"ranked"}
+        and recorder.wanted_modes({"recording_modes": None}) == {"ranked", "pubs", "wildcard", "other"})
+
+    # 没设过：匹配也录
+    m, im = make(), FakeInMatch()
+    play(m, im, "pubs")
+    out["没设过：匹配局照样录"] = len(FakeRecording.made) == 1 and FakeRecording.made[0].finished is not None
+    m.close()
+
+    # 只录排位、跳伞时（默认）开录：匹配局不开录，日志说一次；排位局照常录
+    settings["recording_modes"] = ["ranked"]
+    logs.clear()
+    m, im = make(), FakeInMatch()
+    play(m, im, "pubs")
+    said = [line for line in logs if "设置里没勾" in line]
+    skipped = FakeRecording.made == []
+    im = FakeInMatch()
+    play(m, im, "ranked", legend_at=22)
+    out[f"只录排位、跳伞时开录：匹配局不开录、日志说一次（{said}）；下一局排位照常录"] = (
+        skipped and len(said) == 1 and "匹配" in said[0] and "不录" in said[0]
+        and len(FakeRecording.made) == 1 and FakeRecording.made[0].finished is not None)
+    m.close()
+
+    # 只录排位、选传奇时开录：开局画面那一张就开录（横幅还没读），下一张读出是匹配：停下、删掉；认出左下角也不再开录
+    settings["recording_start"] = "select"
+    logs.clear()
+    m, im = make(), FakeInMatch()
+    banner[0] = "ranked"  # 手上还是上一局（排位）的模式：开局画面那一张不看
+    step(m, "match_start", im)
+    began = len(FakeRecording.made) == 1
+    banner[0] = "pubs"
+    step(m, "match_start", im)
+    first = FakeRecording.made[0] if began else None
+    for _ in range(2):
+        step(m, "match_start", im)
+    im.started, im.active, im.state = 23, True, "存活"
+    for _ in range(3):
+        step(m, None, im)
+    for w in m.workers:
+        w.join(5)
+    said = [line for line in logs if "设置里没勾" in line]
+    out[f"选传奇时开录：开局画面那一张先录着，读出是匹配就停下删掉（不拼 MP4），认出左下角也不再开录，日志说一次（{said}）"] = (
+        began and first.aborted and first.finished is None and len(FakeRecording.made) == 1 and m.rec is None
+        and len(said) == 1 and "删掉" in said[0])
+    m.close()
+
+    # 选传奇时、排位：读出是勾了的模式以后不再看（下一局的横幅不算到这一局头上）
+    m, im = make(), FakeInMatch()
+    banner[0] = None
+    step(m, "match_start", im)
+    banner[0] = "ranked"
+    step(m, "match_start", im)
+    im.started, im.active, im.state = 24, True, "存活"
+    step(m, None, im)
+    banner[0] = "pubs"
+    step(m, None, im)
+    kept = FakeRecording.made[0] if FakeRecording.made else None
+    out["选传奇时、排位：认出是勾了的模式以后不再看，后来变了也不删"] = (
+        kept is not None and not kept.aborted and m.rec is kept and m.mode_ok)
+    m.close()
+    settings.pop("recording_start")
+
+    # 看到了横幅、读不出是哪种（混战等）：认出左下角时算其他。只勾排位不录；勾上其他照常录
+    logs.clear()
+    m, im = make(), FakeInMatch()
+    play(m, im, None)
+    said = [line for line in logs if "设置里没勾" in line]
+    other_skipped = FakeRecording.made == [] and len(said) == 1 and "其他" in said[0]
+    settings["recording_modes"] = ["ranked", "other"]
+    m2, im2 = make(), FakeInMatch()
+    play(m2, im2, None)
+    out[f"看到横幅、读不出模式（混战等）：算其他，只勾排位不录（{said}）、勾上其他照常录"] = (
+        other_skipped and len(FakeRecording.made) == 1 and FakeRecording.made[0].finished is not None)
+    m.close()
+    m2.close()
+    settings["recording_modes"] = ["ranked"]
+
+    # Evo 中途才打开（没看到横幅）：不知道是什么模式，照样录；后来认出外卡圆标（没勾外卡）：停下、删掉
+    m, im = make(), FakeInMatch()
+    im.started, im.active, im.state = 25, True, "存活"
+    step(m, None, im)
+    step(m, None, im)
+    unknown_kept = len(FakeRecording.made) == 1 and m.rec is FakeRecording.made[0]
+    im.VOTES, im.badge_votes, im.badge_mode = 3, 3, "wildcard"
+    step(m, None, im)
+    for w in m.workers:
+        w.join(5)
+    gone = FakeRecording.made[0] if FakeRecording.made else None
+    out["中途才打开（没看到横幅）：不知道模式，照样录；后来认出外卡圆标（没勾外卡）：停下删掉"] = (
+        unknown_kept and gone.aborted and m.rec is None)
+    m.close()
+
+    # 中途才打开、没有圆标：一直不知道，照常录完、拼 MP4
+    m, im = make(), FakeInMatch()
+    im.started, im.active, im.state = 26, True, "存活"
+    step(m, None, im)
+    im.done, im.active = True, False
+    step(m, "squad_out", im)
+    step(m, "squad_out", im, seconds=3.5)
+    joined = FakeRecording.made[0] if FakeRecording.made else None
+    out["中途才打开、一直认不出模式：照常录完、拼 MP4（宁可多录）"] = (
+        joined is not None and joined.finished is not None and not joined.aborted)
+    m.close()
+
+    # 没给横幅读数（mode=None，不知道横幅读到什么）：不算其他，照样录
+    m, im = make(with_mode=False), FakeInMatch()
+    play(m, im, None)
+    out["没给横幅读数（mode=None）：看到横幅也不算其他，照样录"] = (
+        len(FakeRecording.made) == 1 and FakeRecording.made[0].finished is not None)
+    m.close()
+    return out
+
+
 def highlight_checks():
     """剪高光（highlights.py）不用 ffmpeg 的部分：设置、算片段、起名字。"""
     import highlights
@@ -1236,6 +1390,7 @@ def main():
         checks = pure_checks(tmp)
         checks.update(highlight_checks())
         checks.update(match_checks(tmp))
+        checks.update(mode_filter_checks(tmp))
         checks.update(match_highlight_checks(tmp))
 
         checks.update(manual_recording_checks(tmp))

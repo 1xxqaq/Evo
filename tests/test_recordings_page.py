@@ -642,6 +642,40 @@ def start_point_checks(client, token):
     return out
 
 
+def mode_filter_page_checks(client, token):
+    """设置页"录哪些模式"（2026-12-04 用户要的，比如只录排位）：四个勾默认全勾、改了就存；只勾排位存得上；
+    全勾上时不记（和没设过一样）；一个都不勾、不认得的值不存。"""
+    out = {}
+    app_settings.set_value("recording_modes", None)
+
+    def picked():
+        box = section(client.get("/settings").get_data(as_text=True))
+        form = (re.findall(r'<form[^>]*id="rec-modes-form".*?</form>', box, re.S) or [""])[0]
+        boxes = re.findall(r'name="modes" value="(\w+)" ?(checked)?', form)
+        return form, [v for v, on in boxes if on], [v for v, _ in boxes]
+
+    form, on, all_ = picked()
+    out[f"录像开着时有'录哪些模式'：排位 / 匹配 / 外卡 / 其他四个勾，默认全勾（{on}），写着中途打开的照样录；改了就存"] = (
+        "录哪些模式" in form and all_ == ["ranked", "pubs", "wildcard", "other"] and on == all_
+        and all(f"<span>{n}</span>" in form for n in ("排位", "匹配", "外卡", "其他"))
+        and "照样录" in form and "data-autosave" in form)
+    box, said = note(client, "/settings/recording/modes", {"modes": ["ranked"]}, token)
+    _, on, _ = picked()
+    out[f"只勾排位：存上了，写'从下一局开始生效'，页面上只有排位勾着（{said}，{on}）"] = (
+        app_settings.get("recording_modes") == ["ranked"] and said == "status:已保存，从下一局开始生效" and on == ["ranked"])
+    box, said = note(client, "/settings/recording/modes", {}, token)
+    out[f"一个都不勾：存不上，写至少要勾一种，还是只录排位（{said}）"] = (
+        said.startswith("alert:没保存") and "至少" in said and app_settings.get("recording_modes") == ["ranked"])
+    box, said = note(client, "/settings/recording/modes", {"modes": ["ranked", "人机"]}, token)
+    out[f"不认得的值不存（{said}）"] = said.startswith("alert:没保存") and app_settings.get("recording_modes") == ["ranked"]
+    fetched = client.post("/settings/recording/modes", data={"modes": ["other", "ranked", "pubs", "wildcard"], "token": token},
+                          headers={"X-Evo-Fetch": "1"}).get_json() or {}
+    _, on, _ = picked()
+    out[f"改了就存时回 JSON；全勾上不记（和没设过一样：以后加了新模式也录），页面上全勾着（{fetched}）"] = (
+        fetched.get("ok") is True and app_settings.get("recording_modes") is None and len(on) == 4)
+    return out
+
+
 def highlight_settings_checks(client, token):
     """设置页的剪高光：录制模式、高光包括哪些事件、每种事件前后录几秒（滑块）。"""
     out = {}
@@ -1000,6 +1034,7 @@ def settings_checks(client, token, base):
         out.update(highlight_settings_checks(client, token))
         out.update(keep_settings_checks(client, token))
         out.update(start_point_checks(client, token))
+        out.update(mode_filter_page_checks(client, token))
 
         box, said = note(client, "/settings/recording", {"on": "0"}, token)
         out[f"关掉：只剩开关，下面写'已关闭'（2026-11-29 用户改的说法，{said}）"] = (

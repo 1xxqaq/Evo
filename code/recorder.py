@@ -20,6 +20,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import game_lang
+import modes
 import paths
 
 CONFIG_NAME = "recording.json"
@@ -102,6 +103,19 @@ def start_point(settings):
     """设置里的录制起点（drop / select），没设过、不认得的是 drop。"""
     value = settings.get(START_KEY)
     return value if value in START_POINTS else START_POINTS[0]
+
+
+# 录哪些模式（设置页的四个勾，2026-12-04 用户要的，比如只录排位）：modes.MODES 里的几个（排位 / 匹配 / 外卡 / 其他），
+# 没设过 = 全都录（和以前一样）。怎么认这一局是什么模式、认不出时怎么办见 match_recording.MatchRecorder._match_mode
+MODES_KEY = "recording_modes"
+
+
+def wanted_modes(settings):
+    """设置里勾了哪些模式（set）。没设过、不是列表的 = 全都勾；不认得的值不算。"""
+    value = settings.get(MODES_KEY)
+    if not isinstance(value, list):
+        return set(modes.MODES)
+    return {m for m in value if m in modes.MODES}
 
 MIC_VOLUME = (0, 200, 5)  # 麦克风音量滑块：最小、最大、一格（%）
 TRACK_TITLES = {"mix": "混音", "game": "游戏", "system": "电脑上所有的声音", "mic": "麦克风"}  # MP4 里每条音轨的名字

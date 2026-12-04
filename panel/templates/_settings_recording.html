@@ -85,6 +85,26 @@
     <noscript><button type="submit" class="btn">保存</button></noscript>
   </form>
 
+  {# 录哪些模式（2026-12-04 用户要的，比如只录排位；panel_recordings.save_modes、recorder.wanted_modes）：四个勾，默认全勾，
+     改了就存；一个都不勾存不上（页面重新打开、勾回存着的）。认不出模式的局怎么办见 match_recording.MatchRecorder._match_mode #}
+  <form method="post" action="{{ url_for('recordings.save_modes') }}" class="setting rec-group rec-hl-pick" id="rec-modes-form" data-autosave
+        role="group" aria-labelledby="rec-modes-name" aria-describedby="rec-modes-desc">
+    <input type="hidden" name="token" value="{{ token }}">
+    <div class="setting-name" id="rec-modes-name">录哪些模式</div>
+    <div class="setting-desc" id="rec-modes-desc">{{ rec.modes_desc }}</div>
+    <div class="rec-hl-chips">
+      {% for one in rec.game_modes %}
+      <label class="rec-hl-chip rec-mode-chip">
+        <input type="checkbox" name="modes" value="{{ one.value }}" {{ 'checked' if one.on }}>
+        <span>{{ one.name }}</span>
+      </label>
+      {% endfor %}
+    </div>
+    {{ note(rec, "modes") }}
+    <div class="setting-desc autosave-status" id="rec-modes-status" data-autosave-status role="status" aria-live="polite"></div>
+    <noscript><button type="submit" class="btn">保存</button></noscript>
+  </form>
+
   {# 剪高光（2026-11-21 用户定的，照 Outplayed 的设置页；panel_recordings.save_highlights、highlights.py）：录制模式、高光包括哪些事件
      （带录像页那套图标的复选框）、折叠的"高级选项"里每种事件前后录几秒（两个滑块夹着事件的图标，往外拖是录得多，用户要的滑块）。
      一起保存；录像页的"保存高光"也按这里的切 #}
