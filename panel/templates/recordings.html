@@ -16,12 +16,26 @@
     <div class="rec-head-side">
       {% if items %}<span class="note">共 <span class="num">{{ total }}</span> · 上限 <span class="num">{{ limit }}</span>，超过从最旧的删起</span>
       <button type="button" class="btn" id="rec-select-btn" aria-controls="rec-bulk-bar" hidden>批量删除</button>{% endif %}
+      {% if manual and (manual.available or manual.state != 'idle') %}
+      <form method="post" action="{{ url_for('recordings.manual_stop' if manual.state == 'recording' else 'recordings.manual_start') }}"
+            id="rec-manual-form" data-start-url="{{ url_for('recordings.manual_start') }}"
+            data-stop-url="{{ url_for('recordings.manual_stop') }}" data-status-url="{{ url_for('recordings.manual_status') }}"
+            data-state="{{ manual.state }}" data-elapsed="{{ manual.elapsed }}" data-auto="{{ '1' if manual.auto_recording else '0' }}">
+        <input type="hidden" name="token" value="{{ token }}">
+        <button type="submit" class="btn rec-manual-btn{{ ' is-recording' if manual.state == 'recording' }}" id="rec-manual-btn"
+                {{ 'disabled' if manual.state in ('starting', 'stopping') or (manual.state == 'idle' and manual.auto_recording) }}>
+          <span class="rec-manual-dot" aria-hidden="true"></span>
+          <span id="rec-manual-text">{% if manual.state == 'recording' %}停止录制{% elif manual.state == 'starting' %}正在启动…{% elif manual.state == 'stopping' %}正在保存…{% elif manual.auto_recording %}自动录制中{% else %}开始录制{% endif %}</span>
+        </button>
+      </form>
+      {% endif %}
       <form method="post" action="{{ url_for('recordings.show') }}">
         <input type="hidden" name="token" value="{{ token }}">
         <button type="submit" class="btn">打开文件夹</button>
       </form>
     </div>
   </div>
+  <p class="rec-manual-note" id="rec-manual-note" role="status" aria-live="polite" {{ 'hidden' if not (manual and manual.error) }}>{{ manual.error if manual and manual.error else '' }}</p>
 
   {% if not items %}
   <div class="empty-card rec-empty">
@@ -54,7 +68,7 @@
             <svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5.5v13l11-6.5Z"></path></svg>
           </span>
           <span class="rec-duration num">{{ r.clock }}</span>
-          {% if r.unfinished %}<span class="rec-tag">未完成</span>{% elif r.only_clips %}<span class="rec-tag rec-tag-clips">只有高光</span>{% endif %}
+          {% if r.unfinished %}<span class="rec-tag">未完成</span>{% elif r.only_clips %}<span class="rec-tag rec-tag-clips">只有高光</span>{% elif r.manual %}<span class="rec-tag rec-tag-manual">手动</span>{% endif %}
         </a>
         <div class="rec-body">
           <h3 class="rec-title" id="rt-{{ loop.index }}">
@@ -210,6 +224,72 @@
       var viewTop = inApp ? scroller.getBoundingClientRect().top : 0;
       if (r.top < viewTop || r.bottom > window.innerHeight) card.scrollIntoView({ block: "center" });
     }
+  })();
+</script>
+{% endif %}
+
+{% if manual and (manual.available or manual.state != 'idle') %}
+<script>
+  // 手动录制开关（2026-12-04）：异步启停并显示实时计时，保存完后刷新列表显示新录像
+  (function () {
+    var form = document.getElementById("rec-manual-form");
+    var btn = document.getElementById("rec-manual-btn");
+    var text = document.getElementById("rec-manual-text");
+    var note = document.getElementById("rec-manual-note");
+    if (!form || !btn || !text) return;
+    var state = form.dataset.state || "idle", timer = null;
+    function fmt(sec) {
+      sec = Math.max(0, Math.floor(sec || 0));
+      var h = Math.floor(sec / 3600), m = Math.floor(sec % 3600 / 60), s = sec % 60;
+      return (h ? h + ":" + String(m).padStart(2, "0") : String(m).padStart(2, "0")) + ":" + String(s).padStart(2, "0");
+    }
+    function say(msg, isError) {
+      if (!note) return;
+      note.textContent = msg || "";
+      note.classList.toggle("is-error", !!isError);
+      note.hidden = !msg;
+    }
+    function apply(s) {
+      var prev = state;
+      state = s.state || "idle";
+      form.action = state === "recording" ? form.dataset.stopUrl : form.dataset.startUrl;
+      btn.classList.toggle("is-recording", state === "recording");
+      btn.disabled = state === "starting" || state === "stopping" || (state === "idle" && !!s.auto_recording);
+      if (state === "recording") text.textContent = "停止录制 " + fmt(s.elapsed);
+      else if (state === "starting") text.textContent = "正在启动…";
+      else if (state === "stopping") text.textContent = "正在保存…";
+      else if (s.auto_recording) text.textContent = "自动录制中";
+      else text.textContent = "开始录制";
+      if (s.error) say(s.error, true);
+      else if (state === "idle") say("", false);
+      if (prev === "stopping" && state === "idle" && s.last_saved) {
+        location.reload();
+        return;
+      }
+      clearTimeout(timer);
+      if (state !== "idle") timer = setTimeout(poll, 1000);
+    }
+    function poll() {
+      fetch(form.dataset.statusUrl, { headers: { "X-Evo-Fetch": "1" }, cache: "no-store" })
+        .then(function (r) { return r.json(); })
+        .then(apply)
+        .catch(function () { timer = setTimeout(poll, 2000); });
+    }
+    form.addEventListener("submit", function (e) {
+      e.preventDefault();
+      if (btn.disabled) return;
+      btn.disabled = true;
+      say("", false);
+      var url = state === "recording" ? form.dataset.stopUrl : form.dataset.startUrl;
+      fetch(url, { method: "POST", body: new FormData(form), headers: { "X-Evo-Fetch": "1" } })
+        .then(function (r) { return r.json().then(function (d) { return { ok: r.ok && d.ok, data: d }; }); })
+        .then(function (res) {
+          apply(res.data || {});
+          if (!res.ok && res.data && res.data.error) say(res.data.error, true);
+        })
+        .catch(function () { btn.disabled = false; say("操作失败：Evo 没有回答", true); });
+    });
+    apply({ state: state, elapsed: Number(form.dataset.elapsed || 0), auto_recording: form.dataset.auto === "1" });
   })();
 </script>
 {% endif %}
