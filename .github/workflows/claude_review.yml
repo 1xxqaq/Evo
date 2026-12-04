@@ -59,6 +59,7 @@ jobs:
         run: git fetch --no-tags origin "+refs/pull/${PR_NUMBER}/head:refs/remotes/pr/head"
 
       - name: Claude 审查
+        id: claude
         if: env.HAS_ANTHROPIC_KEY == 'true'
         uses: anthropics/claude-code-action@8691f69327002595490e21392d8cf8d0308763df # v1.0.294
         with:
@@ -123,3 +124,13 @@ jobs:
             --model claude-sonnet-5-5
             --max-turns 30
             --allowedTools "mcp__github_inline_comment__create_inline_comment,Bash(gh pr view:*),Bash(gh pr diff:*),Bash(gh pr comment:*),Bash(git diff:*),Bash(git show:*),Bash(git log:*)"
+
+      # action 默认把 Claude 的输出藏起来（防止泄露），出错时只说"is_error:true"、看不到原因。
+      # 失败时只把最后的结果（一般就是 API 的报错，比如 key 不对）打出来，不打中间读到的内容
+      - name: 审查失败时打印报错
+        if: failure() && steps.claude.outputs.execution_file != ''
+        env:
+          EXECUTION_FILE: ${{ steps.claude.outputs.execution_file }}
+        run: |
+          jq -r '.[] | select(.type == "assistant" and .error != null) | "API 错误类型：\(.error)"' "$EXECUTION_FILE" | head -n 3
+          jq -r '.[] | select(.type == "result") | "结果：\(.subtype)\n\(.result // "" | .[0:1500])\n\(.errors // [] | join("\n"))"' "$EXECUTION_FILE"
