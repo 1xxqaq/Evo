@@ -1103,9 +1103,9 @@ def collect(db_path=storage.DB_PATH, interval=1.0, fast=0.3, summary_timeout=10.
                 next_lang_check = tick + game_lang.CHECK_SECONDS
                 detector.use_choice(game_lang.choice())
             seasons.check_mode(now, refresh)
-            if frame is None:
+            if frame is None or not feed.fresh:
                 seasons.skip_frame()
-            else:
+            if frame is not None:
                 frames += 1
                 aspect.check(frame)  # 游戏画面比例（16:10、4:3 时界面摆法不一样，见 layout.py）
                 screen = detector.detect(frame)
@@ -1130,7 +1130,7 @@ def collect(db_path=storage.DB_PATH, interval=1.0, fast=0.3, summary_timeout=10.
                 slow.lap("经验值页、开局和上一局收尾")
                 lobby.update(screen, frame, now)
                 slow.lap("大厅")
-                if seasons.on:
+                if seasons.on and feed.fresh:
                     seasons.update(screen, frame, now, in_match.active, season_languages())
                 aspect.verify(frame, screen, in_match.active)  # 进入画面时拿游戏画面看一眼比例，对不上才核对（读完这一张才看，不耽误读数）
                 slow.lap("数据页和画面比例")
