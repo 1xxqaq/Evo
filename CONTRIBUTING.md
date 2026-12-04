@@ -98,16 +98,21 @@ node server/team/test.mjs
 
 ### 3. 运行 Python 测试（无 `captures/` 时的行为说明）
 
+- 平时改完代码（提交之前）：只跑和这次改动有关的组，自动挑（看 git 里还没提交的改动），几秒到约 1 分钟：
+  ```powershell
+  python tests/run_all.py --quick
+  ```
 - 运行单项测试（以独立单元或页面逻辑测试为例）：
   ```powershell
   python tests/test_mode_stats.py
   python tests/test_code_map.py
   ```
-- 运行模型相关或全量测试：
+- 运行模型相关或全量测试（全量约 4 分钟，维护者发版时会跑）：
   ```powershell
   python tests/run_all.py --model
   python tests/run_all.py
   ```
+- 什么时候跑哪一档，见 [docs/测试SOP.md](docs/测试SOP.md)。
 - **关于跳过（`SKIP_CODE = 3`）**：缺少本地 `captures/` 的测试会返回退出码 `3` 并显示 `⏭ 跳过`。请注意「跳过不等于通过」；在 PR 中汇报测试结果时，请写明哪些测试实际通过、哪些因缺少截图跳过。
 - **模块隔离要求**：测试可以 `import` 项目代码，但 **`code/` 绝不能 `import tests`**（否则 PyInstaller 会将测试打包进安装包）。
 
