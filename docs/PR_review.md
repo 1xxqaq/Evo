@@ -64,3 +64,10 @@
 - 往他的分支推修改，要他勾了"允许维护者修改"；推完以后用户自己批准就算数
 - 合并选 "Create a merge commit"，保留他的署名
 - 合并以后：本机 `git fetch`，把 `main` 合进来；更新 todo.md 里相关的那一条；清理 worktree
+
+## 7. GitHub 上的 Claude 自动审查（2026-12-04 起）
+
+- 每个对 `main`、`beta` 的 PR（草稿除外，网友从 fork 提的也算）在打开、转成可审、有新提交时，以及维护者在 Actions 页手动点 Run workflow（填具体 PR 编号可单审，留空可一键批量审查所有未审过的非草稿 Open PR、每次并发 3 个）时，[.github/workflows/claude_review.yml](../.github/workflows/claude_review.yml) 调用 [.github/scripts/claude_review.py](../.github/scripts/claude_review.py)（基于官方 **Claude Agent SDK**，Sonnet 5.5）按上面第 3 节看一遍，在 PR 里留一条以「🤖 Claude 自动审查」开头的总结评论和最多 10 条行内评论；同一提交已审过且无新改动时自动跳过。用户 12-04 定的：fork 的 PR 也审
+- 为什么用 Agent SDK 而不是 `claude-code-action`：Max/组织每月赠送的 $100 API 额度官方规定仅适用于 Claude API / Agent SDK / Playground，不能用于 Claude Code Action（后者会报余额不足）。单次审查设了硬预算上限（`CLAUDE_MAX_BUDGET_USD=2.0`），总上限在 Anthropic 控制台设。没有 `ANTHROPIC_API_KEY` 时只打提示、不审
+- 它只读改动、不跑测试、没有截图：只当参考。我们审 PR 照旧走第 1–6 节，它提的问题要自己核实一遍再写进结论
+- 安全上的写法（不检出、不运行 PR 的代码，Agent 在 `dontAsk` 模式下只放行只读工具，发评论由外层脚本统一调 GitHub API 完成）写在 workflow 和脚本开头；改这个文件时别放开 `Write`、`Edit` 或无限制 `Bash`
