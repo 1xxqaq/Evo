@@ -6,7 +6,7 @@
 - 再同步一次：什么都不重下
 - 服务器上没有了的（玩家注销、删了、藏了）：记录和文件都删；几份一样的文件删掉一份，文件还留着
 - 下载的内容对不上 SHA-256：这次跳过、不留半截文件，下次好了再下；列完以后才删的（404）：记录删掉
-- --kind all 下录像片段，换回 image 又删掉
+- --kind all 下录像片段，换回 image 又删掉；--screen 这类筛选只留对得上的；--limit 只下几份、下次接着下
 - 钥匙不对（401）停下；服务器忙（429）等一会儿重试；连不上说清楚；中途停了下好的都记着
 - 命令行：成功回 0 打印总结，钥匙不对回 1
 
@@ -226,6 +226,20 @@ def check_sync(tmp):
         stats, _ = quiet_sync(dest, client, kind="image")
         out["换回 image：录像片段删掉"] = not any(f.endswith(".mp4") for f in files(dest)) and len(labels(dest)) == 4
 
+        # ---------- 筛选、--limit ----------
+        team.add("00000000000000011", b"jpeg-lobby", screen="lobby")
+        stats, _ = quiet_sync(dest, client, only={"screen": {"lobby"}})
+        out["--screen lobby：只留大厅那份，别的文件删掉"] = ([x["id"] for x in labels(dest)] == ["00000000000000011"]
+                                                and stats["downloaded"] == 1 and len(files(dest)) == 1)
+        team.requests.clear()
+        stats, _ = quiet_sync(dest, client, limit=2)
+        out["--limit 2：这次只下 2 份，说还剩几份；换条件不重新要详情"] = (
+            stats["downloaded"] == 2 and stats["left"] == 2 and len(labels(dest)) == 3 and "/api/pool/rows" not in team.requests)
+        stats, _ = quiet_sync(dest, client)
+        out["再跑一次把剩下的下完"] = stats["downloaded"] == 2 and stats["left"] == 0 and len(labels(dest)) == 5
+        del team.items["00000000000000011"]
+        quiet_sync(dest, client)
+
         # ---------- 忙、钥匙不对、中途停了 ----------
         team.busy = 1
         quiet_sync(dest, client)
@@ -265,6 +279,11 @@ def check_sync(tmp):
             with redirect_stdout(buf):
                 code = pool_sync.main(["--dest", str(Path(tmp) / "cli")])
             out["命令行：成功回 0，打印同步了几份"] = code == 0 and "同步好了" in buf.getvalue() and "本机现在 6 份" in buf.getvalue()
+            buf = io.StringIO()
+            with redirect_stdout(buf):
+                code = pool_sync.main(["--dest", str(Path(tmp) / "cli2"), "--screen", "summary,xp", "--limit", "1"])
+            out["命令行：--screen 逗号隔开、--limit，说还剩几份"] = (code == 0 and "本机现在 1 份" in buf.getvalue()
+                                                   and "还有 5 份没下" in buf.getvalue())
             os.environ["EVO_POOL_KEY"] = "z" * 32
             buf = io.StringIO()
             with redirect_stdout(buf):

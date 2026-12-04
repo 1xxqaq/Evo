@@ -5,20 +5,22 @@ team.evotracker.cn 的「素材」页生成（server/team/poolkeys.js），存�
 %USERPROFILE%\\.evo_pool_key，只放钥匙这一行），或者设环境变量 EVO_POOL_KEY。不收命令行上的钥匙（会留在命令历史里）。
 只用 Python 自带的库，不用装别的包，单独拷这一个文件也能跑（Python 3.9 以上）。
 
-每次同步，目标文件夹都变成和服务器上一样（只算 --kind 选的那种，默认只要截图）：
+每次同步，目标文件夹都变成和服务器上一样（只算 --kind 选的那种，默认只要截图；还可以按 --screen、--event、--lang、--aspect
+筛，逗号隔开几种。12-04 线上已经有 8 万多张截图、40 多 GB，一天几十 GB 地涨，按训练要的那部分筛，别全下）：
 1. 列服务器上全部没藏的素材（编号和 SHA-256，一页 5000 份）
 2. 服务器上没有了的（玩家注销、开发者删了、藏了、拉黑）：本机的记录和文件都删掉。玩家注销时"贡献的素材一起删"
    靠这一步，所以每次训练前先同步一次
 3. 本机没有记录的：要详情（一次 100 份），记进 index.sqlite（不带账户编号、昵称）
-4. 还没下载的：几份一起下（--jobs，默认 4），大小和 SHA-256 都对上才放进 files/；对不上的这次跳过，下次再试
-5. 删掉没有记录用到的文件（包括 --kind 不再要的那种），重写 labels.jsonl
+4. 要的、还没下载的：几份一起下（--jobs，默认 4），大小和 SHA-256 都对上才放进 files/；对不上的这次跳过，下次再试。
+   --limit N：这次最多下 N 份（试一下用），剩下的下次接着下
+5. 删掉没有记录用到的文件（包括换了条件以后不再要的），重写 labels.jsonl
 中途断了、按了 Ctrl+C：下好的都记着，下次接着下。
 
 目标文件夹里：
 - labels.jsonl：每行一份下载了的素材：详情（画面、比例、语言、事件、截图时刻、属于哪一局、meta 里这一局的答案……）
   加 file（文件的相对路径），给训练程序读
 - files/<SHA-256 前两位>/<SHA-256>.<扩展名>：同一个文件只存一份（几个人传了同一张图时）
-- index.sqlite：全部素材的详情（--kind 没选的那种也记着，只是不下载）
+- index.sqlite：服务器上全部素材的详情（条件外的也记着，只是不下载；换条件不用重新要详情）
 
 测试：python tests/test_pool_sync.py（本机的假服务器，不连真的后台）
 """
@@ -164,16 +166,27 @@ def list_server(client):
 
 
 def megabytes(n):
-    return f"{n / 1e6:.1f} MB"
+    return f"{n / 1e9:.1f} GB" if n >= 1e9 else f"{n / 1e6:.1f} MB"
 
 
-def sync(dest, client, kind="image", jobs=4, log=print):
-    """同步一次（见文件开头），返回 {"server", "removed", "downloaded", "downloaded_bytes", "failed", "kept"}。"""
+FILTERS = ("screen", "event", "lang", "aspect")  # 能按哪几项筛（详情里的字段，值见 server/pool/pool.js）
+
+
+def wanted(row, kinds, only):
+    """这一份要不要放在本机：种类对、每个筛选条件都对上（没给的条件不管）。"""
+    if row.get("kind") not in kinds:
+        return False
+    return all(not values or str(row.get(field) or "") in values for field, values in (only or {}).items())
+
+
+def sync(dest, client, kind="image", jobs=4, log=print, only=None, limit=None):
+    """同步一次（见文件开头），返回 {"server", "removed", "downloaded", "downloaded_bytes", "failed", "left", "kept"}。
+    only：{"screen": {...}, "event": {...}, ...} 只要这些（没给的不筛）；limit：这次最多下载几份（剩下的下次接着下）。"""
     dest = Path(dest)
     dest.mkdir(parents=True, exist_ok=True)
     kinds = KINDS[kind]
     db = open_index(dest)
-    stats = {"removed": 0, "downloaded": 0, "downloaded_bytes": 0, "failed": 0}
+    stats = {"removed": 0, "downloaded": 0, "downloaded_bytes": 0, "failed": 0, "left": 0}
     try:
         log(f"问服务器有哪些素材（{client.base}）……")
         server = list_server(client)
@@ -186,11 +199,11 @@ def sync(dest, client, kind="image", jobs=4, log=print):
         stats["removed"] = len(gone)
         db.commit()
 
-        # 本机没有记录的：要详情
+        # 本机没有记录的：要详情（筛选在本机做，所以全部的详情都记着，换了条件不用重新要）
         new = [i for i in server if i not in local or i in gone]
         if new:
             log(f"服务器上有 {len(server)} 份，本机还没有记录的 {len(new)} 份：要详情……")
-        for start in range(0, len(new), ROWS_MAX):
+        for n, start in enumerate(range(0, len(new), ROWS_MAX), 1):
             batch = new[start:start + ROWS_MAX]
             rows = client.get_json("/api/pool/rows?" + urllib.parse.urlencode({"ids": ",".join(batch)}))["items"]
             db.executemany(
@@ -199,27 +212,40 @@ def sync(dest, client, kind="image", jobs=4, log=print):
                  for r in rows if server.get(r["id"]) == r["sha256"]],
             )
             db.commit()
+            if n % 100 == 0:
+                log(f"  详情 {min(start + ROWS_MAX, len(new))} / {len(new)}")
 
-        # --kind 不要的那种：不算下载了（文件在最后一步删）
-        marks = ",".join("?" * len(kinds))
-        db.execute(f"UPDATE items SET file = NULL WHERE file IS NOT NULL AND kind NOT IN ({marks})", kinds)
+        # 按 --kind 和筛选条件分：已经下载了、但不再要的 → 不算下载了（文件在最后一步删）；要的、还没下载的 → 排上
+        drop, todo = [], []
+        for item_id, sha256, content_type, size, row, rel in db.execute(
+                "SELECT id, sha256, content_type, bytes, row, file FROM items ORDER BY id").fetchall():
+            keep = wanted(json.loads(row), kinds, only)
+            if rel and not keep:
+                drop.append((item_id,))
+            elif not rel and keep:
+                todo.append((item_id, sha256, content_type, size))
+        db.executemany("UPDATE items SET file = NULL WHERE id = ?", drop)
         db.commit()
 
         # 下载：同一个文件（SHA-256 一样）只下一次。硬盘上已经有的（别的编号以前下过）直接用；这次排上的几份一样的，
         # 下好以后一起记上（下载失败就都不记，免得记录指向不存在的文件）
-        todo = db.execute(f"SELECT id, sha256, content_type, bytes FROM items WHERE file IS NULL AND kind IN ({marks}) ORDER BY id",
-                          kinds).fetchall()
         on_disk = dict(db.execute("SELECT sha256, file FROM items WHERE file IS NOT NULL"))
-        fetch, queued = [], set()
+        fetch, queued = [], {}
         for item_id, sha256, content_type, size in todo:
             if sha256 in on_disk:
                 db.execute("UPDATE items SET file = ? WHERE id = ?", (on_disk[sha256], item_id))
-            elif sha256 not in queued:
-                queued.add(sha256)
+            elif sha256 in queued:
+                queued[sha256].append(item_id)
+            else:
+                queued[sha256] = [item_id]
                 fetch.append((item_id, sha256, size, file_path(sha256, content_type)))
         db.commit()
         if fetch:
             log(f"要下载 {len(fetch)} 份（{megabytes(sum(item[2] for item in fetch))}）……")
+        if limit is not None and len(fetch) > limit:
+            stats["left"] = len(fetch) - limit
+            fetch = fetch[:limit]
+            log(f"这次只下前 {limit} 份（--limit），剩下 {stats['left']} 份下次接着下")
         logged_at = time.monotonic()
         pool = ThreadPoolExecutor(max_workers=max(1, jobs))
         try:
@@ -229,7 +255,7 @@ def sync(dest, client, kind="image", jobs=4, log=print):
                 if result == "ok":
                     stats["downloaded"] += 1
                     stats["downloaded_bytes"] += size
-                    db.execute(f"UPDATE items SET file = ? WHERE sha256 = ? AND kind IN ({marks})", (rel, sha256, *kinds))
+                    db.executemany("UPDATE items SET file = ? WHERE id = ?", [(rel, i) for i in queued[sha256]])
                 elif result == "gone":  # 列完以后才被删、藏的
                     db.execute("DELETE FROM items WHERE id = ?", (item_id,))
                 else:
@@ -283,6 +309,11 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description="把素材池的素材同步到本机（给训练识别用）。钥匙放在 ~/.evo_pool_key 或环境变量 EVO_POOL_KEY")
     parser.add_argument("--dest", required=True, help="放素材的文件夹，比如 D:\\evo-pool")
     parser.add_argument("--kind", choices=sorted(KINDS), default="image", help="下载哪种：image 截图（默认）、clip 录像片段、all 都要")
+    parser.add_argument("--screen", default="", help="只要这几种画面，逗号隔开（summary 总结页、xp 经验值页、lobby 大厅、in_match 对局中……）")
+    parser.add_argument("--event", default="", help="只要这几种事件，逗号隔开（summary、knock、kill、in_match……，见 server/pool/pool.js 的 EVENTS）")
+    parser.add_argument("--lang", default="", help="只要这几种游戏语言，逗号隔开（zh-CN、zh-TW、en）")
+    parser.add_argument("--aspect", default="", help="只要这几种画面比例，逗号隔开（16:9、16:10、4:3-stretch、4:3-black……）")
+    parser.add_argument("--limit", type=int, default=None, help="这次最多下载几份（试一下用；剩下的下次接着下）")
     parser.add_argument("--jobs", type=int, default=4, help="几份一起下（默认 4）")
     parser.add_argument("--key-file", default=str(KEY_FILE), help=f"钥匙文件（默认 {KEY_FILE}）")
     parser.add_argument("--base", default=os.environ.get("EVO_POOL_SYNC_URL", BASE), help=f"后台的地址（默认 {BASE}）")
@@ -290,7 +321,8 @@ def main(argv=None):
     try:
         client = Client(args.base, read_key(args.key_file))
         began = time.monotonic()
-        stats = sync(args.dest, client, kind=args.kind, jobs=args.jobs)
+        only = {f: {v.strip() for v in getattr(args, f).split(",") if v.strip()} for f in FILTERS}
+        stats = sync(args.dest, client, kind=args.kind, jobs=args.jobs, only=only, limit=args.limit)
     except SyncError as e:
         print(f"没同步完：{e}")
         return 1
@@ -300,6 +332,8 @@ def main(argv=None):
     print(f"同步好了（{time.monotonic() - began:.0f} 秒）：服务器上 {stats['server']} 份，这次新下载 {stats['downloaded']} 份"
           f"（{megabytes(stats['downloaded_bytes'])}），删掉服务器上已经没有的 {stats['removed']} 份，本机现在 {stats['kept']} 份"
           f"（{Path(args.dest) / 'labels.jsonl'}）")
+    if stats["left"]:
+        print(f"还有 {stats['left']} 份没下（--limit），再跑一次接着下")
     if stats["failed"]:
         print(f"有 {stats['failed']} 份下载了几次都对不上（大小或 SHA-256），这次跳过了，下次同步再试")
     return 0
