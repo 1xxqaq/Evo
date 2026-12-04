@@ -199,7 +199,7 @@ def checks(base):
     out["页面：玩家写的字用 textContent 放，不用 innerHTML（只有图标用：两处拇指、一处勾）"] = (
         own.count(".innerHTML") == 3 and own.count("b.innerHTML = THUMB;") == 2 and "tick.innerHTML = TICK;" in own)
     out["页面：「非官方」卡片，写着用户定的那句免责说明，有投稿按钮"] = (
-        'id="lo-tips"' in html and "以下启动项为网友提供，不保证其有效性，如果认为该启动项有效，请点赞，否则请点踩。" in html
+        'id="lo-tips"' in html and "以下启动项为网友提供，不保证其有效性，获赞多的启动项将并入正式启动项。" in html
         and 'class="btn lo-tip-open" data-tip-open' in html and 'id="lo-tips-promoted"' in html)
     out["页面：投稿弹窗（启动项最多 60 字、效果说明最多 40 字、先审后发、不署名）"] = (
         'id="lo-tip-dialog"' in html and 'id="lo-tip-args"' in html and 'maxlength="60"' in html and 'maxlength="40"' in html

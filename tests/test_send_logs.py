@@ -278,9 +278,8 @@ def _panel_checks(base):
     client, token = panel_app.app.test_client(), panel_app.app.config["TOKEN"]
     Handler.requests.clear()
     page = client.get("/settings").get_data(as_text=True)
-    out["设置页「关于 Evo」里有「发送日志」按钮和弹窗，写明会发送、不发送什么"] = (
-        'id="send-logs-open"' in page and 'id="send-logs"' in page and "会发送" in page and "不发送" in page
-        and "队友的游戏名" in page and "30 天" in page)
+    out["设置页「关于 Evo」不再显示「发送日志」入口（2026-12-04 去掉，后端接口留给反馈页）"] = (
+        'id="send-logs-open"' not in page and 'id="send-logs"' not in page)
     out["打开设置页不发任何请求"] = not Handler.requests
     out["没带口令：拒绝"] = client.post("/settings/send-logs", data={"note": "x"}).status_code == 403
 
