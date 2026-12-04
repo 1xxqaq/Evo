@@ -37,10 +37,14 @@ DISPLAY = {"全屏": ("1", "1"), "无边框窗口": ("0", "1"), "窗口": ("0", 
 AIM = {"+zoom": "按住", "+toggle_zoom": "切换"}
 SCOPE = {"adsSens": (SETTINGS, "mouse_use_per_scope_sensitivity_scalars"),
          "controllerAds": (PROFILE, "gamepad_use_per_scope_ads_settings")}
-TEXTURE_KEYS = ("setting.stream_memory", "setting.mat_picmip", "setting.dynamic_streaming_budget")
-TEXTURE = {"无": ("0", "2", "0"), "很低": ("160000", "1", "1"),
-           **{label: (str(memory), "0", "1") for label, memory in zip(
-               ("低", "中", "高", "很高", "超高"), (300000, 600000, 1000000, 2000000, 3000000))}}
+# 下面三组数值都是 2026-12-04 在游戏菜单里逐档调整、点"应用"后读 videoconfig.txt 实测的（表见 docs/面板.md「游戏设置的实测数值」）。
+# 纹理串流预算：每一档写的 stream_memory 和 mat_picmip。dynamic_streaming_budget 每一档都是 1，不跟着这项变，不碰它
+TEXTURE_KEYS = ("setting.stream_memory", "setting.mat_picmip")
+TEXTURE = {"无": ("0", "2"), "很低": ("160000", "1"), "低": ("300000", "0"), "中": ("600000", "0"),
+           "高": ("1000000", "0"), "很高": ("2000000", "0"), "超高": ("3000000", "0")}
+# 特效细节：particle_cpu_level 是 0 / 1 / 2（低 / 中 / 高），游戏同时写的 (cl_particle_fallback_base, cl_particle_fallback_multiplier)
+PARTICLE_FALLBACK = {"0": ("3", "2"), "1": ("0", "1.75"), "2": ("0", "1")}
+ADAPTIVE_MAX = 100  # 自适应分辨率帧率目标：滑条最大 100，0 是关
 SUPPORTED = sorted(ENUMS.keys() | NUMBERS.keys() | {"resolution", "displayMode", "mouseAim", "texture",
                                                    "adaptiveFps", "reticle", "laser"})
 CFG_LINE = re.compile(r'^[ \t]*([A-Za-z_][\w.]*)[ \t]+("(?:\\[^\r\n]|[^"\\\r\n])*")[ \t]*(?://[^\r\n]*)?\r?$', re.M)
@@ -74,6 +78,24 @@ def _rgb(value):
     if len(channels) == 3 and all(re.fullmatch(r"[0-9]{1,3}", n) and int(n) <= 255 for n in channels):
         return "#" + "".join(f"{int(n):02x}" for n in channels)
     return None
+
+
+def adaptive_frame_times(target):
+    """自适应分辨率帧率目标（1–100）→ 游戏写的 (dvs_gpuframetime_min, dvs_gpuframetime_max)，单位微秒。
+
+    照实测的值写（docs/面板.md「游戏设置的实测数值」）：一帧的整微秒数，上限比它少 2%，下限再少 3%，
+    每一步都舍去小数。目标 30 → 一帧 33333 → (31668, 32667)；60 → (15834, 16333)；100 → (9500, 9800)。"""
+    frame = 1000000 // target
+    upper = frame - frame * 2 // 100
+    return upper - frame * 3 // 100, upper
+
+
+def adaptive_target(low, high):
+    """反过来：文件里的两个值正好是某个目标写出来的才认，对不上（手改过、以后的版本换了算法）留空。"""
+    if not (re.fullmatch(r"[0-9]{1,7}", low) and re.fullmatch(r"[0-9]{1,7}", high)):
+        return None
+    pair = (int(low), int(high))
+    return next((target for target in range(1, ADAPTIVE_MAX + 1) if adaptive_frame_times(target) == pair), None)
 
 
 class GameConfig:
@@ -132,11 +154,11 @@ class GameConfig:
             if pair == texture:
                 values["texture"] = label
         dvs = self.get(VIDEO, "setting.dvs_enable")
-        frame_time = _num(self.get(VIDEO, "setting.dvs_gpuframetime_min"))
         if dvs == "0":
             values["adaptiveFps"] = 0
-        elif dvs == "1" and frame_time and frame_time >= 9000:
-            values["adaptiveFps"] = min(100, max(1, round(950000 / frame_time)))
+        elif dvs == "1" and (target := adaptive_target(self.get(VIDEO, "setting.dvs_gpuframetime_min"),
+                                                       self.get(VIDEO, "setting.dvs_gpuframetime_max"))):
+            values["adaptiveFps"] = target
         if aim := self._aim():
             values["mouseAim"] = AIM[aim[1][1:-1]]
         if reticle := _rgb(self.get(PROFILE, "reticle_color")):
@@ -187,7 +209,7 @@ class GameConfig:
                 if field == "vsync":
                     set_field(VIDEO, "setting.mat_backbuffer_count", "2" if raw == "2" else "1")
                 if field == "effects":
-                    base, multiplier = (("3", "2"), ("0", "1.75"), ("0", "1"))[int(raw)]
+                    base, multiplier = PARTICLE_FALLBACK[raw]
                     set_field(VIDEO, "setting.cl_particle_fallback_base", base)
                     set_field(VIDEO, "setting.cl_particle_fallback_multiplier", multiplier)
             elif field in NUMBERS:
@@ -196,16 +218,16 @@ class GameConfig:
                     raise ConfigError("数值超出设置范围")
                 set_field(kind, key, format(Decimal(str(value)) / scale, "f"))
             elif field == "adaptiveFps":
-                if type(value) is not int or not 0 <= value <= 100:
-                    raise ConfigError("自适应分辨率帧率目标应为 0 到 100")
+                if type(value) is not int or not 0 <= value <= ADAPTIVE_MAX:
+                    raise ConfigError(f"自适应分辨率帧率目标应为 0 到 {ADAPTIVE_MAX}")
                 if value:
                     aa = requested.get("antialiasing", current["values"].get("antialiasing"))
                     vsync = requested.get("vsync", current["values"].get("vsync"))
                     if aa != "TSAA" or vsync in (None, "双缓冲"):
                         raise ConfigError("开启自适应分辨率需要 TSAA，并使用双缓冲以外的垂直同步设置")
-                    frame = 1000000 // value
-                    set_field(VIDEO, "setting.dvs_gpuframetime_min", str(frame - frame * 3 // 100 - frame * 2 // 100))
-                    set_field(VIDEO, "setting.dvs_gpuframetime_max", str(frame - frame * 2 // 100))
+                    low, high = adaptive_frame_times(value)
+                    set_field(VIDEO, "setting.dvs_gpuframetime_min", str(low))
+                    set_field(VIDEO, "setting.dvs_gpuframetime_max", str(high))
                 set_field(VIDEO, "setting.dvs_enable", "1" if value else "0")
             elif field == "texture":
                 if value not in TEXTURE:

@@ -33,6 +33,7 @@ import panel_tools
 import paths
 import steam_nicknames
 import game_aspect
+import apex_config_edit
 from apex_config_files import ConfigFile, write_changes
 from apex_config_edit import ConfigError
 import storage
@@ -246,6 +247,59 @@ def local_config_checks(client, root):
         settings.read_bytes() == before and "settings.cfg 被设成了只读" in message
         and "拉伸分辨率" in message and "取消只读" in message)
     out.update(link_checks(root))
+    out.update(measured_checks(client, root))
+    return out
+
+
+# 2026-12-04 在游戏里逐档调整后读 videoconfig.txt 的实测值（docs/面板.md「游戏设置的实测数值」）
+MEASURED_ADAPTIVE = {10: (95000, 98000), 25: (38000, 39200), 30: (31668, 32667), 60: (15834, 16333), 100: (9500, 9800)}
+MEASURED_TEXTURE = {"无": ("0", "2"), "很低": ("160000", "1"), "低": ("300000", "0"), "中": ("600000", "0"),
+                    "高": ("1000000", "0"), "很高": ("2000000", "0"), "超高": ("3000000", "0")}
+MEASURED_EFFECTS = {"低": ("0", "3", "2"), "中": ("1", "0", "1.75"), "高": ("2", "0", "1")}
+
+
+def measured_checks(client, root):
+    out = {}
+    out["自适应分辨率：目标 → 帧时间和实测的 5 组一致，反过来也读得回；对不上的值留空"] = (
+        all(apex_config_edit.adaptive_frame_times(t) == pair for t, pair in MEASURED_ADAPTIVE.items())
+        and all(apex_config_edit.adaptive_target(str(lo), str(hi)) == t for t, (lo, hi) in MEASURED_ADAPTIVE.items())
+        and apex_config_edit.adaptive_target("15000", "16500") is None
+        and apex_config_edit.adaptive_target("", "9800") is None)
+    out["纹理串流预算、特效细节的数值表和实测一致（不碰 dynamic_streaming_budget）"] = (
+        apex_config_edit.TEXTURE == MEASURED_TEXTURE
+        and "setting.dynamic_streaming_budget" not in apex_config_edit.TEXTURE_KEYS
+        and {label: (raw, *apex_config_edit.PARTICLE_FALLBACK[raw]) for raw, label in
+             apex_config_edit._enum(apex_config_edit.ENUMS["effects"][2]).items()} == MEASURED_EFFECTS)
+
+    folder = root / "measured" / "local"
+    folder.mkdir(parents=True)
+    video = folder / "videoconfig.txt"
+    keys = {"configversion": "10", "mat_antialias_mode": "12", "mat_vsync_mode": "0", "mat_backbuffer_count": "1",
+            "dvs_enable": "0", "dvs_gpuframetime_min": "15000", "dvs_gpuframetime_max": "16500",
+            "stream_memory": "600000", "mat_picmip": "0", "dynamic_streaming_budget": "1",
+            "particle_cpu_level": "0", "cl_particle_fallback_base": "3", "cl_particle_fallback_multiplier": "2"}
+    video.write_text('"VideoConfig"\n{\n' + "".join(f'\t"setting.{k}"\t\t"{v}"\n' for k, v in keys.items()) + "}\n",
+                     encoding="utf-8")
+    token = panel_app.app.config["TOKEN"]
+
+    def post(action, **data):
+        return client.post(f"/tools/apex-settings/local/game/{action}", data={"token": token, **data})
+
+    with (patch.object(game_aspect, "VIDEO_CONFIG", video), patch.object(paths, "DB_DIR", root / "measured-backups"),
+          patch("game_detect.process_names", return_value={"explorer.exe"})):
+        before = post("read").json["values"]
+        preview = post("preview", changes=json.dumps({"adaptiveFps": 30, "texture": "很低", "effects": "中"})).json
+        applied = post("apply", preview=preview["preview"])
+        after = post("read").json["values"]
+    text_after = video.read_text(encoding="utf-8")
+    out["本机配置：写自适应 30、纹理很低、特效中，写进去的就是游戏实测的值，读回一致"] = (
+        before.get("adaptiveFps") == 0 and before.get("texture") == "中" and before.get("effects") == "低"
+        and applied.status_code == 200
+        and all(f'"setting.{k}"\t\t"{v}"' in text_after for k, v in {
+            "dvs_enable": "1", "dvs_gpuframetime_min": "31668", "dvs_gpuframetime_max": "32667",
+            "stream_memory": "160000", "mat_picmip": "1", "dynamic_streaming_budget": "1", "particle_cpu_level": "1",
+            "cl_particle_fallback_base": "0", "cl_particle_fallback_multiplier": "1.75"}.items())
+        and after.get("adaptiveFps") == 30 and after.get("texture") == "很低" and after.get("effects") == "中")
     return out
 
 
