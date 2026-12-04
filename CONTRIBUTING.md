@@ -35,7 +35,7 @@
    - Evo 只使用 Windows 被动截屏（`dxcam` / `mss` / Windows Graphics Capture）与只读 `videoconfig.txt`。
    - **严禁**注入游戏进程、读写游戏内存（如 `ReadProcessMemory`、`WriteProcessMemory`）、Hook 渲染、在游戏画面上绘制浮层、模拟键盘鼠标输入（如 `SendInput`、`keybd_event`、`mouse_event`、`pynput`、`keyboard`、`pyautogui`）或注册全局钩子（`SetWindowsHookEx`）。
 2. **轻量运行**：
-   - 尽量不引入重型第三方依赖；若必须新增依赖，请在 PR 中说明理由及其对打包体积和后台内存的影响。
+   - 尽量不引入重型第三方依赖；若必须新增依赖，请在 PR 中说明理由及其对打包体积和后台内存的影响，并把它和版本号写进 `requirements.txt`（只在开发时用的写进 `requirements-dev.txt`）。
    - **禁止**在 `0.3s` 间隔的对局中循环里加入 OCR 或重计算；识别模型按需加载并在闲置后释放。
 3. **数据可信优先**：
    - 读不出或置信度低的数据留空并标为「待确认」，不用 `0` 冒充缺省值；不得静默吞掉错误或用空库覆盖已有数据。
@@ -72,7 +72,14 @@ Evo/
 
 ### 1. 运行环境
 
-- **客户端（Windows）**：推荐 **Python 3.13** 虚拟环境（`.venv`，需包含 `opencv-python-headless`、`numpy`、`rapidocr`、`onnxruntime`、`flask`、`pywebview` 等运行依赖）。`code/` 内模块之间采用同目录直接 `import`（运行时以 `code/` 或通过 `tests/fake_game.py` 加入 `sys.path`）。
+- **客户端（Windows）**：推荐 **Python 3.13** 虚拟环境（`.venv`）。依赖清单在 [requirements.txt](requirements.txt)（运行）和 [requirements-dev.txt](requirements-dev.txt)（开发、打包，包含前者），版本和发版打包用的一致：
+  ```powershell
+  python -m venv .venv
+  .\.venv\Scripts\Activate.ps1
+  python -m pip install -r requirements-dev.txt
+  ```
+  `code/` 内模块之间采用同目录直接 `import`（运行时以 `code/` 或通过 `tests/fake_game.py` 加入 `sys.path`）。
+- **编辑器**：仓库根目录有 [.editorconfig](.editorconfig)（UTF-8、Python 4 格缩进、网页和配置 2 格），VS Code 装 EditorConfig 扩展即可自动套用。
 - **服务端**：**Node.js >= 24**（使用内置 `node:sqlite`，零第三方 npm 依赖）。
 
 ### 2. 运行服务端测试（零依赖，所有平台可跑）

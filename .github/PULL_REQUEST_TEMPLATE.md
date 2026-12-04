@@ -30,7 +30,7 @@ PR 标题推荐用项目一直用的「<模块>：<说明>」，如：战绩页�
 ## 提交前检查 / Checklist
 
 - [ ] **只看不动红线**：未引入键鼠模拟（`SendInput` / `keybd_event` / `mouse_event` / `pynput` / `keyboard` / `pyautogui`）、全局钩子（`SetWindowsHookEx`）、读写游戏内存（`ReadProcessMemory` / `WriteProcessMemory`）或游戏内浮层
-- [ ] **轻量与性能**：未在 `0.3s` 间隔的对局中循环里增加 OCR 或重任务；新增依赖已说明体积与内存影响
+- [ ] **轻量与性能**：未在 `0.3s` 间隔的对局中循环里增加 OCR 或重任务；新增依赖已说明体积与内存影响，并写进 `requirements.txt`（开发用的写进 `requirements-dev.txt`）
 - [ ] **数据可信与配置驱动**：识别不清留空并标记「待确认」，不以 `0` 填充；识别区域、阈值与关键字放在 `config/` 中
 - [ ] **开源与隐私合规**：无不兼容 AGPL-3.0 的代码；新增素材附带来源许可（`LICENSE.txt`）；未提交 `captures/`、`data/`、`*.db`、`miniprogram/`、`site/`、密钥或真实玩家信息
 - [ ] **目标分支与数据库**：外部 PR 指向 `main`（协作者 `wzxlll33` 先合入 `beta`）；若改 `SCHEMA_VERSION` 仅在 `beta` 进行且向下兼容
