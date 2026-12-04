@@ -2,7 +2,7 @@
 
 - /tools（tools.html）：卡片墙，每个工具一张（图标、名字、一句话），清单是下面的 TOOLS。以后加工具就往里加一张
 - /tools/launch-options（tools_launch.html）：Apex 启动项，像买菜一样点想要的，下面的框里拼好一整行、一键复制
-  （清单在 launch_options.py；只生成文字，不替玩家改 Steam / EA App，也不读游戏的任何文件）。
+  （清单在 launch_options.py；Steam 启动项在此页单独读取和确认应用，EA App 仍可复制）。
   上面两栏「自己配」「抄作业」：抄作业是玩家分享的方案（2026-12-02 用户定的，联网在 community.py），页面上的脚本问下面几个接口：
   - GET  /tools/launch-options/presets?sort=hot|new&force=1：{ok, presets, me}（me：登录了才有，我分享的、我投过的、昵称能不能公开）
   - POST /tools/launch-options/presets（name、signed、items 是 JSON）：分享现在选的

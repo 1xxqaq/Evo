@@ -184,7 +184,7 @@ Evo 检测到游戏在运行时，会定时截取屏幕，从截图里读出这�
 - 不登录 Evo 账户也能用全部的识别和记录功能，Evo 账户只用来把战绩备份到云端（0.8.0 起，可选，见第三节）；看直播页可以选择登录 B站、斗鱼，用的是你自己的平台账号（见第三节）；
 - 没有广告、第三方统计代码或崩溃自动上报（匿名统计只在你同意后发送，见第四节）；
 - Evo 不读取游戏内存或 EA 账号信息。识别程序使用 Apex 视频配置中的分辨率和窗口模式判断画面比例。
-- 你主动使用【工具】→【游戏设置方案】的本机操作时，Evo 读取 `Saved Games\Respawn\Apex` 下的 `videoconfig.txt`、`settings.cfg` 和 `profile.cfg` 中受支持的设置。你确认读取 Steam 账号列表后，Evo 从 `config\loginusers.vdf` 提取显示昵称，用本机账号编号定位选中账号 `localconfig.vdf` 里的 Apex 启动项。昵称和编号不用于关联 Evo 账号。你预览并确认应用后，Evo 先把原配置文件备份到 `%LOCALAPPDATA%\Evo\apex-config-backups`，再修改选中的设置。备份可能包含原配置文件中的其他本机数据，可在文件资源管理器中删除。读取结果和备份均不会上传或写入日志。你也可以主动保存游戏设置方案或导出 JSON。
+- 你主动使用【工具】→【游戏设置方案】的本机操作时，Evo 读取 `Saved Games\Respawn\Apex` 下的 `videoconfig.txt`、`settings.cfg` 和 `profile.cfg` 中受支持的设置。你在【工具】→【启动项】确认读取 Steam 账号列表后，Evo 从 `config\loginusers.vdf` 提取显示昵称，用本机账号编号定位选中账号 `localconfig.vdf` 里的 Apex 启动项。昵称和编号不用于关联 Evo 账号。你预览并确认应用后，Evo 先把原配置文件备份到 `%LOCALAPPDATA%\Evo\apex-config-backups`，再修改选中的设置。备份可能包含原配置文件中的其他本机数据，可在文件资源管理器中删除。读取结果和备份均不会上传或写入日志。你也可以主动保存游戏设置方案或导出 JSON。
 - 不记录键盘鼠标输入，不读取你电脑上与 Evo 无关的文件；录像选了用 OBS 录、你点"从 OBS 读取"时（0.7.6 起），读一次 OBS 自己的控制接口设置（`%APPDATA%\obs-studio\plugin_config\obs-websocket\config.json`，只看开没开、端口和密码；只读不改，端口和密码存在本机的 `settings.json`，不发给任何人），之后只在你这台电脑上（`127.0.0.1`）连 OBS，让它开始、停止录像；
 - 不查看、不记录其他玩家的段位或战绩。
 

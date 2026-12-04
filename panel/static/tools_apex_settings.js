@@ -1,3 +1,5 @@
+import { localConfig } from "./tools_apex_config.js";
+
 (() => {
   const form = document.getElementById("apex-plan");
   const history = document.getElementById("apex-plan-history");
@@ -6,6 +8,9 @@
   const importButton = document.querySelector("#apex-plan-actions [data-action=import]");
   const output = document.getElementById("apex-plan-output");
   const status = document.getElementById("apex-plan-status");
+  const fileStatus = document.getElementById("apex-plan-file-status");
+  const copyStatus = document.getElementById("apex-plan-copy-status");
+  let snapshotLaunch = "";
   const storeKey = "evo-apex-plans";
   const format = "evo-apex-settings";
   const maxHistory = 30;
@@ -34,6 +39,8 @@
       controllerAds: { label: "手柄瞄准灵敏度", options: ["与视角相同", "1", "2", "3", "4", "5", "6", "7", "8"] },
       response: { label: "手柄响应曲线", options: ["经典", "稳定", "精准", "快速", "线性"] },
       deadzone: { label: "视角死区", options: ["无", "小", "大"] },
+    },
+    audio: {
       masterVolume: { label: "主音量（%）", min: 0, max: 100 },
       musicVolume: { label: "游戏音乐音量（%）", min: 0, max: 100 },
       lobbyMusicVolume: { label: "大厅音乐音量（%）", min: 0, max: 100 },
@@ -42,7 +49,7 @@
       voiceVolume: { label: "接听语音聊天音量（%）", min: 0, max: 200 },
     },
   };
-  const fields = { ...settings.video, ...settings.controls };
+  const fields = { ...settings.video, ...settings.controls, ...settings.audio };
   const presets = {
     visibility: { sprintShake: "最小", shadows: "低", volumetric: "禁用", effects: "低" },
     holdAim: { mouseAim: "按住" },
@@ -78,9 +85,9 @@
     }
   }
 
-  function tell(message, error = false) {
-    status.textContent = message;
-    status.dataset.error = error;
+  function tell(message, error = false, target = status) {
+    target.textContent = message;
+    target.dataset.error = error;
   }
 
   function boundedText(value, max) {
@@ -189,7 +196,7 @@
       if (input.dataset.default !== "true") pickedColors[key] = input.value;
     }
     return validate({ format, version: 1, name: form.elements.namedItem("name").value, values, colors: pickedColors,
-      bindings: form.elements.bindings.value, launch: form.elements.launch.value });
+      bindings: form.elements.bindings.value, launch: snapshotLaunch });
   }
 
   function rgb(hex) {
@@ -211,7 +218,6 @@
       for (const [key, value] of Object.entries(plan.values)) lines.push(`${fields[key].label}：${value}`);
       for (const [key, hex] of Object.entries(plan.colors)) lines.push(`${colors[key].label}颜色 RGB：${rgb(hex)}`);
       if (plan.bindings) lines.push(`键位\n${plan.bindings}`);
-      if (plan.launch) lines.push(`启动项\n${plan.launch}`);
     } catch {
       // 填写中的无效数字由输入框报告，修正后再生成清单。
     }
@@ -222,13 +228,12 @@
     form.reset();
     form.elements.namedItem("name").value = plan.name;
     form.elements.bindings.value = plan.bindings;
-    form.elements.launch.value = plan.launch;
+    snapshotLaunch = plan.launch;
     for (const [key, value] of Object.entries(plan.values)) form.elements.namedItem(key).value = value;
     for (const [key, { input }] of Object.entries(colors)) {
       input.dataset.default = String(!Object.hasOwn(plan.colors, key));
       input.value = plan.colors[key] || input.defaultValue;
     }
-    document.getElementById("apex-plan-launch-status").textContent = "";
     render();
   }
 
@@ -284,7 +289,7 @@
   const actions = {
     save() {
       const plan = currentPlan();
-      if (!output.value) throw new Error("先填写要保存的设置");
+      if (!output.value && !plan.launch) throw new Error("先填写要保存的设置");
       const id = crypto.randomUUID();
       writeHistory([{ id, savedAt: Date.now(), plan }, ...readHistory()].slice(0, maxHistory), id);
       return "已保存当前方案";
@@ -311,14 +316,15 @@
     },
   };
 
-  for (const button of document.querySelectorAll("#apex-plan-actions [data-action], #apex-plan-history-actions [data-action]")) {
+  for (const button of form.querySelectorAll("[data-action]")) {
     button.addEventListener("click", async () => {
       const key = button.dataset.action;
+      const target = key === "copy" ? copyStatus : fileStatus;
       if (["save", "export", "copy"].includes(key) && !form.reportValidity()) return;
       try {
         const message = await actions[key]();
-        if (message) tell(message);
-      } catch (error) { tell(error.message, true); }
+        if (message) tell(message, false, target);
+      } catch (error) { tell(error.message, true, target); }
     });
   }
 
@@ -331,7 +337,7 @@
   preset.addEventListener("change", () => {
     if (!preset.value) return;
     for (const [key, value] of Object.entries(presets[preset.value])) form.elements.namedItem(key).value = value;
-    tell(`已填入「${preset.selectedOptions[0].textContent}」`);
+    tell(`已填入「${preset.selectedOptions[0].textContent}」`, false, fileStatus);
     preset.value = "";
     render();
   });
@@ -347,9 +353,9 @@
       const plan = legacy ? readMxSnapshot(raw) : validate(raw);
       displayPlan(plan);
       refreshHistory(readHistory());
-      tell(legacy ? "已导入快照中可对应的设置，其余字段已跳过。" : "已导入方案");
+      tell(legacy ? "已导入快照中可对应的设置，其余字段已跳过。" : "已导入方案", false, fileStatus);
     } catch (error) {
-      if (version === importVersion) tell(error instanceof SyntaxError ? "无法解析 JSON 方案文件" : error.message, true);
+      if (version === importVersion) tell(error instanceof SyntaxError ? "无法解析 JSON 方案文件" : error.message, true, fileStatus);
     }
   }
 
@@ -377,155 +383,45 @@
     event.preventDefault();
     if (files.length !== 1 || !files[0].name.toLowerCase().endsWith(".json")) {
       importVersion += 1;
-      tell("请一次拖入一个 JSON 方案文件。", true);
+      tell("请一次拖入一个 JSON 方案文件。", true, fileStatus);
       return;
     }
     void importFile(files[0]);
   });
 
-  const steamButton = document.getElementById("apex-steam-read");
-  const steamDialog = document.getElementById("apex-steam-dialog");
-  const steamStatus = document.getElementById("apex-steam-status");
-  const steamControls = document.getElementById("apex-steam-controls");
-  const steamAccount = document.getElementById("apex-steam-account");
-  const steamLoad = document.getElementById("apex-steam-load");
-  const steamApply = document.getElementById("apex-steam-apply");
-  const configDialog = document.getElementById("apex-config-dialog");
-  const configDiff = document.getElementById("apex-config-diff");
-  const configConfirm = document.getElementById("apex-config-confirm");
+  const config = localConfig(form, "game", tell);
   const appliedFields = JSON.parse(form.dataset.appliedFields);
   for (const key of Object.keys(fields)) {
     if (!appliedFields.includes(key)) form.elements.namedItem(key).closest("label").firstChild.textContent += "（仅方案）";
   }
-  const launchInput = form.elements.namedItem("launch");
-  let pendingApply;
 
-  async function callLocal(scope, action, data = {}) {
-    const url = form.dataset.configUrl.replace(/scope\/action$/, `${scope}/${action}`);
-    const response = await fetch(url, {
-      method: "POST", body: new URLSearchParams({ token: form.dataset.token, ...data }),
-    });
-    const result = await response.json();
-    if (!response.ok || result.error) throw new Error(result.error || "操作失败，请重试");
-    return result;
-  }
-
-  function tellSteam(message, error = false) {
-    steamStatus.dataset.error = String(error);
-    steamStatus.textContent = message;
-  }
-
-  function localAction(id, work, feedback) {
+  function localAction(id, work) {
     const button = document.getElementById(id);
     button.addEventListener("click", async () => {
       button.disabled = true;
       try { await work(); }
-      catch (error) { feedback(error.message, true); }
+      catch (error) { tell(error.message, true); }
       finally { button.disabled = false; }
     });
   }
 
-  async function loadCurrentSettings() {
+  localAction("apex-config-read", async () => {
     const before = currentPlan();
-    const local = await callLocal("game", "read");
+    const local = await config.request("read");
     const plan = currentPlan();
     if (JSON.stringify(before) !== JSON.stringify(plan)) throw new Error("表单刚被修改，请重新读取当前设置");
     for (const key of appliedFields) delete plan.values[key];
     displayPlan(validate({ ...plan, values: { ...plan.values, ...local.values }, colors: local.colors }));
     tell("已读取当前游戏设置");
-  }
+  });
 
-  async function previewChanges(scope, requested, notify, account = "") {
-    const result = await callLocal(scope, "preview", { changes: JSON.stringify(requested), account });
-    if (!result.changes.length) return notify("配置已一致，没有需要应用的改动");
-    document.getElementById("apex-config-dialog-title").textContent = scope === "steam"
-      ? `应用到 Steam 账号「${result.accountName}」` : "应用到 Apex 游戏设置";
-    document.getElementById("apex-config-dialog-desc").textContent = scope === "steam"
-      ? "请先退出 Steam 和 Apex。Evo 会先备份原配置，再应用以下改动。"
-      : "请先退出 Apex。Evo 会先备份原配置，再应用以下改动。";
-    configDiff.replaceChildren();
-    for (const change of result.changes) {
-      const item = document.createElement("li");
-      const label = fields[change.key]?.label || (colors[change.key] ? `${colors[change.key].label}颜色` : "Apex 启动项");
-      const before = change.before === "" ? "空" : change.before ?? "未设置";
-      item.textContent = `${label}：${before} → ${change.after === "" ? "空" : change.after}`;
-      configDiff.append(item);
-    }
-    pendingApply = { scope, preview: result.preview, notify };
-    configConfirm.textContent = "确认应用";
-    configDialog.returnValue = "";
-    configDialog.showModal();
-  }
-
-  localAction("apex-config-read", loadCurrentSettings, tell);
   localAction("apex-config-apply", async () => {
     if (!form.reportValidity()) return;
     const plan = currentPlan();
     const requested = Object.fromEntries(Object.entries({ ...plan.values, ...plan.colors })
       .filter(([key]) => appliedFields.includes(key)));
     if (!Object.keys(requested).length) return tell("先填写可应用的游戏设置", true);
-    await previewChanges("game", requested, tell);
-  }, tell);
-  localAction("apex-steam-load", async () => {
-    const account = steamAccount.value;
-    const before = launchInput.value;
-    const result = await callLocal("steam", "read", { account });
-    if (account !== steamAccount.value) return;
-    if (before !== launchInput.value) throw new Error("启动项刚被修改，请重新读取");
-    launchInput.value = result.launch;
-    render();
-    tellSteam(result.launch ? "已读取该账号的 Apex 启动项" : "该账号没有设置 Apex 启动项");
-  }, tellSteam);
-  localAction("apex-steam-apply", () => previewChanges("steam", { launch: launchInput.value }, tellSteam, steamAccount.value), tellSteam);
-  function updateSteamActions() {
-    steamLoad.disabled = steamApply.disabled = !steamAccount.value;
-  }
-  steamAccount.addEventListener("change", updateSteamActions);
-  configDialog.addEventListener("close", async () => {
-    const operation = pendingApply;
-    pendingApply = undefined;
-    if (configDialog.returnValue !== "allow" || !operation) return;
-    try {
-      const result = await callLocal(operation.scope, "apply", { preview: operation.preview });
-      operation.notify(`已应用。原文件备份在 ${result.backup}`);
-    } catch (error) { operation.notify(error.message, true); }
-  });
-
-  steamButton.addEventListener("click", () => {
-    steamDialog.returnValue = "";
-    steamDialog.showModal();
-  });
-  steamDialog.addEventListener("close", async () => {
-    if (steamDialog.returnValue !== "allow") return;
-    steamButton.disabled = true;
-    tellSteam("正在读取 Steam 账号…");
-    steamAccount.replaceChildren(new Option("选择 Steam 账号", ""));
-    updateSteamActions();
-    steamControls.hidden = true;
-    try {
-      const result = await callLocal("steam", "read");
-      for (const entry of result.accounts) steamAccount.add(new Option(entry.name, entry.key));
-      steamControls.hidden = !result.accounts.length;
-      tellSteam(result.accounts.length ? `找到 ${result.accounts.length} 个本机 Steam 账号` : "没找到本机 Steam 账号");
-    } catch (error) {
-      tellSteam(error.message, true);
-    } finally {
-      steamButton.disabled = false;
-    }
-  });
-
-  document.getElementById("apex-plan-load-launch").addEventListener("click", () => {
-    const launchStatus = document.getElementById("apex-plan-launch-status");
-    try {
-      const state = JSON.parse(localStorage.getItem("evo-launch") || "{}");
-      if (typeof state?.command !== "string" || !state.command) {
-        launchStatus.textContent = "启动项里还没有可取的内容，打开启动项选好后再试。";
-        return;
-      }
-      form.elements.launch.value = boundedText(state.command, 2000);
-      launchStatus.textContent = "已填入当前启动项";
-      render();
-    } catch { launchStatus.textContent = "读取启动项失败，可以手动粘贴。"; }
+    await config.preview(requested, (key) => fields[key]?.label || `${colors[key].label}颜色`);
   });
   refreshHistory(readHistory());
   render();

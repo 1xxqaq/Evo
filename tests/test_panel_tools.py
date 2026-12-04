@@ -66,7 +66,8 @@ def checks():
     with patch.object(steam_nicknames, "read", return_value=["玩家 <测试>"]) as read:
         detail = client.get("/tools/apex-settings")
         out["Steam 昵称：打开页面、GET 接口或不带口令时都不读取"] = (
-            b'id="apex-steam-read"' in detail.data and client.get(url).status_code == 405
+            b'id="apex-steam-read"' not in detail.data and b'name="launch"' not in detail.data
+            and client.get(url).status_code == 405
             and client.post(url).status_code == 403 and not read.called)
         response = client.post(url, data={"token": panel_app.app.config["TOKEN"]})
         out["Steam 昵称：点击后只返回昵称，禁止缓存"] = (
@@ -85,6 +86,8 @@ def checks():
 
     page = client.get("/tools/launch-options")
     html = page.get_data(as_text=True)
+    out["Steam 启动项：账号选择、应用按钮及确认弹窗在启动项页"] = all(
+        f'id="{name}"' in html for name in ("apex-steam-read", "apex-steam-account", "apex-steam-apply", "apex-config-dialog"))
     words = text(html)
     side = re.search(r'<a href="/tools"[^>]*>', html)
     out["启动项页能打开，侧边栏的\"工具\"选中（当前一组）"] = (

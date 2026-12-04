@@ -2721,10 +2721,19 @@ button.watch-mate:focus-visible { outline: 2px solid var(--p3-bg); outline-offse
 .apex-tool-bar [hidden] { display: none; }
 .apex-tool-bar [data-action="import"].file-drag { outline: 2px solid var(--p3-bg); outline-offset: 2px; }
 .apex-tool-bar[hidden], .apex-config-diff:empty { display: none; }
-#apex-steam-account { max-width: min(280px, 65vw); text-overflow: ellipsis; }
+.lo-steam-tools { margin-top: 12px; }
+#apex-steam-controls { flex-basis: 100%; align-items: end; min-width: 0; }
+#apex-steam-controls label { flex: 1 1 150px; min-width: 0; max-width: 280px; }
+#apex-steam-account { text-overflow: ellipsis; }
+.lo-basket-head .apex-tool-bar { justify-content: flex-end; }
 .apex-config-diff { margin: 0; padding-inline-start: 24px; max-height: 40vh; overflow: auto; overflow-wrap: anywhere; }
 .apex-config-diff li + li { margin-top: 6px; }
 .apex-tool-columns { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; align-items: start; }
+.apex-settings-header { display: flex; flex-wrap: wrap; gap: 12px 20px; align-items: center; justify-content: space-between; }
+.apex-settings-status { margin: -8px 0 0; overflow-wrap: anywhere; }
+.apex-settings-status:empty { display: none; }
+.apex-settings-form { align-items: stretch; }
+.apex-settings-form .apex-tool-section { align-content: start; }
 .apex-tool-section { display: grid; gap: 14px; padding: 18px 20px; }
 .apex-tool-section h2, .apex-tool-section h3, .apex-tool-section p { margin: 0; }
 .apex-tool-section h2 { font-size: 16px; }
@@ -2745,7 +2754,7 @@ button.watch-mate:focus-visible { outline: 2px solid var(--p3-bg); outline-offse
 .apex-tool-swatch:nth-child(2) { background: #626b55; }
 .apex-tool-swatch:nth-child(3) { background: #dad0bb; }
 .apex-tool-swatch svg { width: 44px; height: 44px; }
-.apex-tool-full { grid-column: 1 / -1; }
+.apex-tool-status { overflow-wrap: anywhere; }
 .apex-tool-status[data-error="true"] { color: var(--bad); }
 .apex-launch-import { padding: 12px 16px; }
 .apex-launch-import summary { cursor: pointer; font-weight: 500; }

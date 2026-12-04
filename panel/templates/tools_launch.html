@@ -5,7 +5,7 @@
 {# 工具页的「启动项」（panel_tools.launch，2026-12-02 用户定的："像买菜一样，想要什么点什么，最后装在一个框里"）。
    左边按类别列出启动项（launch_options.GROUPS），点一下装进右边的框、再点一下拿出来；"选一个"的那几项（窗口模式、配音……）互相替换。
    要填数字的（锁帧、分辨率……）选上以后下面出现输入框，数字不对时不装进框、写明原因。
-   右边的框：拼好的一整行（按页面上的顺序）、"自己加"、复制、贴到哪儿。只生成文字，不替玩家改 Steam / EA App。
+   右边的框：拼好的一整行、"自己加"、复制、贴到哪儿。本机 Steam 读写在「Steam 启动项」中单独确认。
    选了什么记在这台电脑上（localStorage 的 evo-launch），下次打开还在；读不到就从空的开始。
    上面两栏「自己配」「抄作业」（2026-12-02 用户定的）：抄作业是别的玩家分享的方案（community.py、server/community），
    点「抄作业」复制好那一行、也换进「自己配」里（能撤销）；登录了能分享现在选的（只传清单里的项，「自己加」的不传）、点赞、点踩。
@@ -51,6 +51,19 @@
 
 <div class="lo-layout" id="lo-panel-mine" role="tabpanel" aria-labelledby="lo-tab-mine">
   <div class="lo-main">
+    <details class="card apex-launch-import" id="apex-steam-options"
+             data-config-url="{{ url_for('tools.local_config', scope='steam', action='action') }}" data-token="{{ token }}">
+      <summary>Steam 启动项</summary>
+      <div class="apex-tool-bar lo-steam-tools">
+        <button class="btn" id="apex-steam-read" type="button" aria-haspopup="dialog" aria-controls="apex-steam-dialog">读取 Steam 账号</button>
+        <div id="apex-steam-controls" class="apex-tool-bar" hidden>
+          <label class="apex-tool-field">Steam 账号<select id="apex-steam-account"></select></label>
+          <button class="btn" type="button" id="apex-steam-load" disabled>读取启动项</button>
+          <button class="btn" type="button" id="apex-steam-apply" disabled>应用到 Steam</button>
+        </div>
+        <p class="apex-tool-status" id="apex-steam-status" role="status"></p>
+      </div>
+    </details>
     <details class="card apex-launch-import">
       <summary>导入已有启动项</summary>
       <form id="lo-import-form">
@@ -59,7 +72,8 @@
         </label>
         <div class="apex-tool-bar">
           <button class="btn btn-primary" type="submit">导入并替换当前选择</button>
-          <button class="btn" type="button" id="lo-import-undo" hidden>撤销导入</button>
+          <button class="btn" type="button" id="lo-import-json">读取方案 JSON</button>
+          <input type="file" id="lo-import-file" accept=".json,application/json" hidden>
           <p class="apex-tool-status" id="lo-import-status" role="status"></p>
         </div>
       </form>
@@ -84,7 +98,10 @@
   <aside class="card lo-basket" aria-labelledby="lo-basket-title">
     <div class="lo-basket-head">
       <h2 class="lo-basket-title" id="lo-basket-title">已选 <span class="num" id="lo-count">0</span> 项</h2>
-      <button type="button" class="btn lo-clear" id="lo-clear" disabled>清空</button>
+      <div class="apex-tool-bar">
+        <button class="btn lo-clear" type="button" id="lo-import-undo" hidden>撤销导入</button>
+        <button type="button" class="btn lo-clear" id="lo-clear" disabled>清空</button>
+      </div>
     </div>
     <div class="lo-cmd" id="lo-cmd" data-empty="true" aria-label="拼好的启动项">还是空的：点左边的启动项，会一项一项装进这里</div>
     <p class="lo-warn" id="lo-warn" role="status"></p>
@@ -112,7 +129,6 @@
         {% endfor %}
       </ol>
       <p class="lo-where-note muted">原来已经写了启动项的，可以整行换掉，也可以把新的接在后面。</p>
-      <a class="text-link" href="{{ url_for('tools.apex_settings') }}#apex-steam-title">在游戏设置方案中应用到 Steam</a>
     </div>
   </aside>
 </div>
@@ -195,6 +211,18 @@
 </dialog>
 
 <p class="lo-credit">启动项清单参考了 <a class="source-link" href="{{ credit.url }}" target="_blank" rel="noopener noreferrer">{{ credit.name }} ↗</a> 整理的版本，感谢</p>
+
+<dialog class="dialog" id="apex-steam-dialog" aria-labelledby="apex-steam-dialog-title" aria-describedby="apex-steam-dialog-desc">
+  <form method="dialog">
+    <h2 id="apex-steam-dialog-title">允许 Evo 读取本机 Steam 账号列表吗？</h2>
+    <p class="dialog-desc" id="apex-steam-dialog-desc">Evo 会列出本机 Steam 昵称供你选择。昵称不会保存或上传。</p>
+    <div class="dialog-actions">
+      <button class="btn" type="submit" value="cancel" autofocus>取消</button>
+      <button class="btn btn-primary" type="submit" value="allow">允许读取</button>
+    </div>
+  </form>
+</dialog>
+{% include '_apex_config_dialog.html' %}
 {% endblock %}
 
 {% block scripts %}
@@ -371,7 +399,7 @@
       var state = stateNow();
       state.on = [];
       if (matches.some(function (part) { return !part.match || counts[part.key] > 1; })) {
-        state.extra = oneLine;
+        state.extra = line;
         return state;
       }
       state.extra = "";
@@ -382,19 +410,26 @@
       return state;
     }
 
-    importForm.addEventListener("submit", function (event) {
-      event.preventDefault();
-      var line = importInput.value.trim();
-      var next = line && parseLaunch(line);
-      importStatus.dataset.error = String(!next);
-      if (!next) {
-        importStatus.textContent = "请粘贴完整的一行启动项，检查引号有没有闭合。";
-        return;
-      }
+    function importLaunch(text) {
+      var line = text.trim();
+      if (line.length > 2000 || /[\r\n]/.test(line)) throw new Error("启动项须为一行文字，最多 2000 字符");
+      var next = parseLaunch(line);
+      if (!next) throw new Error("请检查启动项的引号有没有闭合");
       preImport = stateNow();
       applyState(next); save();
       undoButton.hidden = false;
-      importStatus.textContent = next.extra ? "含自定义或冲突参数，整行已保存在「自己加」。" : "已导入 " + next.on.length + " 项。";
+      return next.extra ? "含自定义或冲突参数，整行已放到「自己加」。" : "已导入 " + next.on.length + " 项。";
+    }
+    importForm.addEventListener("submit", function (event) {
+      event.preventDefault();
+      try {
+        if (!importInput.value.trim()) throw new Error("请粘贴要导入的启动项");
+        importStatus.textContent = importLaunch(importInput.value);
+        importStatus.dataset.error = "false";
+      } catch (error) {
+        importStatus.textContent = error.message;
+        importStatus.dataset.error = "true";
+      }
     });
     undoButton.addEventListener("click", function () {
       if (!preImport) return;
@@ -423,6 +458,8 @@
       state: stateNow,
       apply: function (state) { applyState(state); save(); },
       has: function (id) { return items.some(function (it) { return it.dataset.id === id; }); },
+      import: importLaunch,
+      valid: function () { return !warn.textContent; },
     };
   })();
 </script>
@@ -730,4 +767,5 @@
     if (location.hash === "#copy") show("copy");
   })();
 </script>
+<script type="module" src="{{ url_for('static', filename='tools_launch_files.js') }}"></script>
 {% endblock %}
