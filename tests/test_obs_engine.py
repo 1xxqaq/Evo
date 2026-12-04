@@ -210,6 +210,13 @@ def unit_checks(tmp):
         and items[1]["visible"] is False and "SysTrayEnabled=false" in user and "FirstRun=true" in user and "AdapterIdx" not in user
         and not (conf / "plugin_config" / "obs-websocket").exists())
 
+    plan120 = obs_engine.make_plan(rules, recorder.Options(size="1080p", fps=120, quality="standard", audio=False),
+                                   "obs_nvenc_h264_tex", {"mode": "monitor", "spec": None, "size": (1920, 1080), "monitor_id": "M"}, tmp / "rec")
+    obs_engine.write_config(fake, plan120)
+    ini120 = (conf / "basic" / "profiles" / "Evo" / "basic.ini").read_text(encoding="utf-8")
+    out["120 帧选项：内置 OBS 写出 FPSType=1 和 FPSInt=120，码率按 120 帧算"] = (
+        "FPSType=1" in ini120 and "FPSInt=120" in ini120 and plan120["bitrate"] == plan["bitrate"] * 2)
+
     env = obs_engine.launch_env("evo-obs-test", {"PATH": "x", "HTTPS_PROXY": "http://corp:8080", "EVO_OBS_PIPE": "old"})
     out[f"启动 OBS 的环境变量：代理换成不通的（内置 OBS 不联网），玩家自己的代理不带进去，带着这次的管道名"] = (
         env["https_proxy"] == env["http_proxy"] == env["all_proxy"] == obs_engine.NO_NETWORK_PROXY

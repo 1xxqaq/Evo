@@ -701,6 +701,14 @@ def settings_checks(client, token, base):
             and app_settings.get("recording_fps") == 30 and app_settings.get("recording_quality") == "small"
             and '<option value="720p" selected>' in box and '<option value="30" selected>' in box
             and '<option value="small" selected>省空间 · 0.8 Mbps</option>' in box)
+        box, said = note(client, "/settings/recording/quality",
+                         {"size": "1080p", "fps": "120", "quality": "standard", "codec": "h264"}, token)
+        out[f"帧数支持 120 帧：可保存并在页面选中，码率按 120 帧算（1080p 标准 11.2 Mbps，{said}）"] = (
+            said.startswith("status:保存了") and app_settings.get("recording_fps") == 120
+            and '<option value="120" selected>120 帧</option>' in box
+            and '<option value="standard" selected>标准（推荐）· 11.2 Mbps</option>' in box
+            and "1080p|120|standard|h264" in table)
+        box, said = note(client, "/settings/recording/quality", good, token)
         box, said = note(client, "/settings/recording/quality", {**good, "quality": "custom", "kbps": "50000"}, token)
         out[f"选自定义、50000 kbps：存下（{said}），码率那一行露出来、选着 50000，估算按 50000 kbps 算"] = (
             said.startswith("status:保存了") and app_settings.get("recording_quality") == "custom"
