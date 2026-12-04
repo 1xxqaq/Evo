@@ -431,6 +431,15 @@ def security_checks():
         abort(403)
     if request.headers.get("Sec-Fetch-Site") == "cross-site":
         abort(403)
+    # 一键启动会从本机拉起程序：普通表单也能提交，但只认从本面板页面发出的请求。
+    # 带 Origin 时连端口一起核对；没有 Origin 的老浏览器靠同源的 Sec-Fetch-Site 兜底。
+    if request.method == "POST" and request.endpoint in ("launch_run", "launch_config"):
+        origin = request.headers.get("Origin")
+        if origin is not None:
+            if origin not in (f"http://{request.host}", f"https://{request.host}"):
+                abort(403)
+        elif request.headers.get("Sec-Fetch-Site") != "same-origin":
+            abort(403)
     # 修改、删除必须带上口令（防止别的网页偷偷替你提交）
     if request.method == "POST" and not secrets.compare_digest(
         str(request.form.get("token") or "").encode(), app.config["TOKEN"].encode()

@@ -118,25 +118,47 @@ def main():
             'id="quick-launch"' in home and "一键启动" in home and "只开加速器" in home
             and "直接启动游戏" in home and "雷神加速器" in home and "Apex Legends（Steam）" in home)
 
-        no_tok = client.post("/launch/run", data={"action": "both"}, headers={"X-Evo-Fetch": "1"})
+        no_tok = client.post("/launch/run", data={"action": "both"},
+                             headers={"X-Evo-Fetch": "1", "Origin": "http://localhost"})
+        # 一键启动允许原生表单提交，但要认得出是从本面板页面发的：
+        # 跨站来源、不透明来源、端口不对、没有 Origin 又不是同源，都不许拉起本机程序
+        launched.clear()
+        my_origin = "http://" + client.application.config["SERVER_NAME"] if client.application.config.get("SERVER_NAME") else "http://localhost"
+        cross_run = client.post("/launch/run", data={"token": token, "action": "game"},
+                                headers={"Origin": "https://example.com"})
+        cross_config = client.post("/launch/config", data={"token": token, "game": "custom", "game_path": str(custom_game),
+                                                          "accelerator": "none", "delay": "5"},
+                                  headers={"Origin": "http://127.0.0.1:5000"})
+        null_origin = client.post("/launch/run", data={"token": token, "action": "game"},
+                                  headers={"Origin": "null"})
+        bad_port = client.post("/launch/run", data={"token": token, "action": "game"},
+                               headers={"Origin": "http://localhost:9999"})
+        no_origin = client.post("/launch/run", data={"token": token, "action": "game"})
         bad_delay = client.post("/launch/config", data={"token": token, "game": "steam", "accelerator": "uu", "delay": "99"},
-                                headers={"X-Evo-Fetch": "1"})
+                                headers={"X-Evo-Fetch": "1", "Origin": my_origin})
         bad_path = client.post("/launch/config",
                                data={"token": token, "game": "custom", "game_path": str(bad_file), "accelerator": "none", "delay": "5"},
-                               headers={"X-Evo-Fetch": "1"})
+                               headers={"X-Evo-Fetch": "1", "Origin": my_origin})
         saved = client.post("/launch/config",
                             data={"token": token, "game": "custom", "game_path": str(custom_game),
                                   "accelerator": "custom", "accelerator_path": str(custom_acc), "delay": "8"},
-                            headers={"X-Evo-Fetch": "1"})
+                            headers={"X-Evo-Fetch": "1", "Origin": my_origin})
         status = client.get("/launch/status?refresh=1").get_json() or {}
-        launched.clear()
-        run_r = client.post("/launch/run", data={"token": token, "action": "game"}, headers={"X-Evo-Fetch": "1"})
-        out["接口校验：无口令 403、延迟越界/非 exe 路径 400、保存自定义路径后生效并可启动"] = (
-            no_tok.status_code == 403 and bad_delay.status_code == 400 and bad_path.status_code == 400
+        launched.clear()  # 前面跨站请求被拦下后，只清一次，再验正常启动
+        # 无脚本的原生表单：同源的 Sec-Fetch-Site 就是它的来源凭据
+        native = client.post("/launch/run", data={"token": token, "action": "game"},
+                             headers={"Sec-Fetch-Site": "same-origin"}, follow_redirects=False)
+        run_r = client.post("/launch/run", data={"token": token, "action": "game"},
+                            headers={"X-Evo-Fetch": "1", "Origin": my_origin})
+        out["接口校验：无口令 403、跨站/不透明/端口不符/来源不明 403、原生同源表单可用、延迟越界/非 exe 路径 400、保存自定义路径后生效并可启动"] = (
+            no_tok.status_code == 403 and cross_run.status_code == 403 and cross_config.status_code == 403
+            and null_origin.status_code == 403 and bad_port.status_code == 403 and no_origin.status_code == 403
+            and bad_delay.status_code == 400 and bad_path.status_code == 400
             and saved.status_code == 200 and (saved.get_json() or {}).get("ok") is True
             and status.get("ok") is True and status["state"]["selected_game"]["target"] == str(custom_game)
             and status["state"]["selected_acc"]["path"] == str(custom_acc) and status["state"]["config"]["delay"] == 8
-            and run_r.status_code == 200 and launched == [("exe", str(custom_game))])
+            and native.status_code in (200, 302) and run_r.status_code == 200
+            and launched == [("exe", str(custom_game)), ("exe", str(custom_game))])
     finally:
         game_launch.SCAN_OVERRIDE = real_scan
         game_launch.LAUNCH_OVERRIDE = real_launch
