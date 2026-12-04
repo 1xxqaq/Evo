@@ -2,7 +2,8 @@
 // 用 Node 自带的 SQLite 当 D1（建表用 schema.sql）、假的限速、假的 Cloudflare 缓存、假的账户服务器：
 // 认人、白名单（认不得的项、选一个的组、数字范围、自己加的不收）、方案名（长度、词表、先审后发）、署名（昵称不能公开时不让署名、后台藏昵称）、
 // 每人最多几份、重复、列表（最热 / 最新、缓存）、赞踩（一人一票、改、取消、不能投自己的、踩多了自动藏、后台放出来）、
-// 删自己的、拉黑、注销时全删（能重复调、别人的票数跟着改）、后台的分页和数。
+// 删自己的、拉黑、注销时全删（能重复调、别人的票数跟着改）、后台的分页和数；
+// 「非官方」网友启动项（格式、正式清单里有的、重复、先审后发、赞踩、踩多自动藏、转正、藏、拉黑、每人几条、删、迁移、注销）。
 
 import { readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
@@ -250,8 +251,114 @@ const del = await call(`/v1/presets/${sb2.json.preset.id}`, { method: "DELETE", 
 check(del.status === 200 && !DB.one("SELECT id FROM presets WHERE id = ?", sb2.json.preset.id), "删自己的");
 check((await call(`/v1/presets/${sb2.json.preset.id}`, { method: "DELETE", token: bob.token })).status === 404, "删过了再删：404");
 
+// ---------- 非官方：网友启动项 ----------
+const submit = (token, body) => call("/v1/tips", { method: "POST", token, body });
+const voteTip = (token, id, value) => call(`/v1/tips/${id}/vote`, { method: "POST", token, body: { value } });
+const tips = async () => { cache.clear(); return (await call("/v1/tips")).json.tips; };
+
+check(c.cleanArgs("  -threads   12 ") === "-threads 12" && c.cleanArgs("+cl_fovScale 1.6325") === "+cl_fovScale 1.6325",
+  "启动项：多余的空格合并");
+check(c.cleanArgs("threads 12") === null && c.cleanArgs("-") === null && c.cleanArgs("-threads 12;") === null
+  && c.cleanArgs("+exec \"a b\"") === null && c.cleanArgs("-线程 12") === null && c.cleanArgs(12) === null,
+  "启动项：不以 + - 开头、带标点和中文的不收");
+check(c.isOfficial("+fps_max 240") && c.isOfficial("-NOVID") && c.isOfficial("-w 2560 -h 1600") && !c.isOfficial("-threads 12")
+  && !c.isOfficial("+fps_max 240 -novid"), "正式清单里有的：认得出来（要填数字的数字随便填、大小写不管）");
+check((await call("/v1/tips")).json.tips.length === 0, "列表：还没有");
+check((await submit(null, { args: "-threads 12", effect: "多线程" })).status === 401, "没登录不能投稿");
+check((await submit(alice.token, { args: "threads 12", effect: "多线程" })).json.error === "args_bad", "启动项格式不对：args_bad");
+check((await submit(alice.token, { args: "-" + "a".repeat(c.ARGS_MAX), effect: "很长" })).json.error === "args_long",
+  `启动项超过 ${c.ARGS_MAX} 个字：args_long`);
+check((await submit(alice.token, { args: "-threads 12", effect: "多" })).json.error === "effect_short", "效果说明太短：effect_short");
+check((await submit(alice.token, { args: "-threads 12", effect: "多".repeat(c.EFFECT_MAX + 1) })).json.error === "effect_long",
+  `效果说明超过 ${c.EFFECT_MAX} 个字：effect_long`);
+const dirtyTip = await submit(alice.token, { args: "-threads 12", effect: "加群 12345678 领配置" });
+check(dirtyTip.status === 422 && dirtyTip.json.error === "blocked" && dirtyTip.json.reason === "contact", "效果说明过不了词表：422");
+check((await submit(alice.token, { args: "+exec cheat.com", effect: "试试" })).json.reason === "link", "启动项里带网址：不收");
+check((await submit(alice.token, { args: "+fps_max 999", effect: "锁帧" })).json.error === "official", "正式清单里有的：official");
+
+const t1 = await submit(alice.token, { args: "-threads  12", effect: "多线程优化（16 核 CPU 推荐 12~16）" });
+check(t1.status === 200 && t1.json.tip.args === "-threads 12" && t1.json.tip.review === "pending" && !("account_id" in t1.json.tip),
+  "投稿：先审后发（pending）");
+const tip1 = t1.json.tip;
+check(DB.one("SELECT evo_version, account_id FROM tips WHERE id = ?", tip1.id).account_id === alice.id, "记下是谁投的（不公开）");
+check((await tips()).length === 0, "没审过的：不在列表里");
+check((await voteTip(bob.token, tip1.id, 1)).status === 404, "没审过的：不能投票");
+check((await submit(bob.token, { args: "-THREADS 12", effect: "多线程" })).json.error === "duplicate", "和别人投过的一样（大小写不管）：duplicate");
+const myTips = (await call("/v1/my", { token: alice.token })).json;
+check(myTips.tips.length === 1 && myTips.tips[0].review === "pending" && myTips.limits.tips_per_account === c.TIPS_PER_ACCOUNT
+  && myTips.limits.args_max === c.ARGS_MAX && myTips.limits.effect_max === c.EFFECT_MAX, "我的：看得到自己投的在审核中、上限");
+
+check((await c.adminTipCounts(env)).pending === 1, "后台：待审 1 条");
+await c.setTipReview(env, tip1.id, "approved");
+let tl = await tips();
+check(tl.length === 1 && tl[0].effect === "多线程优化（16 核 CPU 推荐 12~16）" && tl[0].review === "approved"
+  && !JSON.stringify(tl).includes(alice.id) && !JSON.stringify(tl).includes("爱丽丝"), "通过了：公开，没有作者");
+check((await call("/v1/tips")).headers.get("Cache-Control") === `public, max-age=${c.CACHE_SECONDS}`, `列表缓存 ${c.CACHE_SECONDS} 秒`);
+
+const tv = await voteTip(bob.token, tip1.id, 1);
+check(tv.status === 200 && tv.json.up === 1 && tv.json.down === 0, "赞：+1");
+check((await voteTip(bob.token, tip1.id, -1)).json.down === 1 && (await voteTip(bob.token, tip1.id, 0)).json.down === 0, "改成踩、取消");
+check((await voteTip(alice.token, tip1.id, 1)).json.error === "own", "不能投自己投的");
+check((await voteTip(null, tip1.id, 1)).status === 401, "没登录不能投");
+await voteTip(bob.token, tip1.id, 1);
+check((await call("/v1/my", { token: bob.token })).json.tip_votes[tip1.id] === 1, "我的：记着我给哪条投过什么");
+
+const t2 = await submit(bob.token, { args: "-preload", effect: "预加载资源，减少卡顿" });
+await c.setTipReview(env, t2.json.tip.id, "approved");
+const tipVoters = Array.from({ length: c.HIDE_MARGIN }, (_, i) => ACCOUNT.add(`tv${i}@example.com`, `投票${i}`));
+for (const v of tipVoters) await voteTip(v.token, t2.json.tip.id, -1);
+check(!(await tips()).some((t) => t.id === t2.json.tip.id), `踩比赞多 ${c.HIDE_MARGIN} 个：自动藏起来`);
+check((await call("/v1/my", { token: bob.token })).json.tips[0].state === "buried", "投稿的人看得到踩太多藏了");
+check((await c.adminTipCounts(env)).buried === 1 && (await c.adminTipList(env, "buried"))[0].id === t2.json.tip.id, "后台：踩太多藏的");
+await c.setTipShown(env, t2.json.tip.id, true);
+check((await tips()).some((t) => t.id === t2.json.tip.id), "后台放出来：踩多也照样显示");
+
+await c.setTipReview(env, tip1.id, "promoted");
+tl = await tips();
+check(tl.find((t) => t.id === tip1.id)?.review === "promoted", "转正了：照样在列表里，写着 promoted");
+check((await voteTip(carol.token, tip1.id, 1)).json.error === "promoted", "转正了：不再投票");
+await c.setTipHidden(env, tip1.id, true);
+check(!(await tips()).some((t) => t.id === tip1.id) && (await call("/v1/my", { token: alice.token })).json.tips[0].state === "hidden",
+  "后台藏起来：列表里没有，投稿的人看得到被藏了");
+await c.setTipHidden(env, tip1.id, false);
+
+const t3 = await submit(carol.token, { args: "-maxthreads 6", effect: "防止 CPU 满载卡屏" });
+await c.setTipReview(env, t3.json.tip.id, "rejected");
+check(!(await tips()).some((t) => t.id === t3.json.tip.id), "没通过：不公开");
+check((await submit(alice.token, { args: "-maxthreads 6", effect: "再投一次" })).status === 200, "别人投过、没通过的：可以再投");
+await c.setBanned(env, alice.id, true);
+check(!(await tips()).some((t) => t.id === tip1.id) && (await submit(alice.token, { args: "+m_rawinput 1", effect: "鼠标" })).json.error === "banned",
+  "拉黑：他投的不显示，也不能再投");
+await c.setBanned(env, alice.id, false);
+const aliceHas = DB.one("SELECT COUNT(*) AS n FROM tips WHERE account_id = ?", alice.id).n;
+for (let i = aliceHas; i < c.TIPS_PER_ACCOUNT; i += 1) await submit(alice.token, { args: `-a${i}`, effect: `第 ${i} 条` });
+check(DB.one("SELECT COUNT(*) AS n FROM tips WHERE account_id = ?", alice.id).n === c.TIPS_PER_ACCOUNT, `投满 ${c.TIPS_PER_ACCOUNT} 条都收`);
+const tooMany = await submit(alice.token, { args: "-a_more", effect: "多一条" });
+check(tooMany.status === 409 && tooMany.json.error === "too_many" && tooMany.json.max === c.TIPS_PER_ACCOUNT,
+  `每人最多投 ${c.TIPS_PER_ACCOUNT} 条`);
+check((await call(`/v1/tips/${tip1.id}`, { method: "DELETE", token: bob.token })).json.error === "not_yours", "不能删别人投的");
+const t4 = await submit(bob.token, { args: "-b1", effect: "删掉试试" });
+check((await call(`/v1/tips/${t4.json.tip.id}`, { method: "DELETE", token: bob.token })).status === 200
+  && !DB.one("SELECT id FROM tips WHERE id = ?", t4.json.tip.id), "删自己投的");
+const ac = await c.adminTipCounts(env);
+check(ac.all === c.TIPS_PER_ACCOUNT + 2 && ac.promoted === 1 && ac.rejected === 1 && ac.pending === c.TIPS_PER_ACCOUNT - 1
+  && ac.approved === 1, "后台：各分页的数对得上");
+check((await c.adminTipList(env, "pending")).every((t) => t.account_id && t.review === "pending"), "后台：待审的列得出是谁投的");
+
+// 迁移：线上的库执行 migrate_tips.sql（能重复执行）
+const fresh = new FakeD1();
+fresh.db.exec(readFileSync(new URL("./migrate_tips.sql", import.meta.url), "utf-8"));
+fresh.db.exec(readFileSync(new URL("./migrate_tips.sql", import.meta.url), "utf-8"));
+const seeded = (await c.listTips({ DB: fresh })).tips;
+check(seeded.length === 4 && seeded.every((t) => t.review === "approved" && !c.isOfficial(t.args))
+  && seeded.some((t) => t.args === "+m_rawinput 1"), "迁移：放进 #94 的 4 条（执行两次也只有 4 条），都不是正式清单里的");
+
 // ---------- 注销 ----------
 await voteOn(bob.token, p1.id, 1);
+const tipUpBefore = DB.one("SELECT up FROM tips WHERE id = ?", tip1.id).up;
+const bobTip = await submit(bob.token, { args: "-bob", effect: "注销会删" });
+await c.setTipReview(env, bobTip.json.tip.id, "approved");
+await voteTip(carol.token, bobTip.json.tip.id, 1);
 const before = DB.one("SELECT up FROM presets WHERE id = ?", p1.id).up;
 const gone = await c.deleteAccount(env, bob.id);
 check(gone.ok && gone.presets === 1 && !DB.one("SELECT id FROM presets WHERE account_id = ?", bob.id)
@@ -259,6 +366,9 @@ check(gone.ok && gone.presets === 1 && !DB.one("SELECT id FROM presets WHERE acc
   "注销：他分享的、投的、作者那一行都删了");
 check(DB.one("SELECT up FROM presets WHERE id = ?", p1.id).up === before - 1, "注销：他投过的那几份重新数了");
 check(!DB.one("SELECT 1 AS x FROM votes WHERE preset_id = ?", p2.id), "注销：别人给他那几份的赞踩也删了");
+check(gone.tips === 2 && !DB.one("SELECT id FROM tips WHERE account_id = ?", bob.id) && !DB.one("SELECT 1 AS x FROM tip_votes WHERE account_id = ?", bob.id)
+  && !DB.one("SELECT 1 AS x FROM tip_votes WHERE tip_id = ?", bobTip.json.tip.id), "注销：他投稿的网友启动项、投的票、别人给它们的票都删了");
+check(DB.one("SELECT up FROM tips WHERE id = ?", tip1.id).up === tipUpBefore - 1, "注销：他投过票的网友启动项重新数了");
 const again = await c.deleteAccount(env, bob.id);
 check(again.ok && again.presets === 0, "注销能重复调，一份都没有也算成功");
 let threw = false;

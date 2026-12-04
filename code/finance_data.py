@@ -129,7 +129,7 @@ def _download():
     request = urllib.request.Request(URL, headers={"User-Agent": f"Evo/{storage.APP_VERSION}",
                                                    "Cache-Control": "no-cache"})
     try:
-        with urllib.request.urlopen(request, timeout=TIMEOUT) as response:
+        with net_route.urlopen(request, timeout=TIMEOUT) as response:
             raw = response.read(MAX_SIZE + 1)
     except urllib.error.HTTPError as e:
         if e.code == 404:

@@ -5,12 +5,12 @@
    - 「反馈」「设置」在导航最下面（同一个 nav，「反馈」靠 margin-top: auto 推下去，「设置」跟在它下面；反馈是 2026-11-30 加的）
    - 账户块（2026-12-01）：一直都在，点了弹出账户菜单（切换看哪个游戏账号、账户设置）；收起时只剩头像
    看直播页（esports_watch.html）把 base.html 的 top 块换成空的，整个侧边栏都没有 #}
+{% from "_promo.html" import side_promo with context %}
 {% set nav_icons = {
   'overview': '<rect x="3.5" y="3.5" width="7" height="7" rx="1.5"></rect><rect x="13.5" y="3.5" width="7" height="7" rx="1.5"></rect><rect x="3.5" y="13.5" width="7" height="7" rx="1.5"></rect><rect x="13.5" y="13.5" width="7" height="7" rx="1.5"></rect>',
   'matches': '<path d="M9 6h11"></path><path d="M9 12h11"></path><path d="M9 18h11"></path><path d="M4.5 6h.01"></path><path d="M4.5 12h.01"></path><path d="M4.5 18h.01"></path>',
   'recordings.page': '<rect x="3" y="6" width="13" height="12" rx="2"></rect><path d="M16 10.5 21 7.5v9l-5-3"></path>',
   'stats': '<path d="M4 20h16"></path><path d="M7.5 16v-4"></path><path d="M12 16V6"></path><path d="M16.5 16V9.5"></path>',
-  'seasons.page': '<rect x="3.5" y="5" width="17" height="15.5" rx="2"></rect><path d="M3.5 10h17"></path><path d="M8 3v4"></path><path d="M16 3v4"></path>',
   'esports.page': '<path d="M7.5 4h9v5.5a4.5 4.5 0 0 1 -9 0Z"></path><path d="M7.5 6H4.5v1a3.5 3.5 0 0 0 3.3 3.5"></path><path d="M16.5 6h3v1a3.5 3.5 0 0 1 -3.3 3.5"></path><path d="M12 14v3.5"></path><path d="M8 20.5h8"></path><path d="M9.5 17.5h5v3h-5Z"></path>',
   'tools.page': '<rect x="3" y="7.5" width="18" height="12.5" rx="2"></rect><path d="M8.5 7.5V5.5A1.5 1.5 0 0 1 10 4h4a1.5 1.5 0 0 1 1.5 1.5v2"></path><path d="M3 12.5h18"></path><path d="M10.5 12.5v2h3v-2"></path>',
   'feedback.page': '<path d="M20 15.5a2 2 0 0 1 -2 2H8.5L4 21V6a2 2 0 0 1 2 -2h12a2 2 0 0 1 2 2Z"></path><path d="M8.5 9h7"></path><path d="M8.5 12.5h4.5"></path>',
@@ -159,10 +159,12 @@
   <nav class="nav" aria-label="主导航">
     {% for endpoint, label in nav %}
     {# 选中那一项的底色是单独的一块（nav-pill，左边的红色竖条也在它上面）：从别的页面切过来时，它从上一页的那一项滑过来（下面的脚本量出距离，见 style.css 的"动效"）。
-       电竞页的子页（训练赛积分，2026-12-01）、工具页里的各个工具（启动项，2026-12-02）也算在"电竞""工具"上：选中、但读屏念的是"当前一组"，不是"当前页" #}
+       电竞页的子页（训练赛积分，2026-12-01）、工具页里的各个工具（启动项，2026-12-02）、数据页的「赛季」标签（2026-12-03 从侧边栏并进去的）
+       也算在"电竞""工具""数据"上：选中、但读屏念的是"当前一组"，不是"当前页" #}
     {% set exact = request.endpoint == endpoint %}
     {% set here = exact or (endpoint == 'esports.page' and request.endpoint == 'esports.scrims')
-                        or (endpoint == 'tools.page' and request.blueprint == 'tools') %}
+                        or (endpoint == 'tools.page' and request.blueprint == 'tools')
+                        or (endpoint == 'stats' and request.blueprint == 'seasons') %}
     <a href="{{ url_for(endpoint) }}" class="{{ 'active' if here }}{{ ' nav-end' if endpoint == 'feedback.page' }}" data-tip="{{ label }}"{{ (' aria-current="page"' if exact else ' aria-current="true"' if here else '')|safe }}>
       {%- if here %}<span class="nav-pill{{ ' slide' if switch.shift }}" data-shift="{{ switch.shift }}"></span>{% endif -%}
       <svg class="nav-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">{{ nav_icons[endpoint]|safe }}</svg>
@@ -183,8 +185,10 @@
   </script>
   <div class="side-foot">
     {% include "_pool.html" %}
-    {% include "_season_countdown.html" %}
+    {# 赛季倒计时 2026-12-03 挪到总览页（_season_countdown.html），给赞助位腾地方 #}
     {% include "_usage.html" %}
+    {# 赞助位（2026-12-03 用户定的：「Evo 占用」下面；清单空着时不画，promo_data.py） #}
+    {{ side_promo() }}
     {{ theme_button('side-theme-bottom') }}
     <button type="button" class="side-btn side-toggle" id="side-toggle" aria-controls="side">
       <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11.5 17 6.5 12 11.5 7"></path><path d="M17.5 17 12.5 12 17.5 7"></path></svg>

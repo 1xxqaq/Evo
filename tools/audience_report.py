@@ -7,6 +7,7 @@ Evo 跟日活一起发来的电脑、设置和使用情况，见 code/telemetry.
 - 电脑：显卡、CPU 排行，内存档位、刷新率，笔记本占比
 - 习惯：开局的时段（按小时），游戏语言、时区
 - 来源："你是从哪儿知道 Evo 的"各选项的占比
+- 赞助位（2026-12-03）：每一条的展示、点击、点击率、关掉（两个位置分开）
 每一项写上样本人数（有这一项数据的编号数）。电脑、设置、来源每个编号只算一次（这段时间里最近的那天）；
 时长、次数是这段时间里所有人加起来的。
 
@@ -155,6 +156,19 @@ def main():
     # ---------- 来源 ----------
     out, n = counted(sources, "source", SOURCES)
     table(f"从哪儿知道 Evo 的（{n} 人答了；跳过的不算）", ("来源", "人数", "占比"), out)
+
+    # ---------- 赞助位（2026-12-03，code/promo_data.py）：每一条的展示、点击、关掉，给赞助商看的数 ----------
+    try:  # promo 列 2026-12-03 才加（本机 wrangler dev 的老数据库可能还没有），单独查、查不到不影响上面的
+        (promos,) = query([
+            "SELECT a.key AS name, " + ", ".join(f"SUM(json_extract(a.value, '$[{i}]')) AS c{i}" for i in range(5))
+            + f", COUNT(DISTINCT d.id) AS people {each('promo', 'a')} GROUP BY a.key ORDER BY a.key"], args.local)
+    except SystemExit:
+        print("\n== 赞助位\n  读不到（这个数据库的 daily 表没有 promo 这一列：ALTER TABLE daily ADD COLUMN promo TEXT）")
+    else:
+        table("赞助位：每一条的展示和点击（只算开了匿名统计的玩家；展示 = 打开页面时看得见，侧边栏收起时不算）",
+              ("编号", "侧边栏展示", "点击", "点击率", "总览页展示", "点击", "点击率", "关掉", "人数"),
+              [(r["name"], r["c0"], r["c1"], pct(r["c1"], r["c0"]), r["c2"], r["c3"], pct(r["c3"], r["c2"]), r["c4"], r["people"])
+               for r in promos])
 
 
 if __name__ == "__main__":

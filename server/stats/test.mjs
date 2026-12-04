@@ -273,6 +273,13 @@ check(Object.entries(aspects).every(([a, code]) => (a === "32:9" ? code === 400 
   check(status === 200 && got.daily === 1 && got.rejected === 6 && !row("2026-12-02")?.gpu
         && env2.DB.rows("SELECT 1 FROM pings WHERE id = ? AND day = '2026-12-02'", id).length === 1,
         `格式不对的 profile、每一天各自不存，日活和对的那天照收（${JSON.stringify(got)}）`);
+  [status, got] = await post({ ping: { ...ping, day: "2026-11-21" }, daily: [
+    { day: "2026-11-20", pages: { overview: [60, 1] }, promo: { acc_2612: [40, 2, 12, 1, 1] } },
+    { day: "2026-11-24", promo: { "Bad-Id": [1, 0, 0, 0, 0] } }, { day: "2026-11-23", promo: { acc: [1, 0, 0] } },
+    { day: "2026-11-22", promo: { acc: [-1, 0, 0, 0, 0] } }] });
+  check(status === 200 && got.daily === 1 && got.rejected === 3 && JSON.parse(row("2026-11-20").promo).acc_2612[0] === 40
+        && JSON.parse(row("2026-11-20").promo).acc_2612[4] === 1 && row("2026-11-30").promo === null,
+        `赞助位的计数（promo，2026-12-03）：写进那天的 promo 列；编号、个数、负数不对的那天不存（${JSON.stringify(got)}）`);
   [status, got] = await post({ daily: Array.from({ length: 32 }, (_, i) => ({ day: `2026-10-${String(i % 28 + 1).padStart(2, "0")}` })) });
   check(status === 400, "一次超过 31 天：整份格式不对（400）");
   [status] = await post({ profile: prof });
@@ -282,6 +289,26 @@ check(Object.entries(aspects).every(([a, code]) => (a === "32:9" ? code === 400 
   await worker.fetch(new Request("https://stats.test/v1/delete", { method: "POST", headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ id }) }), env2, {});
   check(!env2.DB.rows("SELECT 1 FROM daily WHERE id = ?", id).length, "/v1/delete 也删掉 daily 里这个编号的");
+}
+
+// ---------- /v1/report、/v1/delete 按 IP 限速（REPORT_LIMITER，2026-12-04 安全修复）：IPv6 按 /64 算 ----------
+{
+  const counts = new Map();
+  const limiter = { async limit({ key }) { counts.set(key, (counts.get(key) ?? 0) + 1); return { success: counts.get(key) <= 30 }; } };
+  const env3 = { DB: new FakeD1(), REPORT_LIMITER: limiter };
+  const hit = (path, ip, id = "c".repeat(32)) => worker.fetch(new Request(`https://stats.test${path}`, {
+    method: "POST", headers: { "Content-Type": "application/json", "CF-Connecting-IP": ip },
+    body: JSON.stringify({ id, version: "0.8.1", matches: [] }) }), env3, {});
+  const statuses = [];
+  for (let i = 1; i <= 30; i += 1) {
+    statuses.push((await hit("/v1/report", `2408:8207:1:2::${i.toString(16)}`, i.toString(16).padStart(32, "0"))).status);
+  }
+  const over = await hit("/v1/report", "2408:8207:1:2:ffff::1");
+  check(statuses.every((s) => s === 200) && over.status === 429 && (await over.json()).error === "too many",
+        "同一段 IPv6（/64）换着地址、换着编号发：一分钟第 31 次 429（换编号绕不过去）");
+  check((await hit("/v1/delete", "2408:8207:1:2::99")).status === 429, "/v1/delete 也算在里面");
+  check((await hit("/v1/report", "2408:8207:1:3::1")).status === 200 && (await hit("/v1/report", "36.112.3.4")).status === 200,
+        "另一段 /64、别的 IPv4：不受影响");
 }
 
 console.log(failed ? `\n${failed} 项不通过` : "\n全部通过");

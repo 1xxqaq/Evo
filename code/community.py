@@ -7,8 +7,11 @@
 - 什么时候联网：只在玩家打开启动项页的「抄作业」、在那里点了分享 / 赞 / 踩 / 删的时候（面板进程，panel_tools.py）。
   托盘、记录程序不联网。**不走国内备用线路**（同反馈版）
 - 公开的列表在内存里存 CACHE_SECONDS 秒（反复切换不重下）；分享、删以后马上作废
+- 「非官方」：网友启动项（2026-12-04 用户定的）：正式清单里没有、没核实过的启动项，网友投稿（启动项 + 效果说明），先审后发，
+  大家点赞点踩，踩多了自动藏，开发者在后台手动转正。看不用登录，投稿、赞踩要登录；不署名。
+  打开启动项页时读一次列表（tips），之后同上缓存
 
-自己试：python code/community.py → 打印线上最热的方案（EVO_COMMUNITY_URL 可以换成本机的测试服务器）
+自己试：python code/community.py → 打印线上最热的方案和网友启动项（EVO_COMMUNITY_URL 可以换成本机的测试服务器）
 """
 
 import json
@@ -29,7 +32,30 @@ CACHE_SECONDS = 30
 MAX_REPLY = 2 * 1024 * 1024
 NAME_MAX = 12        # 同服务器（community.js 的 NAME_MAX、MAX_PER_ACCOUNT）
 PER_ACCOUNT = 5
+TIPS_PER_ACCOUNT = 20  # 网友启动项：同服务器的 TIPS_PER_ACCOUNT（用户 12-04 定的）、ARGS_MAX、EFFECT_MAX、EFFECT_MIN
+ARGS_MAX = 60
+EFFECT_MAX = 40
+EFFECT_MIN = 2
 SORTS = ("hot", "new")
+TIP_ERRORS = {  # 网友启动项那几个接口：和方案不一样的说法
+    "args_bad": "启动项只能有英文字母、数字和 + - _ . =，要以 + 或 - 开头",
+    "args_long": f"启动项最多 {ARGS_MAX} 个字",
+    "effect_short": f"写一句效果说明（至少 {EFFECT_MIN} 个字）",
+    "effect_long": f"效果说明最多 {EFFECT_MAX} 个字",
+    "official": "这一项正式清单里已经有了，在上面点选就行",
+    "duplicate": "已经有人投过这一条了",
+    "too_many": f"每人最多投稿 {TIPS_PER_ACCOUNT} 条，先删掉一条旧的",
+    "banned": "你暂时不能投稿",
+    "own": "不能给自己投的启动项投票",
+    "promoted": "这一条已经转正了，不用再投票",
+    "not_found": "这一条已经没有了（可能刚被删了或藏起来了）",
+    "not_yours": "只能删自己投的",
+}
+TIP_BLOCKED = {
+    "words": "里面有不允许的词，改一改再投",
+    "link": "不能带网址",
+    "contact": "不要写 QQ 号、手机号这类联系方式，很长的一串数字也会被当成联系方式",
+}
 ERRORS = {
     "bad_items": "方案里有服务器不认识的启动项（Evo 可能太旧了，更新一下再试）",
     "name_long": f"方案名最多 {NAME_MAX} 个字",
@@ -72,17 +98,21 @@ def name_blocked_text(reason):
     return NAME_BLOCKED.get(reason, "你的昵称不能公开") + "：去账户页改个昵称，或者选匿名"
 
 
-def _explain(reply, status):
+def _explain(reply, status, tip=False):
     code = reply.get("error")
     if code == "blocked":
+        if tip:
+            return TIP_BLOCKED.get(reply.get("reason"), "里面有不允许的内容"), code
         return BLOCKED.get(reply.get("reason"), "方案名里有不允许的内容"), code
     if code == "name_not_allowed":
         return name_blocked_text(reply.get("reason")), code
-    return ERRORS.get(code) or f"服务器拒绝了（{code or status}）", code
+    if tip and code == "too_many":  # 上限以服务器回的为准（服务器改了上限，老版本 Evo 也说对）
+        return f"每人最多投稿 {reply.get('max') or TIPS_PER_ACCOUNT} 条，先删掉一条旧的", code
+    return (tip and TIP_ERRORS.get(code)) or ERRORS.get(code) or f"服务器拒绝了（{code or status}）", code
 
 
-def _call(method, path, body=None, signed=False):
-    """发一个请求，返回服务器回的 JSON；没成功抛 CommunityError。signed：带上 Evo 账户的登录钥匙。"""
+def _call(method, path, body=None, signed=False, tip=False):
+    """发一个请求，返回服务器回的 JSON；没成功抛 CommunityError。signed：带上 Evo 账户的登录钥匙；tip：网友启动项的接口（出错的说法不同）。"""
     head = {"Accept": "application/json", "User-Agent": f"Evo/{storage.APP_VERSION}", "X-Evo-Version": storage.APP_VERSION}
     data = None
     if body is not None:
@@ -91,18 +121,18 @@ def _call(method, path, body=None, signed=False):
     if signed:
         key = account.token()
         if key is None:
-            raise CommunityError("登录 Evo 账户以后才能分享、点赞、点踩", code="signed_out")
+            raise CommunityError("登录 Evo 账户以后才能" + ("投稿、点赞、点踩" if tip else "分享、点赞、点踩"), code="signed_out")
         head["Authorization"] = f"Bearer {key}"
     request = urllib.request.Request(URL + path, data=data, method=method, headers=head)
     try:
-        with urllib.request.urlopen(request, timeout=TIMEOUT) as response:
+        with net_route.urlopen(request, timeout=TIMEOUT) as response:
             reply = json.loads(response.read(MAX_REPLY).decode("utf-8"))
     except urllib.error.HTTPError as e:
         try:
             reply = json.loads(e.read(MAX_REPLY).decode("utf-8"))
         except (OSError, ValueError):
             reply = {}
-        text, code = _explain(reply if isinstance(reply, dict) else {}, e.code)
+        text, code = _explain(reply if isinstance(reply, dict) else {}, e.code, tip)
         raise CommunityError(text, code=code) from e
     except OSError as e:
         raise CommunityError(f"连不上 {HOST}（{net_route.describe(e)}）", offline=True) from e
@@ -127,9 +157,10 @@ def presets(sort="hot", force=False, now=None):
 
 
 def mine():
-    """我分享的、我投过的、我的昵称能不能公开：{"account", "presets", "votes", "limits"}。要登录。"""
+    """我分享的、我投过的、我的昵称能不能公开，我投稿的网友启动项、给哪几条投过：
+    {"account", "presets", "votes", "tips", "tip_votes", "limits"}。要登录。"""
     reply = _call("GET", "/v1/my", signed=True)
-    return {k: reply.get(k) for k in ("account", "presets", "votes", "limits")}
+    return {k: reply.get(k) for k in ("account", "presets", "votes", "tips", "tip_votes", "limits")}
 
 
 def share(name, signed, items):
@@ -150,6 +181,41 @@ def vote(preset_id, value):
     return {k: reply.get(k) for k in ("up", "down", "value")}
 
 
+# ---------- 非官方：网友启动项 ----------
+
+def tips(force=False, now=None):
+    """公开的网友启动项（通过的、转正的）：[{"id", "args", "effect", "up", "down", "created", "review"}]。CACHE_SECONDS 秒内不重下。"""
+    now = time.time() if now is None else now
+    hit = _cache.get("tips")
+    if hit and not force and now - hit[0] < CACHE_SECONDS:
+        return hit[1]
+    items = _call("GET", "/v1/tips", tip=True).get("tips")
+    items = items if isinstance(items, list) else []
+    _cache["tips"] = (now, items)
+    return items
+
+
+def submit_tip(args, effect):
+    """投稿一条（先审后发）。返回服务器回的那一条（review 是 pending）。"""
+    reply = _call("POST", "/v1/tips", {"args": args, "effect": effect}, signed=True, tip=True)
+    _cache.pop("tips", None)
+    return reply.get("tip")
+
+
+def delete_tip(tip_id):
+    _call("DELETE", f"/v1/tips/{int(tip_id)}", signed=True, tip=True)
+    _cache.pop("tips", None)
+
+
+def vote_tip(tip_id, value):
+    """赞 1、踩 -1、取消 0。返回 {"up", "down", "value"}。"""
+    reply = _call("POST", f"/v1/tips/{int(tip_id)}/vote", {"value": int(value)}, signed=True, tip=True)
+    return {k: reply.get(k) for k in ("up", "down", "value")}
+
+
 if __name__ == "__main__":
     for p in presets():
         print(f"#{p.get('id')} {p.get('title')}  赞 {p.get('up')} 踩 {p.get('down')}  {p.get('command')}")
+    print("网友启动项：")
+    for t in tips():
+        print(f"#{t.get('id')} {t.get('args')}  {t.get('effect')}  赞 {t.get('up')} 踩 {t.get('down')}  {t.get('review')}")

@@ -101,6 +101,24 @@ def unit_checks(tmp):
         and obs_engine.pick_encoder(rules, "av1", found) == ("h264", "obs_nvenc_h264_tex")
         and obs_engine.pick_encoder(rules, "av1", ["obs_nvenc_av1_tex", "obs_nvenc_h264_tex"]) == ("av1", "obs_nvenc_av1_tex")
         and obs_engine.pick_encoder(rules, "h264", ["obs_x264", "ffmpeg_svt_av1"])[1] is None)
+    amd_only = ["h264_texture_amf", "h265_texture_amf", "obs_x264"]  # 反馈版 #102：N 卡驱动太旧，OBS 只列出核显的 AMF
+    out["挑编码器跟着 OBS 用的显卡（#102）：OBS 在 N 卡上时不用核显的 AMD、Intel 编码器；OBS 在 A 卡 / Intel 上照用；"
+        "N 卡编码器哪种都用；不知道 OBS 用哪块时照旧"] = (
+        obs_engine.pick_encoder(rules, "h264", amd_only, "nvenc") == ("h264", None)
+        and obs_engine.pick_encoder(rules, "av1", amd_only, "nvenc") == ("av1", None)
+        and obs_engine.pick_encoder(rules, "h264", ["obs_qsv11_v2"], "nvenc")[1] is None
+        and obs_engine.pick_encoder(rules, "h264", amd_only, "amf") == ("h264", "h264_texture_amf")
+        and obs_engine.pick_encoder(rules, "h264", ["obs_qsv11_v2", "h264_texture_amf"], "qsv") == ("h264", "obs_qsv11_v2")
+        and obs_engine.pick_encoder(rules, "h264", found, "amf") == ("h264", "obs_nvenc_h264_tex")
+        and obs_engine.pick_encoder(rules, "h264", found, "nvenc") == ("h264", "obs_nvenc_h264_tex")
+        and obs_engine.pick_encoder(rules, "h264", amd_only, None) == ("h264", "h264_texture_amf")
+        and obs_engine.skipped_encoders(amd_only, "nvenc") == ["h264_texture_amf", "h265_texture_amf"]
+        and obs_engine.skipped_encoders(amd_only, "amf") == [] and obs_engine.skipped_encoders(amd_only, None) == [])
+    old_amd = {"encoders": amd_only, "driver": "570.0", "started": True, "nvenc": "outdated_driver", "retry": False}
+    old_amd_text = obs_engine.no_encoder_text(old_amd, "nvenc")
+    out[f"#102 那种（N 卡驱动太旧、只有核显 AMF、OBS 在 N 卡上）录不了的原因：说驱动要 570，也说没用核显的 AMF（{old_amd_text}）"] = (
+        old_amd_text.startswith("NVIDIA 显卡驱动太旧，内置 OBS 要 570.0 以上") and "没用 h264_texture_amf, h265_texture_amf" in old_amd_text
+        and "没用" not in obs_engine.no_encoder_text(old_amd, None))
     nv = obs_engine.encoder_settings(rules, "obs_nvenc_h264_tex", 5600)
     amd = obs_engine.encoder_settings(rules, "h264_texture_amf", 5600)
     intel = obs_engine.encoder_settings(rules, "obs_qsv11_v2", 5600)
@@ -171,6 +189,12 @@ def unit_checks(tmp):
     out["用哪块显卡（#4、#10）：找接着游戏那块显示器的显卡，写进 user.ini 的 [Video] AdapterIdx；找不到不写（让 OBS 自己定）"] = (
         obs_engine.adapter_for(333, found) == (1, "N 卡") and obs_engine.adapter_for(999, found) == (None, None)
         and obs_engine.adapter_for(None, found) == (None, None) and "[Video]\nAdapterIdx=2" in with_gpu)
+    found = [(0, "AMD 610M", [111], 0x1002), (1, "RTX 4070", [222], 0x10DE), (2, "Arc", [333], 0x8086),
+             (3, "Microsoft Basic Render Driver", [], 0x1414)]
+    out["显卡的厂家（#102）：DXGI 的厂家编号换成这家的编码器 N 卡 nvenc / AMD amf / Intel qsv，认不出、找不到是 None"] = (
+        obs_engine.gpu_for(222, found) == (1, "RTX 4070", "nvenc") and obs_engine.gpu_for(111, found)[2] == "amf"
+        and obs_engine.gpu_for(333, found)[2] == "qsv" and obs_engine.gpu_for(999, found) == (None, None, None)
+        and obs_engine.gpu_for(None, found) == (None, None, None) and obs_engine.adapter_for(222, found) == (1, "RTX 4070"))
     obs_engine.write_config(fake, plan)
     conf = obs_engine.config_dir(fake)
     ini = (conf / "basic" / "profiles" / "Evo" / "basic.ini").read_text(encoding="utf-8")
@@ -262,6 +286,7 @@ def probe_checks(tmp):
     确定的结果（探到了、驱动太旧）记住，不再启动 OBS。用假的 launch：每启动一次写一份 OBS 日志。"""
     out = {}
     real = (obs_engine.launch, obs_engine.quit_obs, obs_engine.write_config)
+    real_gpu_for = obs_engine.gpu_for
     launched = []
 
     def run(name, texts, calls, fresh=False):
@@ -318,6 +343,12 @@ def probe_checks(tmp):
             and obs_engine.unsure({"encoders": ["obs_x264"], "started": True, "nvenc": "test_crashed"})
             and not obs_engine.unsure({"encoders": ["obs_x264"], "started": True, "nvenc": "no_devices"})
             and not obs_engine.unsure({"encoders": ["obs_x264"], "started": True, "nvenc": "outdated_driver"}))
+        out["结果靠不住的判断（#102 以后）：N 卡检测超时、只探到核显的 AMF 也算靠不住（OBS 在 N 卡上时核显的不用）；"
+            "驱动太旧、只有 AMF 是确定的；A 卡电脑（没有 N 卡）只有 AMF 不算"] = (
+            obs_engine.unsure({"encoders": ["h264_texture_amf", "obs_x264"], "started": True, "nvenc": "unknown"})
+            and not obs_engine.unsure({"encoders": ["h264_texture_amf"], "started": True, "nvenc": "outdated_driver"})
+            and not obs_engine.unsure({"encoders": ["h264_texture_amf"], "started": True, "nvenc": "no_devices"})
+            and not obs_engine.unsure({"encoders": ["h264_texture_amf"], "started": True, "nvenc": None}))
 
         rec_dir = tmp / "probe_start_rec"
         run("start", [TIMEOUT_LOG], 0)  # 只为装好假的 launch（写到 probe_start 的日志文件夹）
@@ -330,8 +361,31 @@ def probe_checks(tmp):
             why = str(e)
         out[f"开录时探到的只有 x264（N 卡检测超时）：录不了，原因里写着 N 卡插件超时、下一局再探（{why}）"] = (
             "N 卡插件：unknown" in why and "下一局开局时再探一次" in why)
+
+        amd_log = OLD_DRIVER_LOG.replace("\t- obs_x264 (x264)", "\t- h264_texture_amf (AMD HW H.264 (AVC))\n"
+                                         "20:10:47.879: \t- h265_texture_amf (AMD HW H.265 (HEVC))\n20:10:47.879: \t- obs_x264 (x264)")
+        why = {}
+        for gpu in ("nvenc", "amf"):
+            run(f"start_102_{gpu}", [amd_log], 0)
+            obs_engine.gpu_for = lambda monitor, found=None, gpu=gpu: (0, "显卡", gpu)
+            rec = obs_engine.EmbeddedRecording("ffmpeg.exe", match_recording.options_from({}), tmp / f"rec_102_{gpu}",
+                                               log=lambda s: None, obs_dir=tmp / f"probe_start_102_{gpu}")
+            rec._check_device = lambda opts: (_ for _ in ()).throw(  # 挑好编码器后的下一步：到这里就停，不启动 OBS
+                recorder.RecordingUnavailable("到这里就算挑好了编码器"))
+            try:
+                rec.start()
+                why[gpu] = "没报错"
+            except recorder.RecordingUnavailable as e:
+                why[gpu] = str(e)
+            finally:
+                obs_engine.gpu_for = real_gpu_for
+        out[f"开录（#102）：N 卡驱动太旧、只有核显 AMF，OBS 在 N 卡上 → 录不了，说驱动要 570、没用 AMF（{why['nvenc']}）；"
+            f"OBS 就在 A 卡上 → 用 AMF 往下录（{why['amf']}）"] = (
+            "驱动太旧，内置 OBS 要 570.0 以上" in why["nvenc"] and "没用 h264_texture_amf" in why["nvenc"]
+            and why["amf"] == "到这里就算挑好了编码器")
     finally:
         obs_engine.launch, obs_engine.quit_obs, obs_engine.write_config = real
+        obs_engine.gpu_for = real_gpu_for
     return out
 
 

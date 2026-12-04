@@ -1,7 +1,8 @@
 // 反馈版（feedback.js）的测试：node server/stats/test_feedback.mjs（不用 wrangler、不联网）。
 // 用 Node 自带的 SQLite 当 D1（建表用 feedback.sql）、假的 R2 存储桶、假的限速绑定、假的 Cloudflare 缓存，经 worker.js 走一遍：
 // 发帖（整理文字、长度、敏感词 / 网址 / 联系方式、重复点、一台电脑一天几条、同一个 IP 一分钟几次、附日志）、列表（公开哪些项、
-// 缓存和清缓存、没解决的和解决了的各取多少）、顶和取消、举报到 3 人藏起来（后台点过"没问题"的不藏）、删自己的、格式不对的请求。
+// 缓存和清缓存、没解决的和解决了的各取多少）、顶和取消、举报（只记下来、不自动藏，2026-12-04 改的；顶和举报按 IP 限速，
+// IPv6 按 /64 算）、删自己的、格式不对的请求。
 
 import { readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
@@ -229,13 +230,25 @@ await rep(11, 2);
 check(db.rows("SELECT reports, hidden FROM feedback WHERE id = 2")[0].reports === 2, "同一台电脑举报两次算一次");
 check((await list()).some((p) => p.n === 2), "2 个人举报：还在");
 await rep(12, 2);
-check(db.rows("SELECT hidden FROM feedback WHERE id = 2")[0].hidden === 1, "3 个人举报：藏起来");
-check(!(await list()).some((p) => p.n === 2), "藏起来的不在列表里");
+check(db.rows("SELECT hidden, reports FROM feedback WHERE id = 2")[0].hidden === 0 && (await list()).some((p) => p.n === 2),
+      "3 个人举报：不自动藏（2026-12-04 改的），还在列表里");
+for (let who = 100; who < 150; who += 1) await rep(who, 2);  // 一个人编 50 个反馈编号举报
+check(db.rows("SELECT hidden, reports FROM feedback WHERE id = 2")[0].hidden === 0 && db.rows("SELECT reports FROM feedback WHERE id = 2")[0].reports === 53,
+      "换 50 个编号举报：照样不藏，举报数照记（后台「被举报的」里等人看）");
+db.run("UPDATE feedback SET hidden = 1 WHERE id = 2");  // 后台藏起来了
+cache.store.clear();  // 后台改的不清这边的缓存，这里直接清掉
+check(!(await list()).some((p) => p.n === 2), "后台藏起来的不在列表里");
 [status] = await vote(13, 2);
 check(status === 404, "藏起来的不能顶");
 db.run("UPDATE feedback SET kept = 1 WHERE id = 3");
 for (const who of [20, 21, 22, 23]) await rep(who, 3);
 check(db.rows("SELECT hidden, reports FROM feedback WHERE id = 3")[0].hidden === 0, "后台点过\"没问题\"的：4 个人举报也不藏");
+voteLimiter.reset();
+const v6 = [];  // 顶和举报按 IP 限速：同一段 IPv6（/64）里换地址也算同一个 IP
+for (let i = 1; i <= 31; i += 1) v6.push((await call("/v1/feedback/report", { id: dev(300 + i), post: 3 }, { ip: `2408:8207:1:2::${i.toString(16)}` }))[0]);
+check(v6.slice(0, 30).every((s) => s === 200) && v6[30] === 429, "同一段 IPv6 换着地址举报：第 31 次 429");
+check((await call("/v1/feedback/report", { id: dev(400), post: 3 }, { ip: "2408:8207:1:3::1" }))[0] === 200, "另一段 /64：不受影响");
+voteLimiter.reset();
 [status, reply] = await rep(10, 999);
 check(status === 404 && reply.error === "gone", "举报不存在的：gone");
 

@@ -32,6 +32,8 @@ GROUPS = (
         {"id": "showpos", "label": "显示速度和位置", "args": "+cl_showpos 1", "note": "左上角显示移动速度、位置和视角"},
         {"id": "input_thread", "label": "画面不占输入的核心", "args": "-no_render_on_input_thread",
          "note": "官方给的：6 核以上的 CPU 可能更顺，核心少的可能反而更卡"},
+        {"id": "reflex", "label": "N 卡低延迟（Reflex）", "args": "+gfx_nvnUseLowLatency 1",
+         "note": "打开 NVIDIA Reflex 低延迟，只对 N 卡有用；和游戏设置里打开 NVIDIA Reflex 一样"},
     )},
     {"id": "display", "title": "画面和窗口", "sets": (
         {"id": "window", "title": "窗口模式", "options": (
@@ -39,9 +41,13 @@ GROUPS = (
             {"id": "windowed", "label": "窗口", "args": "-window", "note": "用带边框的窗口启动"},
             {"id": "borderless", "label": "无边框窗口", "args": "-window -noborder", "note": "用不带边框的窗口启动"},
         )},
+        {"id": "fov", "title": "视野（FOV）", "note": "游戏设置里最多调到 110，这两个都比它大：看得更宽，远处的东西显得更小", "options": (
+            {"id": "fov_120", "label": "视野约 120", "args": "+cl_fovScale 1.7", "note": "相当于设置里调到约 120"},
+            {"id": "fov_116", "label": "视野约 116", "args": "+cl_fovScale 1.6325", "note": "相当于设置里调到约 116"},
+        )},
     ), "items": (
         {"id": "res", "label": "分辨率", "args": "-w {w} -h {h}",
-         "note": "游戏画面用这个分辨率；4:3 拉伸常见 1440×1080、1920×1440、2560×1920",
+         "note": "游戏画面用这个分辨率；4:3 拉伸常见 1440×1080、1920×1440、2560×1920，16:10 常见 1920×1200、2560×1600",
          "fields": ({"key": "w", "label": "宽", "unit": "", "default": 1920, "min": 640, "max": 7680},
                     {"key": "h", "label": "高", "unit": "", "default": 1080, "min": 480, "max": 4320})},
         {"id": "letterbox", "label": "去黑边", "args": "+mat_letterbox_aspect_goal 0 +mat_letterbox_aspect_threshold 0",

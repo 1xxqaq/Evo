@@ -306,116 +306,6 @@
     setTimeout(update, 1000);
     setInterval(update, 2000);
   })();
-
-  // 侧边栏下面的「赛季倒计时」（_season_countdown.html）：点了在侧边栏右边展开详情浮层（再点、点外面、Esc 收起）；
-  // 纯本地时钟每秒更新（不联网），Split 1 到点自动切到 Split 2，过了结束时刻写"已结束"
-  (function () {
-    var box = document.getElementById("season-cd-top");
-    if (!box) return;
-    var btn = document.getElementById("season-cd-open"), panel = document.getElementById("season-cd-panel");
-    function setOpen(open) {
-      panel.hidden = !open;
-      btn.setAttribute("aria-expanded", open ? "true" : "false");
-    }
-    btn.addEventListener("click", function () { setOpen(panel.hidden); });
-    document.addEventListener("click", function (e) { if (!panel.hidden && !box.contains(e.target)) setOpen(false); });
-    document.addEventListener("keydown", function (e) {
-      if (e.key === "Escape" && !panel.hidden) { setOpen(false); btn.focus(); }
-    });
-
-    function pad(n) { return (n < 10 ? "0" : "") + n; }
-    function leftText(sec) {
-      var s = Math.floor(sec);
-      if (s <= 0) return "已结束";
-      if (s >= 86400) return Math.floor(s / 86400) + " 天 " + Math.floor((s % 86400) / 3600) + " 小时";
-      return pad(Math.floor(s / 3600)) + ":" + pad(Math.floor((s % 3600) / 60)) + ":" + pad(s % 60);
-    }
-    function shortText(sec) {
-      var s = Math.floor(sec);
-      if (s <= 0) return "已结束";
-      if (s >= 86400) return Math.floor(s / 86400) + "天 " + Math.floor((s % 86400) / 3600) + "时";
-      return pad(Math.floor(s / 3600)) + ":" + pad(Math.floor((s % 3600) / 60));
-    }
-    function tinyText(sec) {
-      var s = Math.floor(sec);
-      if (s <= 0) return "结束";
-      if (s >= 86400) return Math.floor(s / 86400) + "天";
-      if (s >= 3600) return Math.floor(s / 3600) + "时";
-      return "<1时";
-    }
-    function atText(ts, now) {
-      var d = new Date(ts * 1000);
-      var md = pad(d.getMonth() + 1) + "-" + pad(d.getDate()) + " " + pad(d.getHours()) + ":" + pad(d.getMinutes());
-      return d.getFullYear() === now.getFullYear() ? md : d.getFullYear() + "-" + md;
-    }
-    function tick() {
-      var now = new Date(), nowSec = now.getTime() / 1000;
-      panel.querySelectorAll(".season-cd-slot").forEach(function (slot) {
-        var key = slot.dataset.key;
-        var mini = btn.querySelector('[data-cd-mini="' + key + '"]');
-        var start = Number(slot.dataset.start), end = Number(slot.dataset.end);
-        var est = slot.dataset.estimated === "1";
-        if (end <= nowSec && slot.dataset.nextEnd) {
-          start = Number(slot.dataset.nextStart);
-          end = Number(slot.dataset.nextEnd);
-          est = slot.dataset.nextEstimated === "1";
-          slot.dataset.start = String(start);
-          slot.dataset.end = String(end);
-          slot.dataset.estimated = est ? "1" : "0";
-          delete slot.dataset.nextStart;
-          delete slot.dataset.nextEnd;
-          var name = slot.querySelector("[data-cd-name]");
-          if (name) name.textContent = "排位 · Split 2";
-          if (mini) {
-            var sn = mini.querySelector("[data-cd-short-name]");
-            if (sn) sn.textContent = "Split 2";
-          }
-          var barEl = slot.querySelector("[data-cd-bar]");
-          if (barEl) barEl.setAttribute("aria-label", "排位 · Split 2进度");
-          var badge = slot.querySelector("[data-cd-badge]");
-          if (badge) {
-            badge.textContent = est ? "预计" : "第 2 赛段";
-            badge.className = "season-cd-badge " + (est ? "is-warn" : "is-info");
-          }
-        }
-        var left = end - nowSec, ended = left <= 0, urgent = !ended && left <= 3 * 86400;
-        var span = end - start;
-        var pct = span <= 0 ? 100 : Math.round(Math.max(0, Math.min(1, (nowSec - start) / span)) * 100);
-        slot.classList.toggle("is-ended", ended);
-        slot.classList.toggle("is-urgent", urgent);
-        var prefix = slot.querySelector(".season-cd-prefix");
-        if (prefix) prefix.hidden = ended;
-        var leftEl = slot.querySelector("[data-cd-left]");
-        if (leftEl) leftEl.textContent = leftText(left);
-        var fill = slot.querySelector("[data-cd-fill]");
-        if (fill) fill.style.width = pct + "%";
-        var bar = slot.querySelector("[data-cd-bar]");
-        if (bar) bar.setAttribute("aria-valuenow", String(pct));
-        var pctEl = slot.querySelector("[data-cd-pct]");
-        if (pctEl) pctEl.textContent = pct + "%";
-        var atEl = slot.querySelector("[data-cd-at]");
-        if (atEl) atEl.textContent = (est && !ended ? "预计 " : "") + atText(end, now) + (ended ? " 已结束" : " 结束");
-        if (ended) {
-          var badgeEl = slot.querySelector("[data-cd-badge]");
-          if (badgeEl) { badgeEl.textContent = "已结束"; badgeEl.className = "season-cd-badge is-muted"; badgeEl.removeAttribute("title"); }
-          var noteEl = slot.querySelector("[data-cd-note]");
-          if (noteEl) noteEl.remove();
-        }
-        if (mini) {
-          mini.classList.toggle("is-ended", ended);
-          mini.classList.toggle("is-urgent", urgent);
-          var sv = mini.querySelector("[data-cd-short]");
-          if (sv) sv.textContent = shortText(left);
-          var tv = mini.querySelector("[data-cd-tiny]");
-          if (tv) tv.textContent = tinyText(left);
-          var mf = mini.querySelector("[data-cd-mini-fill]");
-          if (mf) mf.style.width = pct + "%";
-        }
-      });
-    }
-    tick();
-    setInterval(tick, 1000);
-  })();
 </script>
 {% if partner %}
 {# 派圈助手的小程序码：总览页"关注我"那一栏、设置页鸣谢卡片里的"派圈助手"按钮（data-partner-open）打开。
@@ -593,11 +483,10 @@
     function clearAutoCollapse() { clearTimeout(autoTimer); autoTimer = null; }
     function armAutoCollapse() {
       clearAutoCollapse();
-      var seasonOpen = document.getElementById("season-cd-open"), poolOpen = document.getElementById("pool-open");
+      var poolOpen = document.getElementById("pool-open");
       if (!autoSeconds || collapsed() || document.hidden || side.matches(":hover") ||
           (keyboardFocus && side.contains(document.activeElement)) ||
           document.getElementById("usage-open").getAttribute("aria-expanded") === "true" ||
-          (seasonOpen && seasonOpen.getAttribute("aria-expanded") === "true") ||
           (poolOpen && poolOpen.getAttribute("aria-expanded") === "true")) return;
       autoTimer = setTimeout(function () { hideTip(); setCollapsed(true); }, autoSeconds * 1000);
     }
@@ -610,8 +499,6 @@
     side.addEventListener("focusout", function () { setTimeout(armAutoCollapse, 0); });
     document.addEventListener("visibilitychange", armAutoCollapse);
     new MutationObserver(armAutoCollapse).observe(document.getElementById("usage-open"), { attributes: true, attributeFilter: ["aria-expanded"] });
-    var seasonBtn = document.getElementById("season-cd-open");
-    if (seasonBtn) new MutationObserver(armAutoCollapse).observe(seasonBtn, { attributes: true, attributeFilter: ["aria-expanded"] });
     var poolBtn = document.getElementById("pool-open");  // 「帮 Evo 变得更准」的浮层开着时也不自动收起（_pool.html）
     if (poolBtn) new MutationObserver(armAutoCollapse).observe(poolBtn, { attributes: true, attributeFilter: ["aria-expanded"] });
     armAutoCollapse();
@@ -679,17 +566,27 @@
     });
   });
 
-  // 一键更新正在下载 / 解压：每半秒问一次进度，更新进度条；阶段变了（下载好了、失败了）就重新打开这一页
+  // 一键更新正在下载 / 解压（或已下载好但因 Apex 运行暂时不能装）：定时问进度；阶段、版本或拦住状态变了就重新打开这一页
   (function () {
     var box = document.querySelector("[data-update-poll]");
     if (!box) return;
     var phase = box.dataset.updatePoll;
     var version = box.dataset.updateVersion;  // 点了立即更新后可能改下更新的版本：版本变了也重新打开页面
+    var blocked = box.dataset.updateBlocked === "1";
+    var interval = phase === "ready" ? 2000 : 500;
+    var timer = 0, busy = false;
+    function schedule(ms) { clearTimeout(timer); timer = setTimeout(tick, ms); }
     function tick() {
+      if (busy) return;
+      busy = true;
       fetch("{{ url_for('update_progress') }}", { cache: "no-store" })
         .then(function (r) { return r.json(); })
         .then(function (s) {
-          if (s.phase !== phase || s.version !== version) { location.reload(); return; }
+          busy = false;
+          if (s.phase !== phase || s.version !== version || (phase === "ready" && Boolean(s.blocked) !== blocked)) {
+            location.reload();
+            return;
+          }
           if (s.phase === "downloading") {
             document.querySelectorAll("[data-progress]").forEach(function (bar) {
               bar.setAttribute("aria-valuenow", s.percent);
@@ -704,11 +601,16 @@
               if (el.textContent !== line) el.textContent = line;
             });
           }
-          setTimeout(tick, 500);
+          schedule(interval);
         })
-        .catch(function () { setTimeout(tick, 2000); });
+        .catch(function () { busy = false; schedule(2000); });
     }
-    setTimeout(tick, 500);
+    if (phase === "ready") {
+      // 关掉 Apex 切回 Evo 窗口时立刻再查一次，不用等下一个轮询周期
+      window.addEventListener("focus", tick);
+      document.addEventListener("visibilitychange", function () { if (!document.hidden) tick(); });
+    }
+    schedule(interval);
   })();
 
   // 正在搬数据文件夹：每半秒问一次进度；阶段变了就重新打开这一页。快要重新打开 Evo 时，先让窗口允许新窗口到最前面
@@ -760,7 +662,8 @@
   // 匿名统计开着时（2026-11-30）：这一页在前台的秒数——窗口在最前面、没最小化才算（document.hasFocus、visibilityState），
   // 每分钟报一次、离开这一页时报一次，托盘进程按天累加，跟日活一起发（telemetry.add_activity）。只报页面名和秒数。
   // "打开次数"：从别的页面换过来才算一次（同一页里的操作也会重新打开这一页，那些不算）。
-  // 看直播页另外报各平台播了几秒（window.evoLiveSeconds）、跳到浏览器的次数（evoActivity.jump）
+  // 看直播页另外报各平台播了几秒（window.evoLiveSeconds）、跳到浏览器的次数（evoActivity.jump）；
+  // 赞助位报每一条的 [侧边栏展示, 侧边栏点击, 总览页展示, 总览页点击, 关掉] 次数（evoActivity.promo，2026-12-03）
   (function () {
     var page = {{ activity_page|tojson }}, url = {{ url_for('telemetry_activity')|tojson }}, token = {{ token|tojson }};
     var opened = true;
@@ -768,7 +671,7 @@
       opened = sessionStorage.getItem("evo-act-page") !== page;
       sessionStorage.setItem("evo-act-page", page);
     } catch (e) {}
-    var spent = 0, since = null, jumps = {};
+    var spent = 0, since = null, jumps = {}, promos = {};
     function active() { return document.visibilityState === "visible" && document.hasFocus(); }
     function tick() {
       var now = Date.now();
@@ -778,8 +681,8 @@
     function flush(leaving) {
       tick();
       var seconds = Math.floor(spent / 1000), live = window.evoLiveSeconds ? window.evoLiveSeconds() : null;
-      var hasJump = Object.keys(jumps).length > 0;
-      if (!seconds && !opened && !live && !hasJump) return;
+      var hasJump = Object.keys(jumps).length > 0, hasPromo = Object.keys(promos).length > 0;
+      if (!seconds && !opened && !live && !hasJump && !hasPromo) return;
       spent -= seconds * 1000;
       var form = new FormData();
       form.append("token", token);
@@ -788,8 +691,10 @@
       form.append("open", opened ? "1" : "0");
       if (live) form.append("live", JSON.stringify(live));
       if (hasJump) form.append("jump", JSON.stringify(jumps));
+      if (hasPromo) form.append("promo", JSON.stringify(promos));
       opened = false;
       jumps = {};
+      promos = {};
       if (leaving && navigator.sendBeacon) navigator.sendBeacon(url, form);
       else fetch(url, { method: "POST", body: form, keepalive: true }).catch(function () {});
     }
@@ -799,10 +704,47 @@
     window.addEventListener("pagehide", function () { flush(true); });
     setInterval(function () { flush(false); }, 60000);
     tick();
-    window.evoActivity = { jump: function (platform) { jumps[platform] = (jumps[platform] || 0) + 1; } };
+    window.evoActivity = {
+      jump: function (platform) { jumps[platform] = (jumps[platform] || 0) + 1; },
+      promo: function (id, at) {  // 编号是清单里写的（如 "constructor" 也合写法），不借用对象自带的属性
+        if (!Object.prototype.hasOwnProperty.call(promos, id)) promos[id] = [0, 0, 0, 0, 0];
+        promos[id][at] += 1;
+      }
+    };
   })();
 </script>
 {% endif %}
+<script>
+  // 赞助位（_promo.html、panel_promo.py；2026-12-03）：页面画好几秒以后读一次清单（"自动检查新版本"开着时；
+  // 读到的新内容下次打开页面才显示，不往这一页插东西）。展示（看得见才算：侧边栏收起时小卡藏着）、点击、关掉都记一次，
+  // 开着匿名统计时跟页面时长一起报（上面的 evoActivity.promo）。总览页卡片点 × 只拿掉那张卡片，7 天里不再显示（侧边栏小卡常驻，没有 ×）
+  (function () {
+    var token = {{ token|tojson }};
+    function post(url, extra) {
+      var form = new FormData();
+      form.append("token", token);
+      Object.keys(extra || {}).forEach(function (k) { form.append(k, extra[k]); });
+      return fetch(url, { method: "POST", body: form }).catch(function () {});
+    }
+    {% if promo_auto() %}setTimeout(function () { post({{ url_for('promo.refresh')|tojson }}); }, 3000);{% endif %}
+    var FIRST = { side: 0, card: 2 };
+    function count(id, at) { if (window.evoActivity && window.evoActivity.promo) window.evoActivity.promo(id, at); }
+    document.querySelectorAll("[data-promo]").forEach(function (box) {
+      var id = box.dataset.promo, at = FIRST[box.dataset.promoSlot];
+      if (at === undefined) return;
+      if (box.getClientRects().length) count(id, at);
+      box.querySelectorAll("[data-promo-link]").forEach(function (link) {
+        link.addEventListener("click", function () { count(id, at + 1); });
+      });
+      var x = box.querySelector("[data-promo-close]");
+      if (x) x.addEventListener("click", function () {
+        count(id, 4);
+        post({{ url_for('promo.close')|tojson }}, { id: id });
+        box.remove();
+      });
+    });
+  })();
+</script>
 {% if in_app %}
 <script>
   // Evo 窗口的标题栏按钮、拖动、改大小：交给 app_window.py 里的 WindowApi

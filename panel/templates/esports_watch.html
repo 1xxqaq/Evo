@@ -65,6 +65,14 @@
       <button type="button" class="btn" id="watch-failed-retry">再试一次</button>
     </div>
 
+    {# 未登录需要登录才能换画质的平台（B站）时，官方嵌入播放器里点清晰度会被平台静默拦截（最高 720p）：在播放器上方明确说明，并给扫码登录入口 #}
+    <div class="watch-apex" id="watch-embed-login" role="status" hidden>
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"></circle><path d="M12 8v5M12 16v.5"></path></svg>
+      <span class="grow" id="watch-embed-login-text"></span>
+      <button type="button" class="btn btn-primary" id="watch-embed-login-go">扫码登录</button>
+      <button type="button" class="btn" id="watch-embed-login-close">知道了</button>
+    </div>
+
     {# 里面的格子由脚本画（makeCell）：每格左上角一直标着平台和房间号（用户定的底线：不藏平台） #}
     <div class="watch-stage-box n1">
       <div class="watch-screen" id="watch-screen"></div>
@@ -254,9 +262,18 @@
               mainOpen: false,  // 主舞台那一栏里没开播的几路：点开了没有
               playFailed: {},  // Evo 自己的播放器：哪些人没播成
               unreachable: {},  // 哪些人是连不上平台（现在只有 Twitch：在国内要能访问国外网站）
+              quality: {},  // 内存兜底记录每个平台选中的清晰度（localStorage 不可用时也能切）
+              embedHintClosed: {},  // 关掉过"未登录无法切换清晰度"提示条的平台
               accounts: data.accounts || {}};  // 要登录才能看高画质的平台：{平台: {logged_in, name}}
     function saved(key, fallback) { try { var v = localStorage.getItem(key); return v === null ? fallback : v; } catch (e) { return fallback; } }
     function save(key, value) { try { localStorage.setItem(key, value); } catch (e) {} }
+    function wantedQuality(platform) {
+      return Object.prototype.hasOwnProperty.call(st.quality, platform) ? st.quality[platform] : saved("evo-watch-q-" + platform, "");
+    }
+    function setWantedQuality(platform, qid) {
+      st.quality[platform] = qid;
+      save("evo-watch-q-" + platform, qid);
+    }
 
     function info(id) { return st.status ? st.status[id] : null; }
     function isLive(id) { var s = info(id); return !!s && s.state === "live"; }
@@ -609,7 +626,7 @@
       } else if (canPlay(p)) {
         // 清晰度是玩家自己选的（记在这台电脑上，每个平台记一个）；换了清晰度要重新开播
         // 斗鱼登录、退出以后也要重新开播（登录了才有原画）
-        key = "play:" + p.id + ":" + saved("evo-watch-q-" + p.platform, "") + (optionalLogin(p.platform) && loggedIn(p.platform) ? ":in" : "");
+        key = "play:" + p.id + ":" + wantedQuality(p.platform) + (optionalLogin(p.platform) && loggedIn(p.platform) ? ":in" : "");
         build = function () { return buildPlayer(p, cell); };
       } else {
         // 退路：平台开关关了、这个平台还不能在窗口里播，或者刚才没播成。按钮用玩家自己的默认浏览器打开直播间（2026-11-17 用户定的）
@@ -1218,7 +1235,7 @@
         render();
       }
       function fillMenu(info) {
-        var wanted = saved("evo-watch-q-" + p.platform, "");
+        var wanted = wantedQuality(p.platform);
         var names = {};
         info.qualities.forEach(function (q) { names[q.id] = q.name; });
         qualityBtn.textContent = names[info.applied] || "清晰度";
@@ -1234,7 +1251,8 @@
           item.addEventListener("click", function () {
             setMenu(false);
             if (q.id === info.applied) return;
-            save("evo-watch-q-" + p.platform, q.id);
+            setWantedQuality(p.platform, q.id);
+            cell.key = null;  // 即使选中的和上次记下的一样（如上次被平台降档），也要重新向平台请求这一档
             render();  // 清晰度变了 → 播放器那一块重画、重新开播
           });
           return item;
@@ -1242,21 +1260,22 @@
         // 选了一档、平台给的却是另一档（斗鱼不登录不给原画）：说明白，不让人以为选了没反应。
         // 选的那一档这个房间根本没有（抖音有的房间没有蓝光）：不说，按钮上写着现在是哪一档
         if (single) menu.append(el("p", "watch-quality-note", "这个直播间只有这一档：主播只推了这一种清晰度，没有别的可以换。"));
-        // 斗鱼没选过清晰度时要的也是最好的那一档（编号 0，原画），不登录同样拿不到
-        var asked = wanted || (optionalLogin(p.platform) ? "0" : "");
+        // 斗鱼没选过清晰度时要的是原画（编号 0），B站没选过时要的是原画（编号 10000）
+        var asked = wanted || (optionalLogin(p.platform) ? "0" : (p.platform === "bilibili" ? "10000" : ""));
         if (asked && names[asked] && asked !== info.applied) {
-          var why = !optionalLogin(p.platform) ? "没给「" + names[asked] + "」（多半要登录）"
-            : info.logged ? "这次没给「" + names[asked] + "」"
-            : "不登录不给「" + names[asked] + "」（播放器下面可以登录" + p.platform_name + "）";
+          var isLogged = loggedIn(p.platform) || !!info.logged;
+          var why = isLogged ? "这次没给「" + names[asked] + "」（可能登录已失效）"
+            : optionalLogin(p.platform) ? "不登录不给「" + names[asked] + "」（播放器下面可以登录" + p.platform_name + "）"
+            : "没给「" + names[asked] + "」（多半要登录）";
           menu.append(el("p", "watch-quality-note", p.platform_name + why + "，现在是「" + (names[info.applied] || "默认") + "」。"));
         }
       }
 
       loadMpegts().then(function () {
         if (!window.mpegts || !mpegts.getFeatureList().mseLivePlayback) throw new Error("这个窗口放不了这种视频");
-        var wanted = saved("evo-watch-q-" + p.platform, "");
+        var wanted = wantedQuality(p.platform);
         // s：第几格（后台每格一路中转，这一格开新的一路才停它上一路）
-        return fetch(p.play + "?s=" + cell.index + (wanted ? "&q=" + encodeURIComponent(wanted) : ""), { cache: "no-store" }).then(function (r) { return r.json(); });
+        return fetch(p.play + "?s=" + cell.index + (wanted ? "&q=" + encodeURIComponent(wanted) : "") + "&t=" + encodeURIComponent(data.token), { cache: "no-store" }).then(function (r) { return r.json(); });
       }).then(function (info) {
         if (seq !== cell.seq) return;
         if (!info.ok) {
@@ -1414,13 +1433,27 @@
       $("watch-failed").hidden = !show;
       if (show) $("watch-failed-text").textContent = p.platform_name + "原画没播成（" + st.playFailed[p.id] + "），现在用的是" + p.platform_name + "官方播放器，最高 720p。";
     }
+    // 未登录需要登录才能换清晰度的平台（B站）：官方嵌入播放器无法切换清晰度，在播放器上方说明并给扫码登录按钮。
+    // 点过"知道了"就记在这台电脑上（localStorage 的 evo-watch-embed-hint-平台），以后不再出现（2026-12-03 用户定的：免得每次都提醒，下面的登录按钮照旧在）
+    function embedHintClosed(platform) {
+      return !!st.embedHintClosed[platform] || saved("evo-watch-embed-hint-" + platform, "") === "closed";
+    }
+    function renderEmbedLogin() {
+      var p = st.sel ? byId[st.sel] : null;
+      var show = !!p && /^embed:/.test(cells[st.focus].key || "") && !!data.login[p.platform] && !loggedIn(p.platform) && !embedHintClosed(p.platform);
+      $("watch-embed-login").hidden = !show;
+      if (show) {
+        $("watch-embed-login-text").textContent = "未登录" + p.platform_name + "时用的是官方播放器，无法切换清晰度（最高 720p）。扫码登录后即可切原画和清晰度。";
+        $("watch-embed-login-go").textContent = "扫码登录" + p.platform_name;
+      }
+    }
 
     function renderApex() {
       var playing = cells.some(function (cell) { return /^(embed|play):/.test(cell.key || ""); });
       $("watch-apex").hidden = !(st.apex && !st.apexOk && playing);
     }
 
-    function render() { renderList(); renderStage(); renderApex(); renderFailed(); }
+    function render() { renderList(); renderStage(); renderApex(); renderFailed(); renderEmbedLogin(); }
 
     function select(id) {
       var shown = cells.findIndex(function (cell) { return cell.id === id; });
@@ -1527,6 +1560,18 @@
     });
     showSide(saved("evo-watch-side", "1") !== "0");
     $("watch-failed-retry").addEventListener("click", function () { if (st.sel) { delete st.playFailed[st.sel]; delete st.unreachable[st.sel]; render(); } });
+    $("watch-embed-login-go").addEventListener("click", function () {
+      var p = st.sel ? byId[st.sel] : null;
+      if (p && data.login[p.platform]) openLogin(p.platform, p.platform_name);
+    });
+    $("watch-embed-login-close").addEventListener("click", function () {
+      var p = st.sel ? byId[st.sel] : null;
+      if (p) {
+        st.embedHintClosed[p.platform] = true;  // 存不了 localStorage 时，至少这次打开不再出现
+        save("evo-watch-embed-hint-" + p.platform, "closed");
+      }
+      renderEmbedLogin();
+    });
     $("watch-apex-keep").addEventListener("click", function () { st.apexOk = true; renderApex(); });
     $("watch-apex-close").addEventListener("click", function () { st.closed = true; render(); });
     document.addEventListener("visibilitychange", tick);

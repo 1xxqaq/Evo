@@ -13,7 +13,8 @@ A 卡、驱动版本、5060 都踩过坑）。精简版是 tools/obs_lite.py 做
   OBS 在显卡上缩放，显示器采集也能缩成 1080p（Evo 自己的桌面复制不能缩放）。
   注意：OBS 找窗口时会对各个窗口的进程打开一个只能查程序名的句柄（任务管理器也这样，不读内存）；Evo 自己的 ffmpeg 录法是绕开这一步的
 - 编码器：先探一遍这台电脑上的 OBS 能用哪些（启动一次、读它日志里的 Available Encoders，每次运行记录程序探一次；
-  N 卡插件的检测超时这类靠不住的结果不记住、开录时再探，见 unsure），按 config/recording.json 的 obs_encoders 挑。不能先写一个 OBS 用不了的编码器：它启动时会弹"缺少编码器"的窗
+  N 卡插件的检测超时这类靠不住的结果不记住、开录时再探，见 unsure），按 config/recording.json 的 obs_encoders 挑；
+  AMD、Intel 的只在 OBS 用的就是这家的显卡时才用（fits：N 卡驱动太旧时不退到核显，反馈版 #102）。不能先写一个 OBS 用不了的编码器：它启动时会弹"缺少编码器"的窗
 - 声音：只录 Apex（应用音频采集）/ 电脑上所有的声音（桌面音频），麦克风另开；开了麦克风时第 1 条音轨是混好的，原声各一条
   （麦克风音量在 OBS 里是整个源的音量：混音和麦克风那条都跟着变，Evo 自己录时只改混音里的）
 - 录完：沿用 obs_control.ObsRecording（停下、原样转成 MP4 放进保存位置、写 .json；对局中被停了照常收那段）
@@ -74,6 +75,11 @@ NVENC_TEST_OTHER = {"NVENC test subprocess crashed": "test_crashed", "Failed to 
 UNSURE_NVENC = {"unknown": "检测程序超时了，OBS 只等 2.5 秒，多半是游戏刚启动、显卡正忙",
                 "test_crashed": "检测程序崩了", "test_not_started": "检测程序没启动起来"}
 PROBE_TRIES = 3  # 探的结果靠不住（unsure）时不记住、要用时再探；一次记录里最多探这么多次，之后照最后一次的记住
+# 显卡的厂家编号（DXGI 的 VendorId）→ 这家显卡的编码器（family 的说法）。AMD、Intel 的编码器只在内置 OBS 用的就是
+# 这家的显卡时才用（2026-12-03 用户定的，反馈版 #102）：RTX 4070 笔记本 + AMD 610M 核显、N 卡驱动太旧，N 卡编码器用不了，
+# Evo 挑了核显的 AMF，OBS 在 N 卡上、每一帧都要拷到核显编码，游戏掉帧，设置页还不说驱动太旧。N 卡编码器照旧哪种都用
+CORE_FAMILIES = ("amf", "qsv")
+VENDOR_FAMILY = {0x10DE: "nvenc", 0x1002: "amf", 0x8086: "qsv"}
 # 内置 OBS 不联网：启动时把代理设成本机一个没人听的端口（OBS 联网用的 libcurl 认这几个环境变量），它自己的更新检查
 # （rtmp-services 的推流平台列表、win-capture 的游戏采集兼容名单，2026-11-30 实测会连 OBS 官网）一下就失败，录像用不着网
 NO_NETWORK_PROXY = "http://127.0.0.1:9"
@@ -158,13 +164,26 @@ def parse_encoders(log_text):
     return found
 
 
-def pick_encoder(rules, codec, available):
-    """按 config 的 obs_encoders 顺序（NVIDIA > AMD > Intel）挑第一个这台电脑的 OBS 有的。返回 (编码格式, 编码器)；
-    选了 AV1、显卡编不了时改用 H.264（和 Evo 自己录一样，不要整局不录）；一个都没有返回 (codec, None)。"""
+def fits(encoder, gpu):
+    """这个编码器能不能给用 gpu（OBS 用的那块显卡的厂家，family 的说法；不知道是 None）的内置 OBS 用：
+    AMD、Intel 的只在 OBS 用的就是这家的显卡时才用（CORE_FAMILIES，多半是核显：交给别的显卡编码，每一帧都要拷过去）；
+    N 卡的、不知道 OBS 用哪块显卡时照旧都用。"""
+    kind = family(encoder)
+    return gpu is None or kind not in CORE_FAMILIES or kind == gpu
+
+
+def skipped_encoders(available, gpu):
+    """OBS 列出来、但因为不是 OBS 用的那块显卡的而不用的编码器（fits）。"""
+    return [e for e in available if not fits(e, gpu)]
+
+
+def pick_encoder(rules, codec, available, gpu=None):
+    """按 config 的 obs_encoders 顺序（NVIDIA > AMD > Intel）挑第一个这台电脑的 OBS 有的、能给 OBS 用的那块显卡用的（fits）。
+    返回 (编码格式, 编码器)；选了 AV1、显卡编不了时改用 H.264（和 Evo 自己录一样，不要整局不录）；一个都没有返回 (codec, None)。"""
     table = rules.get("obs_encoders", {})
     for want in (codec, recorder.FALLBACK_CODEC) if codec != recorder.FALLBACK_CODEC else (codec,):
         for encoder in table.get(want, []):
-            if encoder in available:
+            if encoder in available and fits(encoder, gpu):
                 return want, encoder
     return codec, None
 
@@ -208,21 +227,30 @@ def nvenc_note(reason):
 
 
 def unsure(result):
-    """探的结果靠不住：没探出显卡硬件编码器，而且是 OBS 没启动好、或者 N 卡插件的检测程序超时 / 崩了 / 没启动起来
-    （UNSURE_NVENC）。驱动太旧（outdated_driver）、没有 N 卡（no_devices）这些是确定的，不算。"""
-    if any(family(e) for e in result["encoders"]):
+    """探的结果靠不住：没探出 N 卡的编码器，而且 N 卡插件的检测程序超时 / 崩了 / 没启动起来（UNSURE_NVENC：只探出核显的
+    AMF、QSV 也算，2026-12-03：OBS 在 N 卡上时核显的不用，见 fits）；或者 OBS 没启动好、一个显卡硬件编码器都没有。
+    驱动太旧（outdated_driver）、没有 N 卡（no_devices）这些是确定的，不算。"""
+    if any(family(e) == "nvenc" for e in result["encoders"]):
         return False
-    return not result["started"] or result.get("nvenc") in UNSURE_NVENC
+    if result.get("nvenc") in UNSURE_NVENC:
+        return True
+    return not result["started"] and not any(family(e) for e in result["encoders"])
 
 
-def no_encoder_text(result):
+def no_encoder_text(result, gpu=None):
     """开录时挑不出显卡硬件编码器：日志"录像：录不了（…）"括号里写的。写上 N 卡插件的原因，结果靠不住、下一局还会再探时说一句
-    （2026-12-02 反馈版 #71：以前只写"没有能用的显卡硬件编码器"，看不出是 N 卡检测超时）。"""
+    （2026-12-02 反馈版 #71：以前只写"没有能用的显卡硬件编码器"，看不出是 N 卡检测超时）；有核显的编码器、因为 OBS
+    用的不是那块显卡没用（gpu，见 fits）时也说一句。"""
     head = (f"NVIDIA 显卡驱动太旧，内置 OBS 要 {result['driver']} 以上" if result.get("driver")
             else "这台电脑上没有能用的显卡硬件编码器")
-    note = nvenc_note(result.get("nvenc"))
-    text = f"{head}（内置 OBS 找到的：{', '.join(result['encoders']) or '一个都没有'}" + (f"；{note}" if note else "") + "）"
+    notes = [n for n in (nvenc_note(result.get("nvenc")), skipped_text(skipped_encoders(result["encoders"], gpu))) if n]
+    text = f"{head}（内置 OBS 找到的：{', '.join(result['encoders']) or '一个都没有'}" + "".join(f"；{n}" for n in notes) + "）"
     return text + ("，下一局开局时再探一次" if result.get("retry") else "")
+
+
+def skipped_text(skipped):
+    """没用的核显编码器（skipped_encoders）写进 evo.log 的样子；没有返回 ""。"""
+    return f"没用 {', '.join(skipped)}：不是录像用的那块显卡，交给它编码每一帧都要拷过去，游戏会卡" if skipped else ""
 
 
 _probe_lock = threading.Lock()
@@ -275,7 +303,8 @@ def probe(obs_dir, log=print, timeout=PROBE_SECONDS, fresh=False):
         if unsure(result):
             result["retry"] = tries < PROBE_TRIES
             why = nvenc_note(result["nvenc"]) or "OBS 没启动好"
-            log(f"录像：这次没探出显卡硬件编码器（{why}），" + (
+            what = f"N 卡的编码器（只探到 {', '.join(hardware)}；" if hardware else "显卡硬件编码器（"
+            log(f"录像：这次没探出{what}{why}），" + (
                 "开局时再探一次" if result["retry"] else f"已经探了 {tries} 次，这次记录先当作没有"))
         elif tries > 1 and hardware:
             log(f"录像：又探了一次编码器（第 {tries} 次），这次探到了显卡硬件编码器：{', '.join(hardware)}")
@@ -387,8 +416,8 @@ def _release(obj):
 
 
 def adapters():
-    """DXGI 列出来的显卡 [(编号, 名字, [接着的显示器 HMONITOR])]，顺序和 OBS 一样（CreateDXGIFactory1 + EnumAdapters1：
-    OBS 设置里的 AdapterIdx 就是这个编号；软件模拟的也在里面，编号不跳）。出错返回 []。"""
+    """DXGI 列出来的显卡 [(编号, 名字, [接着的显示器 HMONITOR], 厂家编号 VendorId)]，顺序和 OBS 一样（CreateDXGIFactory1 +
+    EnumAdapters1：OBS 设置里的 AdapterIdx 就是这个编号；软件模拟的也在里面，编号不跳）。出错返回 []。"""
     out = []
     factory = ctypes.c_void_p()
     iid = (ctypes.c_byte * 16).from_buffer_copy(uuid.UUID("770aae78-f26f-4dba-a829-253c83d1b387").bytes_le)  # IDXGIFactory1
@@ -431,7 +460,7 @@ def adapters():
                 pass
             finally:
                 _release(adapter)
-            out.append((index, desc.Description, monitors))
+            out.append((index, desc.Description, monitors, desc.VendorId))
             index += 1
     finally:
         _release(factory)
@@ -532,12 +561,19 @@ def adapter_for(monitor, found=None):
     """接着这块显示器的那块显卡 (编号, 名字)；找不到返回 (None, None)。双显卡笔记本上 OBS 默认用 0 号，常常是核显
     （反馈版 #4、#10 那几台 DXGI 列的第一个是 AMD 核显），而游戏的显示器可能接在 N 卡上：每一帧都要跨显卡拷，N 卡编码器
     也用不上显存直通。OBS 对笔记本的建议是录屏幕时用显示器接的那块（2026-12-01 用户同意改）。"""
+    index, name, _ = gpu_for(monitor, found)
+    return index, name
+
+
+def gpu_for(monitor, found=None):
+    """接着这块显示器的那块显卡 (编号, 名字, 厂家)；厂家是这家显卡的编码器（nvenc / amf / qsv，VENDOR_FAMILY；
+    认不出是 None），挑编码器用（fits）。找不到返回 (None, None, None)。"""
     if not monitor:
-        return None, None
-    for index, name, monitors in (found if found is not None else adapters()):
+        return None, None, None
+    for index, name, monitors, *vendor in (found if found is not None else adapters()):
         if monitor in monitors:
-            return index, name
-    return None, None
+            return index, name, VENDOR_FAMILY.get(vendor[0]) if vendor else None
+    return None, None, None
 
 
 # ---------- 写 OBS 的设置 ----------
@@ -639,7 +675,8 @@ def canvas_size(box, size):
 def make_plan(rules, options, encoder, capture, rec_dir):
     """把 Evo 的设置（recorder.Options）翻译成 OBS 的：
     capture = {"mode": "window" / "monitor", "spec": 窗口的写法, "size": 窗口内容区或主显示器的 (宽, 高),
-               "monitor_id": 主显示器的编号, "adapter": 用哪块显卡（OBS 的 AdapterIdx，没有就让 OBS 自己定）}。
+               "monitor_id": 主显示器的编号, "adapter": 用哪块显卡（OBS 的 AdapterIdx，没有就让 OBS 自己定）,
+               "gpu": 那块显卡的厂家（gpu_for，挑编码器时用，这里用不着）}。
     返回 write_config 用的 plan（还带着给 .json 用的码率、音轨）。"""
     canvas = canvas_size(rules["sizes"].get(options.size), capture["size"])
     bps = recorder.bitrate(rules, *canvas, options.fps, options.codec, options.quality, options.kbps)
@@ -891,13 +928,13 @@ class EmbeddedRecording(obs_control.ObsRecording):
             raise recorder.RecordingUnavailable("找不到内置的 OBS（Evo\\obs）：重新安装 Evo 试试")
         opts = self.options
         found = probe(self.obs_dir, log=self.log)  # 后台探过、结果靠得住就直接用；靠不住（检测超时……）这时再探一次
-        codec, encoder = pick_encoder(self.rules, opts.codec, found["encoders"])
+        capture = self._capture(apex_pid)  # 先定抓哪里：OBS 用哪块显卡跟着它，核显的编码器只给用那块核显的 OBS（fits）
+        codec, encoder = pick_encoder(self.rules, opts.codec, found["encoders"], capture.get("gpu"))
         if encoder is None:
-            raise recorder.RecordingUnavailable(no_encoder_text(found))
+            raise recorder.RecordingUnavailable(no_encoder_text(found, capture.get("gpu")))
         if codec != opts.codec:
             self.log(f"录像：这台电脑编不了 {opts.codec}，改用 {codec}")
             opts.codec = codec
-        capture = self._capture(apex_pid)
         self._check_device(opts)
         self.rec_dir.mkdir(parents=True, exist_ok=True)
         self.plan = make_plan(self.rules, opts, encoder, capture, self.rec_dir)
@@ -1000,14 +1037,16 @@ class EmbeddedRecording(obs_control.ObsRecording):
             if recorder.window_capture_has_border():
                 self.log("录像：Windows 10 只抓游戏窗口时屏幕上会有一圈黄框（系统画的，关不掉），改录整个主显示器")
             elif w > 0 and h > 0:
+                adapter, _, gpu = gpu_for(monitor_of(hwnd))
                 return {"mode": "window", "spec": spec, "size": (w, h), "monitor_id": monitor_id,
-                        "adapter": adapter_for(monitor_of(hwnd))[0]}
+                        "adapter": adapter, "gpu": gpu}
             else:
                 self.log("录像：游戏窗口现在没有大小（最小化了？），改录整个主显示器")
         elif self.options.source == "window":
             self.log("录像：找不到游戏的窗口，改录整个主显示器")
+        adapter, _, gpu = gpu_for(monitor_of(None))
         return {"mode": "monitor", "spec": spec, "size": (mw or 1920, mh or 1080), "monitor_id": monitor_id,
-                "adapter": adapter_for(monitor_of(None))[0]}
+                "adapter": adapter, "gpu": gpu}
 
     def _check_window(self):
         """窗口采集出画面了没有（源的宽度不是 0）；等不到换成显示器采集（藏着的那个），录像不要整局黑屏。"""

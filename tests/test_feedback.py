@@ -113,7 +113,7 @@ def page_checks():
 
 def list_checks():
     out = {}
-    client = panel_app.app.test_client()
+    client, token = panel_app.app.test_client(), panel_app.app.config["TOKEN"]
     feedback.forget_cache()
     Handler.requests.clear()
     res = client.get("/feedback/list").get_json()
@@ -123,7 +123,10 @@ def list_checks():
     out["列表：带上本机记的顶过、发过、举报过（一开始都是空的）"] = res["voted"] == [] and res["mine"] == [] and res["reported"] == []
     client.get("/feedback/list")
     out["30 秒内再要不重下"] = [r[1] for r in Handler.requests] == ["/v1/feedback"]
-    client.get("/feedback/list?force=1")
+    refused = [client.get(url).status_code for url in ("/feedback/list?force=1", "/feedback/list?force=1&t=口令")]
+    out["?force=1 要带面板的口令（别的网页不能让 Evo 一直去联网）；口令写成中文也是 403，不报错"] = (
+        refused == [403, 403] and len(Handler.requests) == 1)
+    client.get(f"/feedback/list?force=1&t={token}")
     out["?force=1 重下"] = len(Handler.requests) == 2
     out["请求不带反馈编号、匿名统计的编号"] = all(r[2] is None for r in Handler.requests)
     return out
@@ -211,7 +214,7 @@ def offline_checks(base):
     net_route.get = lambda *a, **k: called.append(a) or real_get(*a, **k)
     telemetry.STATS_URL = "http://127.0.0.1:9"  # 没人听的端口
     try:
-        res = client.get("/feedback/list?force=1").get_json()
+        res = client.get(f"/feedback/list?force=1&t={token}").get_json()
         out["连不上：说连不上 evotracker.cn，标上 offline"] = res["ok"] is False and res["offline"] is True \
             and res["error"].startswith("连不上 evotracker.cn")
         res = client.post("/feedback/post", data={"token": token, "kind": "idea", "title": "连不上时发的"}).get_json()

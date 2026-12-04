@@ -304,11 +304,12 @@ def panel_checks():
     out["开启：记下开着、没勾以前的"] = on["ok"] and pool_upload.is_on() and app_settings.get(pool_upload.BACKFILL_KEY) is False
     page = client.get("/").get_data(as_text=True)
     out["开着：卡片写已贡献几份，没有说明框"] = 'data-state="on"' in page and "已贡献" in page and 'id="pool-dialog"' not in page
-    status = client.get("/pool/status").get_json()
+    out["浮层的状态要带面板的口令（别的网页问不到份数、名次）"] = client.get("/pool/status").status_code == 403
+    status = client.get(f"/pool/status?t={token}").get_json()
     out[f"浮层：问到名次（网站上传的）、还有几份没传：{status}"] = (status["rank"] == 7 and status["web_items"] == 2
                                                     and isinstance(status["pending"], int) and not status["error"])
     Server.calls.clear()
-    client.get("/pool/status")
+    client.get(f"/pool/status?t={token}")
     out["10 分钟内再打开浮层：不再问服务器"] = ("GET", "/v1/me") not in Server.calls
     Server.show_name_error = "name_not_allowed"
     bad = client.post("/pool/show-name", data={"token": token, "show": "1"}, headers={"X-Evo-Fetch": "1"}).get_json()

@@ -67,6 +67,7 @@ add(3, "bug", "设置页打不开", { status: "done" });
 add(4, "other", "被举报的帖子", { hidden: 1, reports: 3 });
 add(5, "idea", "<script>alert(1)</script>标题", { body: "<img src=x onerror=alert(1)>" });
 add(6, "bug", "日志过期的", { log_code: "ABCDEF", created_at: iso(now - 40 * DAY) });
+add(7, "idea", "有人举报还没看的", { reports: 5 });  // 2026-12-04 起举报不自动藏，等后台看
 stats.run("INSERT INTO feedback_votes (post, voter, created_at) VALUES (1, 'v1', ?), (1, 'v2', ?)", iso(now), iso(now));
 
 // ---------- 只读 ----------
@@ -76,8 +77,8 @@ check("只读的能打开反馈页", page.status === 200 && page.text.includes("
 check("导航里有「反馈」", page.text.includes('href="/feedback" aria-current="page"'));
 check("默认是没解决的，按顶的人数排", page.text.indexOf("录像没有声音") < page.text.indexOf("想要导出战绩到表格")
   && !page.text.includes("设置页打不开") && !page.text.includes("被举报的帖子"));
-check("分页上写着几条：没解决的 4、解决了的 1、藏起来的 1", page.text.includes("没解决的 4") && page.text.includes("解决了的 1")
-  && page.text.includes("藏起来的 1"));
+check("分页上写着几条：没解决的 5、被举报的 1、解决了的 1、藏起来的 1", page.text.includes("没解决的 5") && page.text.includes("被举报的 1")
+  && page.text.includes("解决了的 1") && page.text.includes("藏起来的 1"));
 check("只读的看不到短码，只写附了日志", !page.text.includes("K7Q2F9") && page.text.includes("附了日志（管理员和编辑能看）"));
 check("只读的看不到 QQ 号，只写留了 QQ 号", !page.text.includes("987654321") && page.text.includes("留了 QQ 号（管理员和编辑能看）"));
 check("只读的没有改的按钮", !page.text.includes("回复 / 改状态") && !page.text.includes("确定删除"));
@@ -137,6 +138,17 @@ row = stats.rows("SELECT * FROM feedback WHERE id = 4")[0];
 check("放出来：不藏了，记下看过没问题", row.hidden === 0 && row.kept === 1 && page.location.startsWith("/feedback?view=hidden&ok=shown"));
 await editor.post("/feedback/5/hide", {});
 check("藏起来", stats.rows("SELECT hidden FROM feedback WHERE id = 5")[0].hidden === 1);
+
+page = await editor.get("/feedback?view=reported");
+check("被举报的：只有有人举报、没藏、没点过没问题的（放出来过的 #4 不在）", page.text.includes("有人举报还没看的")
+  && !page.text.includes("被举报的帖子") && !page.text.includes("录像没有声音") && page.text.includes('action="/feedback/7/show"'));
+check("被举报的那条有\"没问题\"和\"藏起来\"两个按钮", page.text.includes(">没问题</button>") && page.text.includes('action="/feedback/7/hide"'));
+page = await editor.post("/feedback/7/show", { back: "view=reported" });
+row = stats.rows("SELECT * FROM feedback WHERE id = 7")[0];
+check("点没问题：照样公开，记下看过，不再在被举报的里", row.hidden === 0 && row.kept === 1
+  && page.location.startsWith("/feedback?view=reported&ok=shown"));
+page = await editor.get("/feedback?view=reported");
+check("被举报的空了：说一句举报不会自动藏", page.text.includes("被举报的 0") && page.text.includes("没有要看的举报"));
 
 page = await editor.get("/feedback?view=all&q=导出");
 check("搜索标题里的字", page.text.includes("想要导出战绩到表格") && !page.text.includes("录像没有声音"));

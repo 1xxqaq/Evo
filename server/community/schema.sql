@@ -46,3 +46,34 @@ CREATE TABLE IF NOT EXISTS authors (
   first_at INTEGER NOT NULL,
   last_at INTEGER NOT NULL
 );
+
+-- 非官方（网友启动项，2026-12-04 用户定的）：启动项页「非官方」栏里网友投稿的启动项。args 是启动项（只有英文字母、数字和 + - _ . =），
+-- effect 是投稿的人写的效果说明。先审后发：review 是 pending（等后台审）/ approved（公开，大家投票）/ rejected（没通过）/
+-- promoted（转正了：开发者核实过、加进了正式清单，非官方栏里收起来、不再投票）。不署名，公开的列表里没有作者。
+-- account_id 是投稿的人；开发者放进去的（反馈版 #94 那几条）是 'evo'。up / down、hidden、shown 同 presets
+CREATE TABLE IF NOT EXISTS tips (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  account_id TEXT NOT NULL,
+  args TEXT NOT NULL,
+  effect TEXT NOT NULL,
+  review TEXT NOT NULL DEFAULT 'pending',
+  up INTEGER NOT NULL DEFAULT 0,
+  down INTEGER NOT NULL DEFAULT 0,
+  hidden INTEGER NOT NULL DEFAULT 0,
+  shown INTEGER NOT NULL DEFAULT 0,
+  evo_version TEXT NOT NULL DEFAULT '',
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS tips_account ON tips (account_id);
+CREATE INDEX IF NOT EXISTS tips_review ON tips (review);
+
+-- 网友启动项的赞（1）、踩（-1）：同 votes
+CREATE TABLE IF NOT EXISTS tip_votes (
+  tip_id INTEGER NOT NULL,
+  account_id TEXT NOT NULL,
+  value INTEGER NOT NULL,
+  at INTEGER NOT NULL,
+  PRIMARY KEY (tip_id, account_id)
+);
+CREATE INDEX IF NOT EXISTS tip_votes_account ON tip_votes (account_id);
