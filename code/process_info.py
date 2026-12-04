@@ -47,12 +47,17 @@ _kernel32.SetProcessInformation.restype = wintypes.BOOL
 _psapi.GetProcessMemoryInfo.argtypes = [wintypes.HANDLE, ctypes.POINTER(PROCESS_MEMORY_COUNTERS), wintypes.DWORD]
 _kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
 _kernel32.OpenProcess.restype = wintypes.HANDLE
-_kernel32.GetExitCodeProcess.argtypes = [wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD)]
-_kernel32.GetExitCodeProcess.restype = wintypes.BOOL
+_kernel32.WaitForSingleObject.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+_kernel32.WaitForSingleObject.restype = wintypes.DWORD
 _kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
 _kernel32.CloseHandle.restype = wintypes.BOOL
+_kernel32.GetLastError.argtypes = []
+_kernel32.GetLastError.restype = wintypes.DWORD
 PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
-STILL_ACTIVE = 259
+SYNCHRONIZE = 0x00100000
+WAIT_OBJECT_0 = 0
+WAIT_TIMEOUT = 258
+ERROR_INVALID_PARAMETER = 87
 
 
 def memory_mb():
@@ -126,14 +131,19 @@ def snapshot():
 
 
 def alive(pid):
-    """只要知道这一个进程号还在不在（不用拉全量快照）。只读查询，不打开游戏内存。"""
-    handle = _kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, int(pid))
+    """只要知道这一个进程号还在不在（不用拉全量快照）。只读查询，不打开游戏内存。
+
+    OpenProcess 打不开时不能一律当成"已退出"：别人的进程（例如别的账号、权限更高的）会返回
+    ACCESS_DENIED，那样进程其实还活着；只有 INVALID_PARAMETER 才是这个 pid 不存在了。
+    判活用 WaitForSingleObject(h, 0) == WAIT_TIMEOUT（进程还在跑），
+    不用退出码 == 259：进程正常退出码恰好是 259 时会误判成还活着。
+    """
+    rights = PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE
+    handle = _kernel32.OpenProcess(rights, False, int(pid))
     if not handle:
-        return False
+        return _kernel32.GetLastError() != ERROR_INVALID_PARAMETER
     try:
-        code = wintypes.DWORD()
-        ok = _kernel32.GetExitCodeProcess(handle, ctypes.byref(code))
-        return bool(ok) and code.value == STILL_ACTIVE
+        return _kernel32.WaitForSingleObject(handle, 0) == WAIT_TIMEOUT
     finally:
         _kernel32.CloseHandle(handle)
 

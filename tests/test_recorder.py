@@ -1217,6 +1217,23 @@ time.sleep(60)
 """
 
 
+def alive_denied_checks():
+    """打不开别人的进程（ACCESS_DENIED）要当作还活着；只有 INVALID_PARAMETER 才算已退出。
+    判活看 WaitForSingleObject 是否超时，不看退出码（进程正常退出码 259 会被旧写法误判成活着）。"""
+    from unittest.mock import patch
+    k = process_info._kernel32
+    with patch.object(k, "OpenProcess", return_value=None),          patch.object(k, "GetLastError", return_value=5):  # ERROR_ACCESS_DENIED
+        denied = process_info.alive(4242)
+    with patch.object(k, "OpenProcess", return_value=None),          patch.object(k, "GetLastError", return_value=87):  # ERROR_INVALID_PARAMETER
+        gone = process_info.alive(4242)
+    with patch.object(k, "OpenProcess", return_value=1),          patch.object(k, "WaitForSingleObject", return_value=258),          patch.object(k, "CloseHandle", return_value=True):  # WAIT_TIMEOUT = 还活着
+        still = process_info.alive(4242)
+    with patch.object(k, "OpenProcess", return_value=1),          patch.object(k, "WaitForSingleObject", return_value=0),          patch.object(k, "CloseHandle", return_value=True):  # WAIT_OBJECT_0 = 已退出
+        exited = process_info.alive(4242)
+    return {"判活：打不开别人的进程算活着、只有无效 pid 算退出；用等待状态而不是退出码": (
+        denied and not gone and still and not exited)}
+
+
 def job_checks(ffmpeg):
     child = subprocess.Popen([sys.executable, "-c", JOB_CHILD, str(Path(recorder.__file__).parent), ffmpeg],
                              stdout=subprocess.PIPE, text=True)
@@ -1228,7 +1245,8 @@ def job_checks(ffmpeg):
     return {"作业对象：开 ffmpeg 的程序被强行结束，ffmpeg 也跟着退": ok == "True" and alive_before
             and int(pid) not in process_info.snapshot(),
             "查询单个进程号还活着没：自己的进程 True、不存在的进程号 False": (
-                process_info.alive(os.getpid()) and not process_info.alive(99999999))}
+                process_info.alive(os.getpid()) and not process_info.alive(99999999)),
+            **alive_denied_checks()}
 
 
 def manual_recording_checks(tmp):

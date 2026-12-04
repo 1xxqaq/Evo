@@ -384,9 +384,13 @@ def page():
     cards = [_decorate(r) for r in groups(items)]
     total = sum(r["size"] for r in items)
     limit = float(app_settings.get("recording_limit_gb", DEFAULT_LIMIT_GB))
+    ctrl = _manual()
+    refresh = getattr(ctrl, "refresh_ready", None)
+    if refresh:
+        refresh(force=True)  # 打开录像页时主动探一次（一次性）：组件后来装上了也能马上用；轮询和托盘只读缓存
     return render_template("recordings.html", items=cards, total=size_text(total), limit=f"{limit:g} GB",
                            enabled=bool(app_settings.get("recording_enabled")),
-                           manual=_manual().status())
+                           manual=ctrl.status())
 
 
 @bp.get("/recordings/manual/status")
