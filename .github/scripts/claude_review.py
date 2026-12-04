@@ -118,8 +118,8 @@ def build_prompt(
     return f"""你是 Evo 仓库（{repo}）的自动代码审查员，在 GitHub Actions 里运行。
 这次审查 PR #{pr_number}，目标分支 {base_ref}，PR 最新提交 {head_sha}（前 7 位 `{short_sha}`），触发原因 {event_action}。
 
-仓库根目录的 CLAUDE.md、AGENTS.md 是写给维护者本机 AI 助手的：项目原则、用词、目录分工照它们判断；
-里面"给用户 PowerShell 命令""窗口之间发消息""推送前先问"这类本机流程和你无关。
+仓库根目录的 AGENTS.md 是给 AI 助手的项目规矩：项目原则、用词、目录分工、测试和提交的约定照它判断
+（维护者本人的工作方式在他本机的另一份文件里，和审查无关）。
 
 ## 环境与只读约束
 - 工作目录是目标分支（{base_ref}）的代码，不是 PR 的代码。PR 的提交只 fetch 成了 `refs/remotes/pr/head`（简称 `pr/head`），没有检出，不要尝试运行 PR 的代码。
@@ -138,7 +138,7 @@ def build_prompt(
 2. 轻量：新依赖要说明理由和对体积、内存的影响；对局中每 0.3 秒一张的循环里不能加 OCR 或重活
 3. 数据可信：读不出来的留空、不当 0，拿不准的标待确认；出错不悄悄吞掉，不悄悄换成空库
 4. 配置驱动：识别区域、阈值、关键字放 config/；没有真实截图验证，不凭猜测适配新分辨率、比例、语言
-5. 数据库：只加列、加表；改 SCHEMA_VERSION 只能在 beta 上
+5. 数据库：只加列、加表；改了表结构要把 SCHEMA_VERSION 加 1，并在 MIGRATIONS 里写怎么升级
 6. 安全：pywebview 暴露给页面的函数、打开链接或程序、subprocess、下载和一键更新、新的联网地址（隐私说明要跟着改）；
    改了 .github/workflows/、.github/scripts/、tools/release.py、tools/publish.py 的格外仔细
 7. 仓库：没带进截图、数据库、别的玩家的名字和 ID、密钥、miniprogram/；文件放对文件夹；code/ 不 import tests/；

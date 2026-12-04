@@ -8,7 +8,7 @@
 
 - **Language & conventions**: Evo's UI, docs, and commit history are primarily in Simplified Chinese (`<模块>：<说明>`), while game OCR supports Simplified Chinese, Traditional Chinese, and English.
 - **Hard red line ("Hands off the game")**: Never inject into Apex Legends, read/write game memory, draw in-game overlays, simulate keyboard/mouse input, or install global hooks.
-- **Branch workflow**: External contributors open PRs from a fork targeting `main`. Collaborators (`wzxlll33`) merge feature branches into `beta` first, then open a PR from `beta` to `main`.
+- **Branch workflow**: Everyone, collaborators included, opens PRs targeting `main`; external contributors open them from a fork.
 - **Testing without `captures/`**: Game screenshots are gitignored (`captures/`); screenshot-dependent Python tests return exit code `3` (skip) locally, while unit tests and all Cloudflare Worker tests (`node server/*/test*.mjs`) run locally without screenshots.
 
 ---
@@ -126,9 +126,7 @@ node server/team/test.mjs
 ## 五、分支规范、标题格式与 PR 流程
 
 1. **分支命名**：建议使用清晰的分支名，例如 `fix/short-desc`、`feat/short-desc`、`docs/short-desc`。避免直接用 fork 的 `main` / `develop` 分支提交 PR。
-2. **目标分支**：
-   - **外部贡献者**：从自己的 fork 向 `Evo-Apex/Evo` 的 `main` 分支提交 PR。
-   - **仓库协作者（`wzxlll33`）**：功能分支先合入 `beta` 验证，再由 `beta` 整体提 PR 合入 `main`；`SCHEMA_VERSION` 数据库结构变更仅可在 `beta` 上进行，避免版本号冲突。
+2. **目标分支**：所有人（包括仓库协作者）都向 `Evo-Apex/Evo` 的 `main` 分支提交 PR；外部贡献者从自己的 fork 提。
 3. **PR 标题格式（CI 只提示、不拦）**：
    - 推荐用项目一直用的中文 `<模块>：<说明>`，例如：
      - `战绩页：修复按赛季筛选时的空值处理`
