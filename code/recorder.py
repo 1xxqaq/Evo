@@ -76,16 +76,22 @@ class Options:
     quality: str = "standard"  # config 里 bits_per_pixel 的一项：best / high / standard / small；或 custom（按 kbps 录）
     kbps: int = 12000  # 画质选 custom 时的码率（config 的 custom_kbps 里的一项，2026-11-28）
     audio: bool = True
-    audio_source: str = "game"  # 声音：game = 只录 Apex；system = 电脑上所有的声音（系统内录，2026-11-21 用户要的两档）
+    audio_source: str = "game"  # 声音：game = 只录 Apex；apps = 多音轨（游戏 + 自选应用各自独立音轨）；system = 电脑上所有的声音
     # 电脑上所有的声音录哪个播放设备（2026-12-02 用户要的：NGENUITY、Sonar 这类耳机软件把游戏和语音分成几个设备，
     # 只录 Windows 默认的那个录不到队友语音）：设备 ID（obs_engine.playback_devices），"" = Windows 默认；名字写日志用
     audio_device: str = ""
     audio_device_name: str = ""
+    # 多音轨分轨时额外录制的应用（2026-12-04）：((exe, name), ...)，每个应用在内置 OBS 里各自占一条独立音轨
+    audio_apps: tuple = ()
     mic: bool = False  # 同时录麦克风（默认关）：开了以后第 1 条音轨是混好的，原声各自另存一条
     mic_volume: int = 100  # 麦克风的音量（%，设置页的滑块，0–200）
 
 
-AUDIO_SOURCES = ("game", "system")
+AUDIO_SOURCES = ("game", "apps", "system")
+AUDIO_APPS_KEY = "recording_audio_apps"  # [{"exe": "discord.exe", "name": "Discord"}, ...]（多音轨分轨用，最多 MAX_AUDIO_APPS 个）
+MAX_AUDIO_APPS = 4  # OBS 最多 6 条音轨：第 1 轨混音 + 游戏 + 最多 4 个应用（开麦克风时为 3 个应用 + 麦克风）
+_AUDIO_EXE = re.compile(r"^[A-Za-z0-9_.\- ]+\.exe$", re.I)
+_GAME_EXES = {"r5apex.exe", "r5apex_dx12.exe"}
 # 从哪里开始录（设置页，2026-12-01 用户要的）：drop = 跳伞时（默认）：认出左下角你的传奇才开录，不录选传奇那一段；
 # select = 选传奇时：看到开局画面就开录（以前一直是这样）。记录程序（match_recording）照这个开录，设置页（panel_recordings）显示、保存
 START_KEY = "recording_start"
@@ -122,6 +128,39 @@ def device_choice(settings):
     return "", ""
 
 
+def valid_audio_exe(exe):
+    """检查应用进程名是否合法（如 discord.exe），排除路径分隔符和 Apex 本身。返回小写进程名或 None。"""
+    if not isinstance(exe, str):
+        return None
+    clean = exe.strip()
+    if not clean or len(clean) > 120 or not _AUDIO_EXE.match(clean):
+        return None
+    low = clean.lower()
+    return None if low in _GAME_EXES else low
+
+
+def audio_apps_choice(settings):
+    """设置里选的多音轨额外应用 [{"exe": 小写进程名, "name": 显示名}]，去重并限制在 MAX_AUDIO_APPS 个以内。"""
+    raw = (settings or {}).get(AUDIO_APPS_KEY)
+    if not isinstance(raw, list):
+        return []
+    out, seen = [], set()
+    for item in raw:
+        if isinstance(item, str):
+            exe, name = valid_audio_exe(item), ""
+        elif isinstance(item, dict):
+            exe, name = valid_audio_exe(item.get("exe")), str(item.get("name") or "").strip()
+        else:
+            continue
+        if not exe or exe in seen:
+            continue
+        seen.add(exe)
+        out.append({"exe": exe, "name": name[:40] or Path(exe).stem})
+        if len(out) >= MAX_AUDIO_APPS:
+            break
+    return out
+
+
 def options_from(settings, rules=None):
     """设置（settings.json 的内容）→ Options。没设过的、配置里已经没有的那一档（比如以前的 "low"）用默认。"""
     rules = rules or load_rules()
@@ -142,6 +181,7 @@ def options_from(settings, rules=None):
                    audio=bool(settings.get("recording_audio", default.audio)),
                    audio_source=pick("recording_audio_source", AUDIO_SOURCES, default.audio_source),
                    audio_device=device_choice(settings)[0], audio_device_name=device_choice(settings)[1],
+                   audio_apps=tuple((a["exe"], a["name"]) for a in audio_apps_choice(settings)),
                    mic=settings.get("recording_mic") is True,
                    mic_volume=pick("recording_mic_volume", range(MIC_VOLUME[0], MIC_VOLUME[1] + 1), default.mic_volume, int))
 

@@ -210,6 +210,38 @@ def unit_checks(tmp):
         and items[1]["visible"] is False and "SysTrayEnabled=false" in user and "FirstRun=true" in user and "AdapterIdx" not in user
         and not (conf / "plugin_config" / "obs-websocket").exists())
 
+    # 多音轨按应用分轨（2026-12-04）：游戏 + 2 个应用 + 麦克风 = 5 轨（第 1 轨混音，第 2–5 轨独立）
+    multi_opts = recorder.Options(size="1080p", fps=60, quality="standard", audio=True, audio_source="apps",
+                                  audio_apps=(("discord.exe", "Discord"), ("cloudmusic.exe", "网易云音乐")),
+                                  mic=True, mic_volume=100)
+    multi_plan = obs_engine.make_plan(
+        rules, multi_opts, "obs_nvenc_h264_tex",
+        {"mode": "window", "spec": "Apex:Respawn001:r5apex_dx12.exe", "size": (1920, 1080), "monitor_id": "M",
+         "app_specs": {"discord.exe": "Discord:Chrome_WidgetWin_1:discord.exe"}},
+        tmp / "rec")
+    obs_engine.write_config(fake, multi_plan)
+    multi_ini = (conf / "basic" / "profiles" / "Evo" / "basic.ini").read_text(encoding="utf-8")
+    audio_srcs = [s for s in multi_plan["sources"] if not s.get("video")]
+    # 上限测试：选了 4 个应用又开了麦克风，OBS 最多 6 轨 → 优先保留游戏和麦克风，额外应用截断为 3 个
+    capped_opts = recorder.Options(
+        audio=True, audio_source="apps",
+        audio_apps=(("discord.exe", "Discord"), ("oopz.exe", "Oopz"), ("cloudmusic.exe", "网易云音乐"), ("chrome.exe", "Chrome")),
+        mic=True)
+    capped_plan = obs_engine.make_plan(
+        rules, capped_opts, "obs_nvenc_h264_tex",
+        {"mode": "window", "spec": "Apex:Respawn001:r5apex_dx12.exe", "size": (1920, 1080), "monitor_id": "M"},
+        tmp / "rec")
+    out["多音轨按应用分轨：每个勾选的应用单独一条 wasapi_process_output_capture 与独立音轨，第 1 轨混音；超出 OBS 6 轨上限时优先保游戏和麦克风"] = (
+        multi_plan["audio_tracks"] == ["mix", "game", "Discord", "网易云音乐", "mic"]
+        and multi_plan["tracks"] == 31
+        and [s["mixers"] for s in audio_srcs] == [1 | 2, 1 | 4, 1 | 8, 1 | 16]
+        and audio_srcs[1]["settings"] == {"window": "Discord:Chrome_WidgetWin_1:discord.exe", "priority": 2}
+        and audio_srcs[2]["settings"] == {"window": "::cloudmusic.exe", "priority": 2}
+        and "RecTracks=31" in multi_ini and "Track3Name=Discord" in multi_ini and "Track4Name=网易云音乐" in multi_ini
+        and "Track5Name=麦克风" in multi_ini and "Track6Bitrate=160" in multi_ini
+        and capped_plan["audio_tracks"] == ["mix", "game", "Discord", "Oopz", "网易云音乐", "mic"]
+        and capped_plan["tracks"] == 63 and obs_engine.friendly_app_name("oopz.exe") == "Oopz")
+
     env = obs_engine.launch_env("evo-obs-test", {"PATH": "x", "HTTPS_PROXY": "http://corp:8080", "EVO_OBS_PIPE": "old"})
     out[f"启动 OBS 的环境变量：代理换成不通的（内置 OBS 不联网），玩家自己的代理不带进去，带着这次的管道名"] = (
         env["https_proxy"] == env["http_proxy"] == env["all_proxy"] == obs_engine.NO_NETWORK_PROXY
