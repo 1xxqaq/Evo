@@ -2719,6 +2719,8 @@ button.watch-mate:focus-visible { outline: 2px solid var(--p3-bg); outline-offse
 .apex-tool-bar p:empty { display: none; }
 .apex-tool-bar button:disabled { opacity: 0.5; cursor: default; }
 .apex-tool-bar [hidden] { display: none; }
+.apex-tool-bar [data-action="import"].file-drag { outline: 2px solid var(--p3-bg); outline-offset: 2px; }
+.apex-steam-names { margin: 0; padding-inline-start: 24px; overflow-wrap: anywhere; }
 .apex-tool-columns { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; align-items: start; }
 .apex-tool-section { display: grid; gap: 14px; padding: 18px 20px; }
 .apex-tool-section h2, .apex-tool-section h3, .apex-tool-section p { margin: 0; }

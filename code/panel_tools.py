@@ -18,6 +18,7 @@ from flask import Blueprint, jsonify, render_template, request, url_for
 import account
 import community
 import launch_options
+import steam_nicknames
 
 bp = Blueprint("tools", __name__)
 # 工具页的卡片：(页面, 名字, 一句话, 图标)。图标是 24×24 的线条画（和侧边栏一样 stroke 2），写在 tools.html 的 tool_icons 里
@@ -36,6 +37,19 @@ def page():
 @bp.route("/tools/apex-settings")
 def apex_settings():
     return render_template("tools_apex_settings.html")
+
+
+@bp.post("/tools/apex-settings/steam-nicknames")
+def steam_names():
+    try:
+        names = steam_nicknames.read()
+    except (OSError, ValueError):
+        result = {"error": "暂时无法读取本机 Steam 昵称"}
+    else:
+        result = {"error": "没找到本机 Steam 的登录列表"} if names is None else {"names": names}
+    response = jsonify(result)
+    response.headers["Cache-Control"] = "no-store"
+    return response
 
 
 @bp.route("/tools/apex-help")

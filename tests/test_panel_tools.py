@@ -15,12 +15,14 @@
 
 import re
 from pathlib import Path
+from unittest.mock import patch
 
 from fake_game import report  # 要在项目代码之前导入（设置临时数据文件夹）
 
 import launch_options
 import panel_app
 import panel_tools
+import steam_nicknames
 import storage
 import telemetry
 
@@ -54,6 +56,25 @@ def checks():
             f'href="{route}"' in html and detail.status_code == 200 and label in text(detail_html)
             and bool(detail_side) and 'aria-current="true"' in detail_side.group(0))
     out["游戏设置方案的脚本可以加载"] = client.get("/static/tools_apex_settings.js").status_code == 200
+
+    url = "/tools/apex-settings/steam-nicknames"
+    with patch.object(steam_nicknames, "read", return_value=["玩家 <测试>"]) as read:
+        detail = client.get("/tools/apex-settings")
+        out["Steam 昵称：打开页面、GET 接口或不带口令时都不读取"] = (
+            b'id="apex-steam-read"' in detail.data and client.get(url).status_code == 405
+            and client.post(url).status_code == 403 and not read.called)
+        response = client.post(url, data={"token": panel_app.app.config["TOKEN"]})
+        out["Steam 昵称：点击后只返回昵称，禁止缓存"] = (
+            read.call_count == 1 and response.json == {"names": ["玩家 <测试>"]}
+            and response.headers["Cache-Control"] == "no-store")
+    source = r'''"users"
+    {
+        "76500000000000001" { "AccountName" "private" "PersonaName" "中文 \"昵称\"" }
+        "76500000000000002" { "PersonaName" "中文 \"昵称\"" }
+        "76500000000000003" { "PersonaName" "另一位" }
+    }'''
+    out["Steam 登录列表：保留昵称和引号，重复昵称只显示一次"] = (
+        steam_nicknames._nicknames(source) == ['中文 "昵称"', "另一位"])
 
     page = client.get("/tools/launch-options")
     html = page.get_data(as_text=True)

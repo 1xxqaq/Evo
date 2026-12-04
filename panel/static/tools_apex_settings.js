@@ -3,6 +3,7 @@
   const history = document.getElementById("apex-plan-history");
   const preset = document.getElementById("apex-plan-preset");
   const fileInput = document.getElementById("apex-plan-file");
+  const importButton = document.querySelector("#apex-plan-actions [data-action=import]");
   const output = document.getElementById("apex-plan-output");
   const status = document.getElementById("apex-plan-status");
   const storeKey = "evo-apex-plans";
@@ -334,20 +335,92 @@
     preset.value = "";
     render();
   });
-  fileInput.addEventListener("change", async () => {
-    const file = fileInput.files[0];
-    fileInput.value = "";
-    if (!file) return;
+  let importVersion = 0;
+  async function importFile(file) {
+    const version = ++importVersion;
     try {
       if (file.size > maxFileSize) throw new Error("方案文件应小于 32 KB");
-      const raw = JSON.parse((await file.text()).replace(/^\uFEFF/, ""));
+      const content = await file.text();
+      if (version !== importVersion) return;
+      const raw = JSON.parse(content.replace(/^\uFEFF/, ""));
       const legacy = raw?.kind === "apex-config-snapshot";
       const plan = legacy ? readMxSnapshot(raw) : validate(raw);
       displayPlan(plan);
       refreshHistory(readHistory());
       tell(legacy ? "已导入快照中可对应的设置，其余字段已跳过。" : "已导入方案");
     } catch (error) {
-      tell(error instanceof SyntaxError ? "无法解析 JSON 方案文件" : error.message, true);
+      if (version === importVersion) tell(error instanceof SyntaxError ? "无法解析 JSON 方案文件" : error.message, true);
+    }
+  }
+
+  fileInput.addEventListener("change", () => {
+    const file = fileInput.files[0];
+    fileInput.value = "";
+    if (file) void importFile(file);
+  });
+
+  window.addEventListener("dragover", (event) => {
+    if (!event.dataTransfer.types.includes("Files")) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = "copy";
+    importButton.classList.add("file-drag");
+  });
+  window.addEventListener("dragleave", (event) => {
+    if (!event.relatedTarget && !document.elementFromPoint(event.clientX, event.clientY)) {
+      importButton.classList.remove("file-drag");
+    }
+  });
+  window.addEventListener("drop", (event) => {
+    importButton.classList.remove("file-drag");
+    const { files, types } = event.dataTransfer;
+    if (!types.includes("Files")) return;
+    event.preventDefault();
+    if (files.length !== 1 || !files[0].name.toLowerCase().endsWith(".json")) {
+      importVersion += 1;
+      tell("请一次拖入一个 JSON 方案文件。", true);
+      return;
+    }
+    void importFile(files[0]);
+  });
+
+  const steamButton = document.getElementById("apex-steam-read");
+  const steamDialog = document.getElementById("apex-steam-dialog");
+  const steamStatus = document.getElementById("apex-steam-status");
+  const steamList = document.getElementById("apex-steam-names");
+  steamButton.addEventListener("click", () => {
+    steamDialog.returnValue = "";
+    steamDialog.showModal();
+  });
+  steamDialog.addEventListener("close", async () => {
+    if (steamDialog.returnValue !== "allow") return;
+    steamButton.disabled = true;
+    steamStatus.dataset.error = "false";
+    steamStatus.textContent = "正在读取 Steam 昵称…";
+    steamList.replaceChildren();
+    steamList.hidden = true;
+    try {
+      const response = await fetch(steamButton.dataset.url, {
+        method: "POST", body: new URLSearchParams({ token: steamButton.dataset.token }),
+      });
+      if (!response.ok) throw new Error();
+      const data = await response.json();
+      steamStatus.dataset.error = String(Boolean(data.error));
+      if (data.error) {
+        steamStatus.textContent = data.error;
+        return;
+      }
+      for (const name of data.names) {
+        const item = document.createElement("li");
+        item.textContent = name;
+        steamList.append(item);
+      }
+      steamList.hidden = !data.names.length;
+      steamStatus.textContent = data.names.length ? `找到 ${data.names.length} 个昵称` : "登录列表里没有可显示的昵称";
+    } catch {
+      steamStatus.dataset.error = "true";
+      steamStatus.textContent = "读取失败，请刷新页面后重试。";
+    } finally {
+      steamButton.disabled = false;
     }
   });
 

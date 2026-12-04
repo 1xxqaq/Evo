@@ -9,7 +9,7 @@
 
 <div class="apex-tool-bar" id="apex-plan-actions">
   <button class="btn btn-primary" type="button" data-action="save">保存当前方案</button>
-  <button class="btn" type="button" data-action="import" title="支持 Evo 方案和 MXTools 配置快照">导入 JSON</button>
+  <button class="btn" type="button" data-action="import" title="选择或拖入 Evo 方案和 MXTools 配置快照">导入 JSON</button>
   <button class="btn" type="button" data-action="export">导出 JSON</button>
   <button class="btn" type="button" data-action="copy">复制设置清单</button>
   <input type="file" id="apex-plan-file" accept=".json,application/json" hidden>
@@ -37,6 +37,15 @@
       <button type="button" class="btn" data-action="delete" disabled>删除</button>
       <button type="button" class="btn" data-action="clear">清空当前表单</button>
     </div>
+  </section>
+
+  <section class="card apex-tool-section apex-tool-full" aria-labelledby="apex-steam-title">
+    <h2 id="apex-steam-title">本机 Steam 昵称</h2>
+    <div class="apex-tool-bar">
+      <button class="btn" id="apex-steam-read" type="button" aria-haspopup="dialog" aria-controls="apex-steam-dialog" data-url="{{ url_for('tools.steam_names') }}" data-token="{{ token }}">读取 Steam 昵称</button>
+      <p class="apex-tool-status" id="apex-steam-status" role="status"></p>
+    </div>
+    <ul id="apex-steam-names" class="apex-steam-names" hidden></ul>
   </section>
 
   <section class="card apex-tool-section">
@@ -84,6 +93,17 @@
     <textarea class="apex-tool-output" id="apex-plan-output" aria-labelledby="apex-plan-summary" readonly></textarea>
   </section>
 </form>
+
+<dialog class="dialog" id="apex-steam-dialog" aria-labelledby="apex-steam-dialog-title" aria-describedby="apex-steam-dialog-desc">
+  <form method="dialog">
+    <h2 id="apex-steam-dialog-title">允许 Evo 读取本机 Steam 昵称吗？</h2>
+    <p class="dialog-desc" id="apex-steam-dialog-desc">Evo 只从 Steam 的本机登录列表提取公开昵称，显示在当前页面。昵称不会保存或上传。</p>
+    <div class="dialog-actions">
+      <button class="btn" type="submit" value="cancel" autofocus>取消</button>
+      <button class="btn btn-primary" type="submit" value="allow">允许读取</button>
+    </div>
+  </form>
+</dialog>
 {% endblock %}
 
 {% block scripts %}
