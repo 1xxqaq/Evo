@@ -2941,30 +2941,3 @@ button.watch-mate:focus-visible { outline: 2px solid var(--p3-bg); outline-offse
 .range-pick-note { margin: 0; color: var(--muted); font-size: 12px; }
 .range-pick-pop .btn { align-self: flex-end; }
 
-/* ---------- 总览页：一键启动游戏（_quick_launch.html、game_launch.py，2026-12-04） ---------- */
-.launch-bar { padding: 14px 18px; margin-bottom: 16px; }
-.launch-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 16px; }
-.launch-info { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
-.launch-pill { display: inline-flex; align-items: center; gap: 6px; padding: 5px 10px; border: 1px solid var(--border);
-  border-radius: 999px; background: var(--inset); font-size: 13px; }
-.launch-pill-label, .launch-state { color: var(--muted); font-size: 12px; }
-.launch-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--muted); opacity: 0.45; flex: none; }
-.launch-dot.on { background: var(--good); opacity: 1; }
-.launch-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-.launch-form { margin: 0; }
-.launch-status { margin: 8px 0 0; font-size: 13px; color: var(--muted); }
-.launch-status.is-error { color: var(--bad); }
-.launch-status[hidden] { display: none; }
-.launch-config { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--row-border); }
-.launch-config[hidden] { display: none; }
-.launch-cfg-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px 14px; }
-.launch-cfg-paths { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 14px; margin-top: 10px; }
-.launch-field { display: flex; flex-direction: column; gap: 5px; font-size: 13px; color: var(--muted); }
-.launch-field[hidden] { display: none; }
-.launch-field select, .launch-field input { font: inherit; color: var(--text); background: var(--select-bg);
-  border: 1px solid var(--input-border); border-radius: 6px; padding: 7px 10px; min-height: 36px; }
-.launch-cfg-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; margin-top: 12px; }
-.launch-cfg-btns { display: flex; gap: 8px; flex: none; }
-@container page (max-width: 760px) {
-  .launch-cfg-grid, .launch-cfg-paths { grid-template-columns: 1fr; }
-}
