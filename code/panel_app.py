@@ -35,6 +35,7 @@ import evo_usage
 import finance_data
 import game_aspect
 import game_lang
+import game_launch
 import game_window
 import global_stats
 import installed
@@ -430,6 +431,15 @@ def security_checks():
         abort(403)
     if request.headers.get("Sec-Fetch-Site") == "cross-site":
         abort(403)
+    # 一键启动会从本机拉起程序：普通表单也能提交，但只认从本面板页面发出的请求。
+    # 带 Origin 时连端口一起核对；没有 Origin 的老浏览器靠同源的 Sec-Fetch-Site 兜底。
+    if request.method == "POST" and request.endpoint in ("launch_run", "launch_config"):
+        origin = request.headers.get("Origin")
+        if origin is not None:
+            if origin not in (f"http://{request.host}", f"https://{request.host}"):
+                abort(403)
+        elif request.headers.get("Sec-Fetch-Site") != "same-origin":
+            abort(403)
     # 修改、删除必须带上口令（防止别的网页偷偷替你提交）
     if request.method == "POST" and not secrets.compare_digest(
         str(request.form.get("token") or "").encode(), app.config["TOKEN"].encode()
@@ -1410,7 +1420,61 @@ def overview():
         predator=predator,
         game_screen=game_window.panel_view(),  # Apex 开在副屏上、开成窗口模式：页面顶部醒目地提示（这时记不到）
         program_dir=unwritable_program_dir(),  # 程序文件夹写不进去：页面顶部醒目地提示（录像、一键更新用不了）
+        quick_launch=game_launch.view(),  # 首页一键启动游戏：被动识别加速器与 Apex（Steam / EA App）
     )
+
+
+@app.get("/launch/status")
+def launch_status():
+    """首页一键启动：查询 / 重新识别游戏和加速器的安装与运行状态。"""
+    return jsonify({"ok": True, "state": game_launch.view(refresh=request.args.get("refresh") == "1")})
+
+
+@app.post("/launch/run")
+def launch_run():
+    """首页一键启动：执行 both（先开加速器延迟启游戏）/ accelerator（只开加速器）/ game（直接启游戏）。"""
+    ok, res = game_launch.run(request.form.get("action") or "both")
+    if request.headers.get("X-Evo-Fetch") == "1":
+        return jsonify({**res, "state": game_launch.view()}), (200 if ok else 400)
+    flash(res.get("text") if ok else (res.get("error") or "启动失败"), "ok" if ok else "error")
+    return redirect(url_for("overview"))
+
+
+@app.post("/launch/config")
+def launch_config():
+    """保存首页一键启动的游戏、加速器、自定义路径与延迟秒数。"""
+    is_fetch = request.headers.get("X-Evo-Fetch") == "1"
+
+    def fail(msg):
+        if is_fetch:
+            return jsonify({"ok": False, "error": msg}), 400
+        flash(msg, "error")
+        return redirect(url_for("overview"))
+
+    form = request.form
+    game = (form.get("game") or "").strip()
+    game_path = (form.get("game_path") or "").strip().strip('"')
+    acc = (form.get("accelerator") or "").strip()
+    acc_path = (form.get("accelerator_path") or "").strip().strip('"')
+    lo, hi = game_launch.DELAY_RANGE
+    delay = form.get("delay", type=int)
+    if delay is None or not lo <= delay <= hi:
+        return fail(f"没保存：延迟秒数要在 {lo} 到 {hi} 之间")
+    if game_path and not game_launch.valid_exe(game_path):
+        return fail("没保存：自定义游戏路径无效（需要本机存在的 .exe 完整路径）")
+    if acc_path and not game_launch.valid_exe(acc_path):
+        return fail("没保存：自定义加速器路径无效（需要本机存在的 .exe 完整路径）")
+    if game == "custom" and not game_path:
+        return fail("没保存：选了自定义游戏时，请填写游戏 .exe 路径")
+    if acc == "custom" and not acc_path:
+        return fail("没保存：选了自定义加速器时，请填写加速器 .exe 路径")
+    saved = {"game": game, "game_path": game_path, "accelerator": acc, "accelerator_path": acc_path, "delay": delay}
+    app_settings.set_value(game_launch.SETTING_KEY, saved)
+    state = game_launch.view(refresh=True)
+    if is_fetch:
+        return jsonify({"ok": True, "text": "已保存一键启动配置", "state": state})
+    flash("已保存一键启动配置", "ok")
+    return redirect(url_for("overview"))
 
 
 def predator_inputs(rows, lobby):
