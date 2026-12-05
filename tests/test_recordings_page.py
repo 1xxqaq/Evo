@@ -514,7 +514,7 @@ def mic_test_checks(client, token):
 
 
 def mic_device_checks(client, token):
-    """设置页"录哪个麦克风"（反馈版 #19，2026-12-05 用户定的：一直显示、不写说明）：假装有两个麦克风（耳机上的、
+    """设置页"麦克风设备"（反馈版 #19，2026-12-05 用户定的：一直显示、不写说明）：假装有两个麦克风（耳机上的、
     NGENUITY 的虚拟麦克风，默认通信设备是虚拟的那个）。录麦克风的开关关着时调用。"""
     out = {}
     mics = [{"id": "{mic-headset}", "name": "麦克风 (HyperX Cloud III)", "default": False},
@@ -541,10 +541,10 @@ def mic_device_checks(client, token):
         shown = row()
         names = re.findall(r'<option value="[^"]*"[^>]*>([^<]*)</option>', shown)
         desc = re.sub(r"<[^>]+>", "", " ".join(re.findall(r'<div class="setting-desc[^"]*"[^>]*>.*?</div>', shown, re.S))).strip()
-        out[f"录麦克风关着也显示'录哪个麦克风'（在开关和音量中间），默认 Windows 默认、写着现在的默认通信设备，"
+        out[f"录麦克风关着也显示'麦克风设备'（在开关和音量中间），默认 Windows 默认、写着现在的默认通信设备，"
             f"列出麦克风（{names}），没有说明（{desc or '空'}）"] = (
             app_settings.get("recording_mic") is False and bool(shown) and 'data-autosave' in shown
-            and '<label class="setting-name" for="rec-mic-device">录哪个麦克风</label>' in shown
+            and '<label class="setting-name" for="rec-mic-device">麦克风设备</label>' in shown
             and names == ["Windows 默认（现在是：NGENUITY - Microphone）", "麦克风 (HyperX Cloud III)", "NGENUITY - Microphone"]
             and '<option value="" selected>' in shown and desc == "")
         saved = client.post("/settings/recording/mic-device", data={"device": "{mic-headset}", "token": token}, headers=fetch)

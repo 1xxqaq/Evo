@@ -825,7 +825,7 @@ def device_options(settings, found=None):
 
 
 def mic_options(settings, found=None):
-    """设置页"录哪个麦克风"的下拉框（反馈版 #19），写法和 device_options 一样："Windows 默认（现在是：…）"写的是
+    """设置页"麦克风设备"的下拉框（反馈版 #19），写法和 device_options 一样："Windows 默认（现在是：…）"写的是
     Windows 的默认通信设备，OBS 录默认麦克风用的就是它（obs_engine.microphones）。"""
     found = _microphones() if found is None else found
     return _device_list(found, *recorder.device_choice(settings, recorder.MIC_DEVICE_KEY))

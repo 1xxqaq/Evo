@@ -295,13 +295,13 @@
         </button>
       </form>
     </div>
-    {# 录哪个麦克风（反馈版 #19，2026-12-05 用户定的：一直显示，开关关着也能选、能测；不写说明）：改了就存，
+    {# 麦克风设备（反馈版 #19，2026-12-05 用户定的：一直显示，开关关着也能选、能测；不写说明；名字原来是"录哪个麦克风"，用户改的）：改了就存，
        下面的"测试"录这里选的那个。设备名字很长，和"录哪个播放设备"一样上下排 #}
     {% if rec.mics %}
     <form method="post" action="{{ url_for('recordings.save_mic_device') }}" class="setting" id="rec-mic-device-row" data-autosave>
       <input type="hidden" name="token" value="{{ token }}">
       <div class="setting-text">
-        <label class="setting-name" for="rec-mic-device">录哪个麦克风</label>
+        <label class="setting-name" for="rec-mic-device">麦克风设备</label>
         <div class="setting-desc autosave-status" id="rec-mic-device-status" data-autosave-status role="status" aria-live="polite"></div>
       </div>
       <select id="rec-mic-device" name="device">
