@@ -8,6 +8,8 @@
 - 选了只抓窗口时（2026-11-30 起的做法）GameCamera：找到窗口就只抓窗口（截整个屏幕的那个关掉）；没找到先截整个屏幕，过几秒再找，窗口出来了换过去；
   窗口没了、出错了退回截整个屏幕（出错 3 次不再用）；Apex 一直在前台却 20 秒没有像样的画面（独占全屏？）不再用，
   切出去、最小化时不算；"本次记录"一行写用了哪几种
+- 截整个屏幕时 dxcam 连续 5 秒每张都出错（2026-12-05 群友日志：恢复失败以后每张都报 'NoneType' … AcquireNextFrame）：
+  先重建一次，还是这样就这次记录改用 mss（重建截屏对象时也不回 dxcam）；出错几秒又好了不管；本来就是 mss 时不换
 - 记录程序很久没看到游戏（NoGameWatch）：对局中 3 分钟没认出自己的界面和任何画面、Apex 在前台 → 写一行、重建截屏对象；
   这中间 dxcam 访问丢失过 → 要求新开记录程序；切出去、不在对局中时不管，每段只做一次；
   Evo 自己卡住（两张隔了 5 秒以上）的时间最多算 5 秒（2026-12-02 日志 EU8PH6），一直很慢时照样会重建
@@ -345,6 +347,110 @@ def camera_checks():
     return out
 
 
+class BrokenScreen(FakeScreen):
+    """坏掉的 dxcam（2026-12-05 群友日志：恢复失败以后每张都报这个）；good_after：截这么多次以后又好了（None = 一直坏）。"""
+
+    def __init__(self, method="dxcam", good_after=None):
+        super().__init__(method)
+        self.calls, self.good_after = 0, good_after
+
+    def grab(self, new_frame_only=True):
+        self.calls += 1
+        if self.good_after is not None and self.calls > self.good_after:
+            return GOOD
+        raise AttributeError("'NoneType' object has no attribute 'AcquireNextFrame'")
+
+    def release(self):
+        self.released = True
+        raise RuntimeError("测试：坏掉的 dxcam 关的时候也出错")
+
+
+def screen_error_checks():
+    """截整个屏幕时 dxcam 一直出错：先重建一次，还是这样就这次记录改用 mss。"""
+    out = {}
+
+    def make_screen(screens, mss_frames=None):
+        """screens：每次建截整个屏幕的对象时依次给的 (对象, 截法)。返回 (cam, logs, clock, 建过的, 建过的 mss)。"""
+        logs, clock, built, msses = [], Clock(), [], []
+
+        def open_screen(log, restart):
+            screen, method = screens.pop(0)
+            built.append(screen)
+            return screen, {"截法": method}
+
+        def open_mss():
+            msses.append(FakeScreen("mss"))
+            return msses[-1]
+
+        cam = wgc_capture.GameCamera(logs.append, prefer=lambda: wgc_capture.SCREEN, find_window=lambda: None,
+                                     in_front=lambda: True, clock=clock, build=26200, open_screen=open_screen,
+                                     open_mss=open_mss)
+        return cam, logs, clock, built, msses
+
+    def grab_all(cam, clock, seconds=1.0, times=1):
+        got, errors = [], []
+        for _ in range(times):
+            clock.now += seconds
+            try:
+                got.append(cam.grab())
+            except Exception as e:  # noqa: BLE001 和记录程序一样：出错这一张跳过
+                errors.append(f"{type(e).__name__}: {e}")
+        return got, errors
+
+    cam, logs, clock, built, msses = make_screen([(BrokenScreen(), "dxcam"), (BrokenScreen(), "dxcam")])
+    _, early = grab_all(cam, clock, times=5)  # 第 1 张出错起算，到第 5 张才 4 秒
+    before = (len(built), cam.method, list(logs))
+    _, errors1 = grab_all(cam, clock)  # 5 秒：重建
+    rebuilt = (len(built), cam.method, built[0].released)
+    _, errors2 = grab_all(cam, clock, times=6)  # 重建的也一直坏：再 5 秒改用 mss
+    got, errors3 = grab_all(cam, clock, times=3)
+    out[f"dxcam 每张都出错，4 秒以内照旧只是跳过（{before[2][1:]}）"] = (
+        len(early) == 5 and before[:2] == (1, "dxcam") and len(before[2]) == 1)
+    out[f"一直出错满 5 秒：关掉坏的（关的时候出错也不要紧）、重建一次，日志写着（{logs[1]}）"] = (
+        rebuilt == (2, "dxcam", True) and len(errors1) == 1
+        and "截屏：dxcam 连续 5 秒每张都出错（AttributeError: 'NoneType' object has no attribute 'AcquireNextFrame'），"
+            "重新建截屏对象" in logs[1])
+    out[f"重建的还是一直出错：这次记录改用 mss，之后截得到（{logs[-1]}）"] = (
+        cam.method == "mss" and cam.label == "mss" and len(msses) == 1 and built[1].released
+        and len(errors2) == 6 and errors3 == [] and all(f is DARK for f in got)
+        and "dxcam 重建以后还是连续 5 秒每张都出错" in logs[-1] and "这次记录改用 mss" in logs[-1])
+    out[f"\"本次记录\"写着中途改用 mss（{cam.summary()}）"] = (
+        cam.summary() == "截屏用了 dxcam、mss（dxcam 一直出错，中途改用 mss）")
+    cam.reset("对局中很久没看到游戏")
+    out["改用 mss 以后，很久没看到游戏重建截屏对象时也不再回 dxcam"] = (
+        cam.method == "mss" and len(built) == 2 and len(msses) == 2 and msses[0].released)
+
+    cam, logs, clock, built, msses = make_screen([(BrokenScreen(), "dxcam"), (FakeScreen(), "dxcam")])
+    got, errors = grab_all(cam, clock, times=10)
+    out[f"重建一次就好了：照旧用 dxcam，不换 mss（{logs[1:]}）"] = (
+        cam.method == "dxcam" and len(built) == 2 and msses == [] and len(errors) == 6 and got[-1] is DARK
+        and len(logs) == 2 and cam.summary() == "截屏用了 dxcam")
+
+    cam, logs, clock, built, msses = make_screen([(BrokenScreen(), "dxcam"), (FakeScreen("mss"), "mss")])
+    grab_all(cam, clock, times=8)
+    out["重建时 dxcam 建不起来（capture.open_camera 自己换了 mss）：就用它，不算\"中途改用\""] = (
+        cam.method == "mss" and msses == [] and cam.dxcam_broken is None and cam.summary() == "截屏用了 dxcam、mss")
+
+    cam, logs, clock, built, msses = make_screen([(BrokenScreen(good_after=3), "dxcam")])
+    grab_all(cam, clock, times=3)
+    grab_all(cam, clock, times=3)  # 又截到了：从头算
+    grab_all(cam, clock, seconds=0.3, times=40)
+    out["出错几秒又截到了（切分辨率等）：不重建"] = len(built) == 1 and len(logs) == 1 and cam.method == "dxcam"
+
+    cam, logs, clock, built, msses = make_screen([(BrokenScreen(), "dxcam")])
+    grab_all(cam, clock, times=3)
+    timing = cam.screen_error_since
+    cam.screen.good_after = 3  # 第 4 张好了
+    got, errors = grab_all(cam, clock)
+    out["截到一张就清掉出错的计时"] = timing == 1001.0 and errors == [] and cam.screen_error_since is None
+
+    cam, logs, clock, built, msses = make_screen([(BrokenScreen("mss"), "mss")])
+    _, errors = grab_all(cam, clock, times=30)
+    out["本来就是 mss 时一直出错（锁屏时 BitBlt 失败等）：不换、不重建，只是跳过"] = (
+        len(errors) == 30 and len(built) == 1 and len(logs) == 1 and cam.method == "mss")
+    return out
+
+
 def no_game_checks():
     out = {}
     t0 = datetime(2026, 11, 30, 14, 28, 23)
@@ -547,7 +653,8 @@ def collect_threads_checks():
 
 def main():
     print("截屏方式（wgc_capture.py）：默认截整个屏幕、可选只抓窗口；只抓窗口什么时候退回；很久没看到游戏时重建截屏对象")
-    checks = {**rules_checks(), **choice_checks(), **panel_checks(), **camera_checks(), **no_game_checks(),
+    checks = {**rules_checks(), **choice_checks(), **panel_checks(), **camera_checks(), **screen_error_checks(),
+              **no_game_checks(),
               **slow_frame_checks(), **dxcam_log_checks(),
               **collect_threads_checks(), **real_checks()}
     return report(checks)
