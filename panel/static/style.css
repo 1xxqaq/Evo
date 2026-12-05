@@ -2279,6 +2279,7 @@ button.watch-mate:focus-visible { outline: 2px solid var(--p3-bg); outline-offse
 /* 剪高光（2026-11-21）：高光包括哪些事件（带录像页那套图标的复选框，勾上的染上事件的颜色）、高级选项里每种事件前后录几秒
    （两个滑块夹着事件的图标：左边那个从右往左填，往外拖是录得多，和 Outplayed 一样） */
 .rec-hl-pick { display: block; }
+.rec-hl-pick[hidden] { display: none; }  /* 上面一行会盖过 hidden（整局保留条件的勾选区）：藏着时照样藏 */
 .rec-hl-chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
 .rec-hl-chip { display: inline-flex; align-items: center; gap: 6px; min-height: 36px; padding: 6px 12px 6px 10px; border: 1px solid var(--border);
   border-radius: 999px; background: var(--card); color: var(--muted); font-size: 13px; cursor: pointer; transition: border-color 0.12s, background-color 0.12s; }

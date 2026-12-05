@@ -535,6 +535,11 @@ def keep_settings_checks(client, token):
         "整局保留条件" in form and '<option value="all" selected>全部保留</option>' in form
         and re.search(r'id="rec-keep-options"[^>]*hidden', form) is not None
         and re.search(r'id="rec-keep-form"[^>]*hidden', form) is None)
+    # 勾选区的 class 有 .rec-hl-pick { display: block }，会盖过 hidden：样式表里要有 [hidden] 那一条，不然选"全部保留"时照样露着
+    css = (Path(panel_recordings.__file__).parent.parent / "panel" / "static" / "style.css").read_text(encoding="utf-8")
+    out["整局保留条件的勾选区藏着时真的看不见（样式表 .rec-hl-pick[hidden] 是 display: none）"] = (
+        'class="setting rec-hl-pick" id="rec-keep-options"' in form
+        and re.search(r"\.rec-hl-pick\[hidden\]\s*\{\s*display:\s*none", css) is not None)
     r = client.post("/settings/recording/keep",
                     data={"keep_mode": "filtered", "keep_champion": "1", "keep_kill": "1", "min_kills": "3", "token": token},
                     headers={"X-Evo-Fetch": "1"})
