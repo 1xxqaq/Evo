@@ -11,6 +11,7 @@
   - 存总结页时只读自己的数据（2026-11-01）：总结页上的队友、自己的名字回到大厅才读，在交对局中的数据之前；
     经验值页每 0.3 秒一张；没读全就直接回大厅，队友照样是总结页的两个（不会先记成对局中的、再被盖掉）
   - 靶场（没有开局画面、也没有结算画面）：不记；中途停止记录：记下，但标待确认
+  - 打完没认出大厅、开局画面，直接看到下一局自己的界面：那一刻就存下上一局（2026-12-05，不用截图）
   - 对局中截图每 0.3 秒一张，结算后回到每秒一张；交火时不用识别引擎
   - 大厅：连续两次读到一样的段位和分数才记
 - 规则（直接测 post_match.settle、calibration.calibrate，不用截图）
@@ -1090,6 +1091,78 @@ def spectator_ownership_checks():
     return checks
 
 
+def next_match_checks():
+    """打完一局没认出大厅和开局画面、直接看到下一局自己的界面：马上把上一局存下（2026-12-05 群友日志：第 6 名那局打完
+    直接进了下一局，Evo 要等下一局也打完才存，中间电脑重启就丢了）。对局中的识别用假的，不用截图。"""
+    engine, legends = mock.Mock(), mock.Mock()
+    legends.identify.return_value = "wraith"
+    legends.name.side_effect = lambda key: {"wraith": "恶灵"}.get(key, key)
+    hud = Hud(engine, legends=legends)
+    names = {"places": {"hud": {"roi": [0, 0, 1, 1]}}, "max_hud_reads": 1}
+    frame = np.zeros((1080, 1920, 3), dtype=np.uint8)
+    top = ({"squads_left": 6, "kills": 1, "assists": 0, "participation": 0, "damage": None, "rp_delta": 79}, {},
+           {"kills", "assists", "participation"})
+    t = datetime(2026, 12, 5, 13, 10)
+    ended = t + timedelta(minutes=9)
+
+    def play(gap_seconds):
+        """开局 → 对局中 → 淘汰画面（第 6 名）→ 过 gap_seconds 秒又看到自己的界面。返回 (那时之前几局, 之后几局, conn, watcher, 日志)。"""
+        conn, log = storage.connect(":memory:"), []
+        post = PostMatch(conn, log=log.append)
+        post.player_name = "Me"
+        watcher = InMatchWatcher(hud, post, log.append, names, weapons=mock.Mock(cfg={"gap_seconds": 1}))
+        watcher.weapons = mock.Mock()
+        watcher.weapons.result.return_value = []
+
+        def count():
+            return conn.execute("SELECT COUNT(*) FROM matches").fetchone()[0]
+
+        with mock.patch.object(hud, "knocked", return_value=False), \
+                mock.patch.object(hud, "mate_legends", return_value=[None, None]), \
+                mock.patch.object(hud, "mode_badge", return_value=None), \
+                mock.patch.object(hud, "top_snip", return_value="top"), \
+                mock.patch.object(hud, "changed", return_value=True), \
+                mock.patch.object(hud, "read_top", return_value=top):
+            post.on_match_start({"mode": "ranked", "map": "残月", "raw_map": "残月"}, t)  # 记录程序里是 ScreenWatcher 交的
+            watcher.update("match_start", frame, t)
+            for second in range(60, 66):
+                watcher.update(None, frame, t + timedelta(seconds=second))
+            post.on_eliminated(6, 0.99, ended)
+            watcher.update("eliminated", frame, ended)
+            before = count()
+            watcher.update(None, frame, ended + timedelta(seconds=gap_seconds))
+            after = count()
+            if gap_seconds > 60:  # 下一局也打完（也没看到开局画面），再回大厅
+                for second in range(1, 6):
+                    watcher.update(None, frame, ended + timedelta(seconds=gap_seconds + second))
+                post.on_eliminated(3, 0.99, ended + timedelta(minutes=20))
+                watcher.update("eliminated", frame, ended + timedelta(minutes=20))
+                watcher.update("lobby", frame, ended + timedelta(minutes=21))
+                post.finish(returned_to_lobby=True)  # 记录程序里是 ScreenWatcher 进大厅时调的
+        return before, after, conn, watcher, log
+
+    out = {}
+    before, after, conn, watcher, log = play(72)  # 日志里是 13:19:27 结束、13:20:41 看到下一局自己的界面
+    def fields(match_id, *keys):
+        row = storage.get_match(conn, match_id)
+        return pick(row, *keys) if row else None
+
+    saved = [line for line in log if "记下一局" in line]
+    out[f"打完 72 秒后直接看到下一局自己的界面（没认出大厅、开局画面）：那一刻就存下上一局（之前 {before} 局，之后 {after} 局；"
+        f"{saved[:1]}）"] = before == 0 and after == 1 and bool(saved)
+    first = fields(1, "placement", "mode", "map", "legend")
+    out[f"  存下的是上一局：第 6 名、排位、残月、恶灵（{first}）"] = first == (6, "ranked", "残月", "恶灵")
+    rows = [fields(m, "placement", "map") for m in (1, 2)]
+    out[f"  下一局照常记，打完回大厅一共两局，上一局没有重复记（{rows}，共 "
+        f"{conn.execute('SELECT COUNT(*) FROM matches').fetchone()[0]} 局）"] = (
+        rows == [(6, "残月"), (3, None)] and conn.execute("SELECT COUNT(*) FROM matches").fetchone()[0] == 2)
+
+    before, after, conn, watcher, log = play(30)
+    out[f"结算后 60 秒以内又看到自己的界面（拿冠军后还能跑几秒）：还是同一局，不存（之后 {after} 局）"] = (
+        after == 0 and watcher.done)
+    return out
+
+
 def main():
     print("0.3.0 新流程：对局中、一局结束、冠军、大厅校准、各来源的优先级")
     try:
@@ -1102,6 +1175,7 @@ def main():
     r = rule_checks()
     checks = {
         **spectator_ownership_checks(),
+        **next_match_checks(),
         **panel_checks(),
         **hud_mode_checks(),
         f"大厅校准：只缺一局的 RP，用差值补上（{r['fill']}）": r["fill"] == (-45, "大厅校准"),
