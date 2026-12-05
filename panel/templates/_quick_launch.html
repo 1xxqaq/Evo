@@ -1,29 +1,38 @@
 {# 总览页「一键启动游戏」卡片（code/game_launch.py）：被动识别已安装的 Apex（Steam / EA App）与常见加速器，
-   提供「一键启动（先开加速器，等几秒再开游戏）」「只开加速器」「直接启动游戏」，支持展开配置切换或手动填 .exe 路径。 #}
+   提供「一键启动（先开加速器，等几秒再开游戏）」「只开加速器」「直接启动游戏」，点「配置」弹出对话框切换或手动填 .exe 路径。
+   放在总览页左边一列、段位卡片下面（2026-12-05 维护者定的：段位卡片做扁，一键启动放进空出来的地方）；
+   卡片按自己的宽度排版：窄（左边一列）时上下排，宽（没有对局时、窗口窄到一列时）时左右排。 #}
 {% set ql = quick_launch %}
-<section class="card launch-bar" id="quick-launch" aria-label="一键启动游戏"
+<section class="card launch-card" id="quick-launch" aria-labelledby="h-quick-launch"
          data-run-url="{{ url_for('launch_run') }}" data-status-url="{{ url_for('launch_status') }}"
          data-config-url="{{ url_for('launch_config') }}" data-token="{{ token }}">
-  <div class="launch-row">
-    <div class="launch-info">
-      <span class="launch-pill" id="ql-game-pill">
+  <div class="card-head">
+    <h2 id="h-quick-launch">一键启动</h2>
+    <button type="button" class="btn-text launch-cfg-open" id="ql-toggle-cfg" aria-haspopup="dialog" aria-controls="ql-dialog">
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"></path><circle cx="16" cy="7" r="2"></circle><circle cx="10" cy="17" r="2"></circle></svg>
+      配置
+    </button>
+  </div>
+  <div class="launch-body">
+    <div class="launch-targets">
+      <div class="launch-target" id="ql-game-pill">
         <span class="launch-dot {{ 'on' if ql.game_running }}" aria-hidden="true"></span>
-        <span class="launch-pill-label">游戏</span>
-        <strong id="ql-game-name">{% if ql.selected_game %}{{ ql.selected_game.name }}{% else %}未识别{% endif %}</strong>
+        <span class="launch-target-label">游戏</span>
+        <strong class="launch-target-name" id="ql-game-name">{% if ql.selected_game %}{{ ql.selected_game.name }}{% else %}未识别{% endif %}</strong>
         <span class="launch-state" id="ql-game-state">{{ '运行中' if ql.game_running else ('已识别' if ql.selected_game else '可手动配置') }}</span>
-      </span>
-      <span class="launch-pill" id="ql-acc-pill">
+      </div>
+      <div class="launch-target" id="ql-acc-pill">
         <span class="launch-dot {{ 'on' if ql.acc_running }}" aria-hidden="true"></span>
-        <span class="launch-pill-label">加速器</span>
-        <strong id="ql-acc-name">{% if ql.selected_acc %}{{ ql.selected_acc.name }}{% elif ql.config.accelerator == 'none' %}不使用{% else %}未识别{% endif %}</strong>
+        <span class="launch-target-label">加速器</span>
+        <strong class="launch-target-name" id="ql-acc-name">{% if ql.selected_acc %}{{ ql.selected_acc.name }}{% elif ql.config.accelerator == 'none' %}不使用{% else %}未识别{% endif %}</strong>
         <span class="launch-state" id="ql-acc-state">{% if ql.selected_acc %}{{ '运行中' if ql.acc_running else '未运行' }}{% elif ql.config.accelerator == 'none' %}直接启动{% else %}可手动配置{% endif %}</span>
-      </span>
+      </div>
     </div>
     <div class="launch-actions">
-      <form method="post" action="{{ url_for('launch_run') }}" class="launch-form" data-ql-action="both">
+      <form method="post" action="{{ url_for('launch_run') }}" class="launch-form launch-form-main" data-ql-action="both">
         <input type="hidden" name="token" value="{{ token }}">
         <input type="hidden" name="action" value="both">
-        <button type="submit" class="btn btn-primary" id="ql-btn-both"
+        <button type="submit" class="btn btn-primary launch-go" id="ql-btn-both"
                 title="加速器未运行时先拉起加速器，等 {{ ql.config.delay }} 秒再启动游戏；已运行时直接启动游戏"
                 {{ 'disabled' if ql.game_running or not ql.selected_game }}>
           {{ '游戏运行中' if ql.game_running else '一键启动' }}
@@ -39,13 +48,15 @@
         <input type="hidden" name="action" value="game">
         <button type="submit" class="btn" id="ql-btn-game" {{ 'disabled' if ql.game_running or not ql.selected_game }}>直接启动游戏</button>
       </form>
-      <button type="button" class="btn-text" id="ql-toggle-cfg" aria-expanded="false" aria-controls="ql-config">配置</button>
     </div>
   </div>
   <p class="launch-status" id="ql-status" role="status" aria-live="polite" hidden></p>
+</section>
 
-  <form method="post" action="{{ url_for('launch_config') }}" class="launch-config" id="ql-config" hidden>
+<dialog class="dialog launch-dialog" id="ql-dialog" aria-labelledby="h-ql-dialog">
+  <form method="post" action="{{ url_for('launch_config') }}" class="launch-config" id="ql-config">
     <input type="hidden" name="token" value="{{ token }}">
+    <h2 id="h-ql-dialog" tabindex="-1" autofocus>一键启动配置</h2>
     <div class="launch-cfg-grid">
       <label class="launch-field">
         <span>游戏来源</span>
@@ -66,52 +77,53 @@
           <option value="custom" {{ 'selected' if ql.config.accelerator == 'custom' }}>{{ ql.config.accelerator_name or '自定义加速器路径' }}</option>
         </select>
       </label>
+    </div>
+    <div class="launch-custom" id="ql-game-path-wrap" {{ 'hidden' if ql.config.game != 'custom' and ql.games }}>
       <label class="launch-field">
-        <span>先开加速器后等待（秒）</span>
-        <input type="number" name="delay" id="ql-cfg-delay" min="{{ ql.delay_range[0] }}" max="{{ ql.delay_range[1] }}"
-               step="1" value="{{ ql.config.delay }}" inputmode="numeric">
+        <span>自定义游戏 .exe 路径</span>
+        <input type="text" name="game_path" id="ql-cfg-game-path" value="{{ ql.config.game_path }}"
+               placeholder="例如 D:\Games\Apex\r5apex_dx12.exe" autocomplete="off" spellcheck="false">
+      </label>
+      <label class="launch-field">
+        <span>给它起个名字（可不填）</span>
+        <input type="text" name="game_name" id="ql-cfg-game-name" value="{{ ql.config.game_name }}"
+               maxlength="{{ ql.name_max }}" placeholder="不填就显示程序文件名" autocomplete="off">
       </label>
     </div>
-    <div class="launch-cfg-paths">
-      <div class="launch-custom" id="ql-game-path-wrap" {{ 'hidden' if ql.config.game != 'custom' and ql.games }}>
-        <label class="launch-field">
-          <span>自定义游戏 .exe 路径</span>
-          <input type="text" name="game_path" id="ql-cfg-game-path" value="{{ ql.config.game_path }}"
-                 placeholder="例如 D:\Games\Apex\r5apex_dx12.exe" autocomplete="off" spellcheck="false">
-        </label>
-        <label class="launch-field">
-          <span>给它起个名字（可不填）</span>
-          <input type="text" name="game_name" id="ql-cfg-game-name" value="{{ ql.config.game_name }}"
-                 maxlength="{{ ql.name_max }}" placeholder="不填就显示程序文件名" autocomplete="off">
-        </label>
-      </div>
-      <div class="launch-custom" id="ql-acc-path-wrap" {{ 'hidden' if ql.config.accelerator != 'custom' }}>
-        <label class="launch-field">
-          <span>自定义加速器 .exe 路径</span>
-          <input type="text" name="accelerator_path" id="ql-cfg-acc-path" value="{{ ql.config.accelerator_path }}"
-                 placeholder="例如 D:\Program Files\UU\uu_launcher.exe" autocomplete="off" spellcheck="false">
-        </label>
-        <label class="launch-field">
-          <span>给它起个名字（可不填）</span>
-          <input type="text" name="accelerator_name" id="ql-cfg-acc-name" value="{{ ql.config.accelerator_name }}"
-                 maxlength="{{ ql.name_max }}" placeholder="不填就显示程序文件名" autocomplete="off">
-        </label>
-      </div>
+    <div class="launch-custom" id="ql-acc-path-wrap" {{ 'hidden' if ql.config.accelerator != 'custom' }}>
+      <label class="launch-field">
+        <span>自定义加速器 .exe 路径</span>
+        <input type="text" name="accelerator_path" id="ql-cfg-acc-path" value="{{ ql.config.accelerator_path }}"
+               placeholder="例如 D:\Program Files\UU\uu_launcher.exe" autocomplete="off" spellcheck="false">
+      </label>
+      <label class="launch-field">
+        <span>给它起个名字（可不填）</span>
+        <input type="text" name="accelerator_name" id="ql-cfg-acc-name" value="{{ ql.config.accelerator_name }}"
+               maxlength="{{ ql.name_max }}" placeholder="不填就显示程序文件名" autocomplete="off">
+      </label>
     </div>
-    <div class="launch-cfg-foot">
-      <span class="setting-desc">只读取本机安装记录与进程名，不修改游戏文件、不模拟点击；启动加速器后请在加速器内确认已开启加速。</span>
-      <div class="launch-cfg-btns">
-        <button type="button" class="btn" id="ql-refresh">重新识别</button>
-        <button type="submit" class="btn btn-primary">保存配置</button>
-      </div>
+    <label class="launch-field launch-delay">
+      <span>先开加速器，等几秒再开游戏</span>
+      <input type="number" name="delay" id="ql-cfg-delay" min="{{ ql.delay_range[0] }}" max="{{ ql.delay_range[1] }}"
+             step="1" value="{{ ql.config.delay }}" inputmode="numeric">
+    </label>
+    <p class="dialog-desc launch-cfg-note">只读取本机安装记录与进程名，不修改游戏文件、不模拟点击；启动加速器后请在加速器内确认已开启加速。</p>
+    <p class="launch-status" id="ql-cfg-status" role="status" aria-live="polite" hidden></p>
+    <div class="dialog-actions launch-cfg-actions">
+      <button type="button" class="btn" id="ql-refresh">重新识别</button>
+      <span class="grow"></span>
+      <button type="button" class="btn-text" id="ql-cfg-cancel">取消</button>
+      <button type="submit" class="btn btn-primary">保存配置</button>
     </div>
   </form>
-</section>
+</dialog>
 <script>
   (function () {
     var box = document.getElementById("quick-launch");
     if (!box) return;
     var statusEl = document.getElementById("ql-status");
+    var cfgStatusEl = document.getElementById("ql-cfg-status");
+    var dialog = document.getElementById("ql-dialog");
     var cfgForm = document.getElementById("ql-config");
     var toggleBtn = document.getElementById("ql-toggle-cfg");
     var refreshBtn = document.getElementById("ql-refresh");
@@ -123,11 +135,13 @@
     var btnAcc = document.getElementById("ql-btn-acc");
     var btnGame = document.getElementById("ql-btn-game");
 
-    function say(msg, isError) {
-      statusEl.textContent = msg || "";
-      statusEl.classList.toggle("is-error", !!isError);
-      statusEl.hidden = !msg;
+    function show(el, msg, isError) {
+      el.textContent = msg || "";
+      el.classList.toggle("is-error", !!isError);
+      el.hidden = !msg;
     }
+    function say(msg, isError) { show(statusEl, msg, isError); }
+    function sayCfg(msg, isError) { show(cfgStatusEl, msg, isError); }  // 对话框里的提示（保存失败要写在表单旁边）
     function syncCustomInputs() {
       if (gamePathWrap && gameSel) gamePathWrap.hidden = gameSel.value !== "custom";
       if (accPathWrap && accSel) accPathWrap.hidden = accSel.value !== "custom";
@@ -183,11 +197,11 @@
     }
 
     toggleBtn.addEventListener("click", function () {
-      var open = cfgForm.hidden;
-      cfgForm.hidden = !open;
-      toggleBtn.setAttribute("aria-expanded", open ? "true" : "false");
-      if (open) syncCustomInputs();
+      sayCfg("");
+      syncCustomInputs();
+      dialog.showModal();
     });
+    document.getElementById("ql-cfg-cancel").addEventListener("click", function () { dialog.close(); });
     if (gameSel) gameSel.addEventListener("change", syncCustomInputs);
     if (accSel) accSel.addEventListener("change", syncCustomInputs);
 
@@ -218,13 +232,12 @@
       fetch(box.dataset.configUrl, { method: "POST", body: new FormData(cfgForm), headers: { "X-Evo-Fetch": "1" } })
         .then(function (r) { return r.json().then(function (d) { return { ok: r.ok && d.ok, data: d }; }); })
         .then(function (res) {
-          if (!res.ok) { say((res.data && res.data.error) || "保存失败", true); return; }
+          if (!res.ok) { sayCfg((res.data && res.data.error) || "保存失败", true); return; }
           if (res.data.state) applyState(res.data.state);
+          dialog.close();
           say(res.data.text || "已保存", false);
-          cfgForm.hidden = true;
-          toggleBtn.setAttribute("aria-expanded", "false");
         })
-        .catch(function () { say("保存失败：Evo 没有回答", true); });
+        .catch(function () { sayCfg("保存失败：Evo 没有回答", true); });
     });
 
     if (refreshBtn) refreshBtn.addEventListener("click", function () {
@@ -233,9 +246,9 @@
       fetch(box.dataset.statusUrl + "?refresh=1", { cache: "no-store" })
         .then(function (r) { return r.json(); })
         .then(function (d) {
-          if (d && d.state) { applyState(d.state); say("已重新识别本机游戏与加速器", false); }
+          if (d && d.state) { applyState(d.state); sayCfg("已重新识别本机游戏与加速器", false); }
         })
-        .catch(function () { say("识别失败：Evo 没有回答", true); })
+        .catch(function () { sayCfg("识别失败：Evo 没有回答", true); })
         .finally(function () { refreshBtn.disabled = false; refreshBtn.textContent = "重新识别"; });
     });
   })();

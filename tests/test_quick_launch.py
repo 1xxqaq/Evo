@@ -117,8 +117,9 @@ def main():
 
         # 6. 总览页渲染、CSRF 保护与配置保存接口
         home = client.get("/").get_data(as_text=True)
-        out["总览页显示一键启动卡片与三个操作按钮（且不含禁用词）"] = (
+        out["总览页显示一键启动卡片与三个操作按钮，配置在对话框里"] = (
             'id="quick-launch"' in home and "一键启动" in home and "只开加速器" in home
+            and '<dialog class="dialog launch-dialog" id="ql-dialog"' in home and 'id="ql-config"' in home
             and "直接启动游戏" in home and "雷神加速器" in home and "Apex Legends（Steam）" in home)
 
         no_tok = client.post("/launch/run", data={"action": "both"},

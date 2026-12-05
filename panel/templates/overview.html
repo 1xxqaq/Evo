@@ -73,9 +73,8 @@
 </a>
 {% endif %}
 
-{% include "_quick_launch.html" %}
-
 {% if not total %}
+{% include "_quick_launch.html" %}
 <div class="card empty-card">
   Evo 当前还没有任何对局记录。
 </div>
@@ -85,7 +84,9 @@
 {{ follow_card() }}
 {% else %}
 
+{# 左边一列：段位卡片（扁的）+ 一键启动（2026-12-05 维护者定的：段位卡片做扁，一键启动放进空出来的地方）；右边 RP 走势跟着拉高 #}
 <div class="ov-top">
+  <div class="ov-left">
   <section class="card rank-card" aria-label="当前段位">
     {% if share %}<div class="share-corner">{{ share_button('分享') }}</div>{% endif %}
     {% if account_view.all %}
@@ -126,6 +127,8 @@
       <div title="从早上 5 点算起，打到凌晨的局仍算前一天"><div class="label">今日局数</div><div class="mini num" data-count>{{ today_games }}</div></div>
     </div>
   </section>
+  {% include "_quick_launch.html" %}
+  </div>
 
   <section class="card chart-card" aria-label="RP 走势">
     <div class="card-head">

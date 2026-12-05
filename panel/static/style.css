@@ -473,10 +473,10 @@ code { font-family: Consolas, monospace; font-size: 13px; padding: 1px 6px; bord
 .tier-gold { --tier: #E5B94A; } .tier-platinum { --tier: #3FBFC4; } .tier-diamond { --tier: #4C9AFF; }
 .tier-master { --tier: #B07CFF; } .tier-predator { --tier: #FF5A5A; } .tier-unknown { --tier: var(--muted); }
 .rank-head { display: flex; align-items: center; gap: 18px; margin: 16px 0 24px; }
-/* 段位卡片和走势图一样高：段位那块占满中间的空白并上下居中，下面的 RP 小统计贴着卡片底部，和走势图底边对齐 */
+/* 总览页左边一列：段位卡片（扁的）+ 一键启动，两张卡片合起来和右边的 RP 走势一样高（2026-12-05 维护者定的：
+   段位卡片做扁，一键启动放进空出来的地方）。段位卡片按内容的高度，多出来的高度给一键启动 */
+.ov-left { display: flex; flex-direction: column; gap: 20px; min-width: 0; }
 .rank-card { display: flex; flex-direction: column; }
-.rank-card .rank-head { flex: 1; }
-.rank-card .mini-stats { margin-top: auto; }
 .rank-badge { width: 68px; height: 68px; flex: none; border-radius: 8px; border: 2px solid var(--tier); color: var(--tier);
   background: color-mix(in srgb, var(--tier) 14%, transparent); display: flex; align-items: center; justify-content: center; font-size: 24px; font-weight: 700; }
 /* 段位图标（panel/static/ranks/，由 icons.py 生成）：段数写在底部铭牌上，位置和大小按铭牌（--x/--y/--h，占图标边长的百分比） */
@@ -493,6 +493,17 @@ code { font-family: Consolas, monospace; font-size: 13px; padding: 1px 6px; bord
 .bar { height: 8px; border-radius: 999px; background: var(--row-border); overflow: hidden; display: flex; }
 .mini-stats { display: flex; gap: 28px; margin-top: 20px; padding-top: 18px; border-top: 1px solid var(--border); }
 .mini { font-size: 22px; font-weight: 600; margin-top: 2px; }
+/* 扁的段位卡片：边距、图标、字号都收小一档 */
+.rank-card { padding: 18px 22px; }
+.rank-card .rank-head { gap: 16px; margin: 10px 0 14px; }
+.rank-card .rank-emblem { width: 72px; height: 72px; }
+.rank-card .rank-badge { width: 56px; height: 56px; font-size: 20px; }
+.rank-card .rank-name { font-size: 22px; }
+.rank-card .rank-points { font-size: 22px; line-height: 1.25; }
+.rank-card .rank-points .unit { font-size: 13px; }
+.rank-card .rank-empty { margin: 10px 0 14px; }
+.rank-card .mini-stats { gap: 24px; margin-top: 0; padding-top: 12px; }
+.rank-card .mini { font-size: 19px; }
 
 .chart-card { display: flex; flex-direction: column; min-width: 0; }
 .chart { position: relative; flex: 1; min-height: 200px; }
@@ -2942,31 +2953,50 @@ button.watch-mate:focus-visible { outline: 2px solid var(--p3-bg); outline-offse
 .range-pick-pop .btn { align-self: flex-end; }
 
 /* ---------- 总览页：一键启动游戏（_quick_launch.html、game_launch.py，2026-12-04） ---------- */
-.launch-bar { padding: 14px 18px; margin-bottom: 16px; }
-.launch-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 16px; }
-.launch-info { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
-.launch-pill { display: inline-flex; align-items: center; gap: 6px; padding: 5px 10px; border: 1px solid var(--border);
-  border-radius: 999px; background: var(--inset); font-size: 13px; }
-.launch-pill-label, .launch-state { color: var(--muted); font-size: 12px; }
-.launch-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--muted); opacity: 0.45; flex: none; }
-.launch-dot.on { background: var(--good); opacity: 1; }
-.launch-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-.launch-form { margin: 0; }
-.launch-status { margin: 8px 0 0; font-size: 13px; color: var(--muted); }
+/* 2026-12-05 起放在左边一列、段位卡片下面：卡片按自己的宽度排版（container query），
+   窄时上下排（两行状态 + 一个大按钮 + 两个小按钮），宽（没有对局时、窗口窄到一列时）时状态在左、按钮在右 */
+.launch-card { flex: 1; display: flex; flex-direction: column; padding: 18px 22px; container: launch / inline-size; }
+.launch-card .card-head { margin-bottom: 8px; }
+.launch-cfg-open { display: inline-flex; align-items: center; gap: 6px; margin-right: -10px; }
+.launch-body { flex: 1; display: flex; flex-direction: column; gap: 14px; }
+.launch-targets { display: flex; flex-direction: column; }
+.launch-target { display: flex; align-items: center; gap: 10px; min-width: 0; padding: 9px 0; font-size: 14px; }
+.launch-target + .launch-target { border-top: 1px solid var(--row-border); }
+.launch-target-label { flex: none; width: 3.5em; color: var(--muted); font-size: 13px; }
+.launch-target-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.launch-state { flex: none; color: var(--muted); font-size: 12px; }
+.launch-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); opacity: 0.45; flex: none; }
+.launch-dot.on { background: var(--good); opacity: 1; box-shadow: 0 0 0 3px color-mix(in srgb, var(--good) 22%, transparent); }
+.launch-actions { margin-top: auto; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.launch-form { margin: 0; display: flex; }
+.launch-form-main { grid-column: 1 / -1; }
+.launch-actions .btn { flex: 1; justify-content: center; min-height: 38px; }
+.launch-go { min-height: 44px !important; font-size: 15px; font-weight: 600; letter-spacing: 0.04em; }
+.launch-status { margin: 10px 0 0; font-size: 13px; color: var(--muted); }
 .launch-status.is-error { color: var(--bad); }
 .launch-status[hidden] { display: none; }
-.launch-config { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--row-border); }
-.launch-config[hidden] { display: none; }
-.launch-cfg-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px 14px; }
-.launch-cfg-paths { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 14px; margin-top: 10px; }
-.launch-field { display: flex; flex-direction: column; gap: 5px; font-size: 13px; color: var(--muted); }
+@container launch (min-width: 760px) {
+  .launch-body { flex-direction: row; align-items: center; gap: 24px; }
+  .launch-targets { flex: 1; min-width: 0; }
+  .launch-actions { margin-top: 0; display: flex; align-items: center; }
+  .launch-form-main { grid-column: auto; }
+  .launch-actions .btn { flex: none; }
+  .launch-go { padding-left: 28px; padding-right: 28px; }
+}
+/* 配置对话框 */
+.dialog.launch-dialog { width: min(560px, calc(100vw - 32px)); }
+.launch-cfg-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 14px; }
+.launch-field { display: flex; flex-direction: column; gap: 6px; font-size: 13px; color: var(--muted); }
 .launch-field[hidden] { display: none; }
-.launch-custom { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: 10px; }
+.launch-custom { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: 12px 14px; }
 .launch-custom[hidden] { display: none; }
+.launch-delay { max-width: 220px; }
 .launch-field select, .launch-field input { font: inherit; color: var(--text); background: var(--select-bg);
-  border: 1px solid var(--input-border); border-radius: 6px; padding: 7px 10px; min-height: 36px; }
-.launch-cfg-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; margin-top: 12px; }
-.launch-cfg-btns { display: flex; gap: 8px; flex: none; }
-@container page (max-width: 760px) {
-  .launch-cfg-grid, .launch-cfg-paths { grid-template-columns: 1fr; }
+  border: 1px solid var(--input-border); border-radius: 6px; padding: 7px 10px; min-height: 38px; }
+.launch-field select:focus-visible, .launch-field input:focus-visible { outline: 2px solid var(--p3-bg); outline-offset: 1px; }
+.launch-cfg-note { font-size: 12px; line-height: 1.6; }
+.launch-config .launch-status { margin: -6px 0 0; }
+.launch-cfg-actions { flex-wrap: wrap; }
+@media (max-width: 560px) {
+  .launch-cfg-grid, .launch-custom { grid-template-columns: 1fr; }
 }
