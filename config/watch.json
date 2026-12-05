@@ -77,6 +77,7 @@
     },
     "twitch": {
       "name": "Twitch",
+      "proxy": true,
       "room_url": "https://www.twitch.tv/{room}",
       "room_pattern": "[A-Za-z0-9_]{1,25}",
       "player": "hls",

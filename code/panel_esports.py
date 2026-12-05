@@ -59,9 +59,11 @@ import live_status
 import map_rotation
 import qr
 import scrims_data
+import twitch_chat
 import watch_bilibili
 import watch_douyin
 import watch_douyu
+import watch_proxy
 import watch_twitch
 
 bp = Blueprint("esports", __name__)
@@ -194,8 +196,56 @@ def follow_config(data):
 
 @bp.app_context_processor
 def _follow_context():
-    """设置页的"开播通知"开关要的（每个页面都能用）：开没开、关注了几位。"""
-    return {"esports_follow": {"notify": follows.notify() is True, "count": len(follows.ids())}}
+    """设置页的"开播通知"和"直播独立代理"要的（每个页面都能用）。"""
+    return {
+        "esports_follow": {"notify": follows.notify() is True, "count": len(follows.ids())},
+        "esports_proxy": watch_proxy.view(),
+    }
+
+
+@bp.post("/esports/proxy")
+def proxy_setting():
+    """设置页"直播独立代理"（Issue #17）：保存开关与 HTTP 代理地址，只影响 Evo 的境外直播平台请求，不改系统代理。
+    开关照旧提交、跳回这一栏；代理地址改了就存（页面脚本带 X-Evo-Fetch: 1，回 {ok, text}，结果写在那一行下面，
+    同 panel_app.setting_saved；docs/面板.md"改了就存"）。话越短越好（2026-12-05"文字说明越少越好"）。"""
+    on = (request.form.get("on") == "1") if "on" in request.form else None
+    address = request.form.get("url") if "url" in request.form else None
+    is_fetch = request.headers.get("X-Evo-Fetch") == "1"
+    try:
+        state = watch_proxy.save(enabled_flag=on, address=address)
+    except watch_proxy.ProxyConfigError as e:
+        if is_fetch:
+            return jsonify(ok=False, text=f"没保存：{e}"), 400
+        flash(str(e), "error")
+        return redirect(url_for("settings") + "#h-follow")
+    live_status.retry_twitch()
+    with _status_lock:
+        _status["at"] = 0.0
+    follow_alerts.wake.set()
+    if on is True:
+        msg = "已开启直播独立代理" if state["valid"] else "已开启直播独立代理，还要填代理地址"
+        log.info("直播代理：已开启（%s），仅境外直播平台走代理", state["display"] or "还没填地址")
+    elif on is False:
+        msg = "已关闭直播独立代理"
+        log.info("直播代理：已关闭")
+    else:
+        if not state["valid"]:
+            msg = "已清空"
+        else:
+            msg = "已保存" if state["enabled"] else "已保存，打开上面的开关才生效"
+        log.info("直播代理：更新地址为 %s", state["display"] or "（空）")
+    if is_fetch:
+        return jsonify(ok=True, text=msg, proxy={k: state[k] for k in ("enabled", "valid", "display")})
+    flash(msg, "ok")
+    return redirect(url_for("settings") + "#h-follow")
+
+
+@bp.post("/esports/proxy/test")
+def proxy_test():
+    """测试直播独立代理能否经 CONNECT 隧道连上 Twitch（只测试代理连通性，不修改设置或系统代理）。"""
+    address = request.form.get("url") if "url" in request.form else None
+    result = watch_proxy.test_proxy(address)
+    return jsonify(**result)
 
 
 @bp.post("/esports/follow/<player_id>")
@@ -379,11 +429,14 @@ def status_view(got):
 
 def watch_page_data(data, members, selected, status_url):
     """看直播页里的脚本要的东西（赛事的和主播的一样）。"""
+    proxy = watch_proxy.view()
     return {"players": members, "platforms": data["platforms"], "selected": selected,
             "status_url": status_url, "game_url": url_for("esports.game"),
             "mpegts_url": url_for("static", filename="vendor/mpegts.js"), "token": current_app.config["TOKEN"],
             "failed_url": url_for("esports.play_failed", player_id="_").rsplit("/", 1)[0] + "/",  # 后面接选手 id
             "follow": follow_config(data),  # 关注（星星按钮、名单最上面"我关注的"一组）
+            "proxy": {"enabled": proxy["enabled"], "valid": proxy["valid"], "display": proxy["display"],
+                      "settings_url": url_for("settings") + "#h-follow"},
             # 要登录才能看高画质的平台：现在登录着没有（打开页面时隔 6 小时向平台核对一次）、登录用的三个接口
             "accounts": {key: module.account(check=True) for key, module in {**LOGINS, **WINDOW_LOGINS}.items()},
             # window：登录是可选的、在另开的小窗口里登录（斗鱼）；没有这一项的是扫码登录、登录了才用 Evo 自己的播放器（B站）
@@ -540,25 +593,35 @@ def danmaku_info(player_id):
         return jsonify(ok=False, reason="upstream", detail=str(e))
     if found is None:
         return jsonify(ok=False, reason="unsupported"), 404
-    if found["platform"] == "douyin":  # 抖音：页面连不了，连面板的这个地址，由 Evo 的后台去连抖音再转过来
+    if found["platform"] == "douyin" or (found["platform"] == "twitch" and watch_proxy.uses_proxy("twitch")):
+        # 抖音（页面带不了 Cookie/来源页）或开启独立代理时的 Twitch（不改系统代理）：由 Evo 后台连弹幕再转给页面
         found = {**found, "feed": url_for("esports.danmaku_feed", player_id=player_id, s=_slot(), t=current_app.config["TOKEN"])}
     return jsonify(ok=True, **found)
 
 
 @bp.get("/esports/danmaku-feed/<player_id>")
 def danmaku_feed(player_id):
-    """抖音的弹幕（douyin_chat.py）：Evo 的后台连抖音的弹幕服务器，把弹幕一条条转给页面（text/event-stream，每条是 {"text": 内容}）。
-    要带面板的口令（别的网页不能让 Evo 去连平台）；每一格一次只转一路。页面断开就跟着断开抖音。连不上回 502 和原因。"""
+    """后台转发弹幕（抖音 douyin_chat.py，或开启直播独立代理时的 Twitch twitch_chat.py）：
+    把弹幕一条条转给页面（text/event-stream，每条是 {"text": 内容}，可选带 "color"）。
+    要带面板的口令（别的网页不能让 Evo 去连平台）；每一格一次只转一路。页面断开就跟着断开平台。连不上回 502 和原因。"""
     if not _valid_token():
         abort(403)
     player = _player(player_id)
-    if player is None or player["platform"] != "douyin" or not danmaku.supported("douyin"):
+    if player is None:
+        abort(404)
+    platform = player["platform"]
+    if platform == "douyin" and danmaku.supported("douyin"):
+        opener_cls = douyin_chat.Feed
+    elif platform == "twitch" and watch_proxy.uses_proxy("twitch") and danmaku.supported("twitch"):
+        opener_cls = twitch_chat.Feed
+    else:
         abort(404)
     try:
-        feed = douyin_chat.Feed(player["room"])
-    except Exception as e:  # noqa: BLE001  没开播、连不上、被拒绝：页面就不显示弹幕
-        log.info("看直播：douyin 房间 %s 的弹幕没连上：%s", player["room"], e)
-        return jsonify(ok=False, reason="upstream", detail=str(e)), 502
+        feed = opener_cls(player["room"])
+    except Exception as e:  # noqa: BLE001  没开播、代理不可用、连不上、被拒绝：页面就不显示弹幕
+        log.info("看直播：%s 房间 %s 的弹幕没连上：%s", platform, player["room"], e)
+        reason = "unreachable" if platform == "twitch" and watch_proxy.uses_proxy("twitch") else "upstream"
+        return jsonify(ok=False, reason=reason, detail=str(e)), 502
     slot = _slot()
     with _playing_lock:
         old, _chats[slot] = _chats.get(slot), feed
@@ -571,17 +634,18 @@ def danmaku_feed(player_id):
         quiet = time.monotonic()
         try:
             for batch in feed.texts():
-                for text in batch[:20]:  # 一次最多转 20 条：再多页面也显示不下
-                    yield "data: " + json.dumps({"text": text}, ensure_ascii=False) + "\n\n"
+                for item in batch[:20]:  # 一次最多转 20 条：再多页面也显示不下
+                    payload = item if isinstance(item, dict) else {"text": item}
+                    yield "data: " + json.dumps(payload, ensure_ascii=False) + "\n\n"
                 if batch:
                     quiet = time.monotonic()
                 elif time.monotonic() - quiet > 15:  # 没有弹幕时隔一会儿发一行空的：页面走了这里才发现得了
                     quiet = time.monotonic()
                     yield ": keep\n\n"
-        except douyin_chat.ChatError as e:
-            log.info("看直播：douyin 房间 %s 的弹幕断了：%s", room, e)
+        except (douyin_chat.ChatError, twitch_chat.ChatError) as e:
+            log.info("看直播：%s 房间 %s 的弹幕断了：%s", platform, room, e)
 
-    log.info("看直播：开始转 douyin 房间 %s 的弹幕", room)
+    log.info("看直播：开始转 %s 房间 %s 的弹幕", platform, room)
     return Response(events(), mimetype="text/event-stream", headers={"Cache-Control": "no-store"})
 
 
@@ -634,7 +698,8 @@ def stream(player_id):
         relay.start()
     except flv_relay.RelayError as e:
         log.info("看直播：%s 房间 %s 播不了：%s", player["platform"], player["room"], e)
-        return jsonify(ok=False, reason=e.code, detail=str(e)), 502
+        reason = "unreachable" if (player["platform"] == "twitch" and watch_proxy.uses_proxy("twitch") and "代理" in str(e)) else e.code
+        return jsonify(ok=False, reason=reason, detail=str(e)), 502
     mimetype = getattr(relay, "mimetype", "video/x-flv")
     mimetype = getattr(relay, "mimetype", mimetype)  # B站：接上以后才知道是 FLV 还是 TS
     log.info("看直播：开始中转 %s 房间 %s（清晰度 %s，%s%s）", player["platform"], player["room"], rate, mimetype,

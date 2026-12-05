@@ -36,6 +36,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 
 import abogus
+import watch_proxy
 from paths import CONFIG_DIR
 
 CONFIG = json.loads((CONFIG_DIR / "watch.json").read_text(encoding="utf-8"))
@@ -54,6 +55,7 @@ TWITCH_QUERY = ("query($l:[String!]){users(logins:$l){login displayName profileI
                 "stream{createdAt title type}}}")  # 一次查多个登录名（最多 100 个）
 _device = [""]  # Twitch 的 Device-ID：32 位小写十六进制，进程里生成一次，只在内存里（不存盘、不交给页面）
 _twitch_down = [0.0]  # 这个时刻以前不再问 Twitch（刚才连不上），直接回"连不上"
+_twitch_down_msg = [""]  # 记录刚才连不上 Twitch 的原因（开启独立代理时保留明确的代理报错）
 
 _cookies = http.cookiejar.CookieJar()  # 只给抖音用：游客 Cookie，只在内存里
 _cookie_opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(_cookies))
@@ -117,15 +119,15 @@ def _json(body, who):
 
 # ---------- 联网 ----------
 
-def fetch(url, headers, limit=MAX_BYTES, until=None, cookies=False, data=None, timeout=None):
+def fetch(url, headers, limit=MAX_BYTES, until=None, cookies=False, data=None, timeout=None, platform=None):
     """下载一个地址（data 是字节时 POST 这些字节，不给是 GET），最多读 limit 字节；给了 until（正则）时读到它出现就停
     （抖音的直播间网页有 1 MB，要的房间号在前面）。timeout 没给时用 CONFIG["timeout"]（Twitch 自己在配置里写了 5 秒）。
+    platform 没给时看 watch_proxy.scope() 标的平台；两样都没有就走默认网络（开了直播代理也不生效），新加的调用要么传 platform，要么包在 with watch_proxy.scope(平台): 里。
     连不上、状态码不是 200 抛 StatusError。测试时整个换掉。"""
     request = urllib.request.Request(url, data=data, headers=headers)
-    opener = _cookie_opener.open if cookies else urllib.request.urlopen
     wait = CONFIG["timeout"] if timeout is None else timeout
     try:
-        with opener(request, timeout=wait) as response:
+        with watch_proxy.urlopen(platform, request, timeout=wait, cookies=_cookies if cookies else None) as response:
             body = b""
             while len(body) < limit:
                 chunk = response.read(min(CHUNK, limit - len(body)))
@@ -142,6 +144,8 @@ def fetch(url, headers, limit=MAX_BYTES, until=None, cookies=False, data=None, t
         except OSError:
             detail = b""
         raise StatusError(f"HTTP {e.code}", e.code, detail) from e
+    except watch_proxy.ProxyError as e:
+        raise StatusError(str(e)) from e
     except OSError as e:
         raise StatusError(f"连不上（{e}）") from e
 
@@ -319,26 +323,29 @@ def parse_twitch(body, rooms):
 
 def check_douyu(rooms, get):
     out = {}
-    for room in rooms:
-        try:
-            body = get(PLATFORMS["douyu"]["info_url"].format(room=room), _headers("douyu", room))
-        except StatusError as e:
-            if e.status != 404:
-                raise
-            out[room] = result(MISSING)
-        else:
-            out[room] = parse_douyu(body)
+    with watch_proxy.scope("douyu"):
+        for room in rooms:
+            try:
+                body = get(PLATFORMS["douyu"]["info_url"].format(room=room), _headers("douyu", room))
+            except StatusError as e:
+                if e.status != 404:
+                    raise
+                out[room] = result(MISSING)
+            else:
+                out[room] = parse_douyu(body)
     return out
 
 
 def check_huya(rooms, get):
-    return {room: parse_huya(get(PLATFORMS["huya"]["info_url"].format(room=room), _headers("huya", room)))
-            for room in rooms}
+    with watch_proxy.scope("huya"):
+        return {room: parse_huya(get(PLATFORMS["huya"]["info_url"].format(room=room), _headers("huya", room)))
+                for room in rooms}
 
 
 def check_bilibili(rooms, get):
     url = PLATFORMS["bilibili"]["batch_url"] + "".join(f"&room_ids={room}" for room in rooms)
-    return parse_bilibili(get(url, _headers("bilibili")), rooms)
+    with watch_proxy.scope("bilibili"):
+        return parse_bilibili(get(url, _headers("bilibili")), rooms)
 
 
 _douyin_inner = {}  # 抖音房间号 → 正在播的那一场的内部房间号（只在内存里）
@@ -400,12 +407,13 @@ def douyin_enter(room, get=None):
     """问抖音的 room/web/enter（这个房间现在在不在播），返回回包（解开 gzip 以后的）。要先有游客 Cookie（ttwid）：
     没有就开一下首页，读到响应头就停。连不上、空回包（被拦）抛 StatusError。"""
     cfg, get = PLATFORMS["douyin"], get or fetch
-    if not any(cookie.name == "ttwid" for cookie in _cookies):
-        get(cfg["home_url"], {**_headers("douyin"), "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"},
-            limit=1, cookies=True)
-    token = "".join(secrets.choice(string.ascii_letters + string.digits) for _ in range(107))
-    query = urllib.parse.urlencode([*map(tuple, cfg["enter_params"]), ("web_rid", room), ("msToken", token)])
-    body = get(f"{cfg['enter_url']}?{query}", {**_headers("douyin"), "Accept-Encoding": "gzip"}, cookies=True)
+    with watch_proxy.scope("douyin"):
+        if not any(cookie.name == "ttwid" for cookie in _cookies):
+            get(cfg["home_url"], {**_headers("douyin"), "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"},
+                limit=1, cookies=True)
+        token = "".join(secrets.choice(string.ascii_letters + string.digits) for _ in range(107))
+        query = urllib.parse.urlencode([*map(tuple, cfg["enter_params"]), ("web_rid", room), ("msToken", token)])
+        body = get(f"{cfg['enter_url']}?{query}", {**_headers("douyin"), "Accept-Encoding": "gzip"}, cookies=True)
     if body[:2] == b"\x1f\x8b":
         try:
             body = gzip.decompress(body)
@@ -425,8 +433,9 @@ def douyin_inner(room, get=None):
     """开抖音的直播间网页，读出现在这一场的内部房间号；网页里没有返回 None，被拦抛 StatusError。"""
     cfg = PLATFORMS["douyin"]
     page_headers = {**_headers("douyin"), "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"}
-    page = (get or fetch)(cfg["page_url"].format(room=room), page_headers, limit=cfg["page_max_bytes"],
-                          until=DOUYIN_ROOM_ID, cookies=True)
+    with watch_proxy.scope("douyin"):
+        page = (get or fetch)(cfg["page_url"].format(room=room), page_headers, limit=cfg["page_max_bytes"],
+                              until=DOUYIN_ROOM_ID, cookies=True)
     return parse_douyin_page(page)
 
 
@@ -436,7 +445,8 @@ def douyin_info(inner, get=None):
     token = "".join(secrets.choice(string.ascii_letters + string.digits) for _ in range(107))
     params = [*cfg["info_params"], ("room_id", inner), ("msToken", token)]
     url = abogus.signed_url(cfg["info_url"], params, cfg["user_agent"])
-    return (get or fetch)(url, _headers("douyin"), cookies=True)
+    with watch_proxy.scope("douyin"):
+        return (get or fetch)(url, _headers("douyin"), cookies=True)
 
 
 def _douyin_room(inner, get):
@@ -444,8 +454,18 @@ def _douyin_room(inner, get):
 
 
 def retry_twitch():
-    """玩家在看直播页点了"重试"（2026-11-25 用户要的）：忘掉刚才的"连不上"，下一次查开播马上再问 Twitch。"""
+    """玩家在看直播页点了"重试"（2026-11-25 用户要的）或改了直播代理设置：忘掉刚才的"连不上"，下一次查开播马上再问 Twitch。"""
     _twitch_down[0] = 0.0
+    _twitch_down_msg[0] = ""
+
+
+def _twitch_error_text(error):
+    if watch_proxy.uses_proxy("twitch"):
+        text = str(error)
+        if "代理" in text:
+            return text
+        return watch_proxy.describe_error(error, "twitch")
+    return f"连不上 Twitch（{error}）"
 
 
 def check_twitch(rooms, get=None):
@@ -455,29 +475,34 @@ def check_twitch(rooms, get=None):
     回包里有 errors、回的不认识算"这次没查到"（state 是 error，不算连不上、不冷却）。"""
     cfg, get = PLATFORMS["twitch"], get or fetch
     if time.time() < _twitch_down[0]:
-        return {room: result(ERROR, error="连不上 Twitch", unreachable=True) for room in rooms}
+        return {room: result(ERROR, error=_twitch_down_msg[0] or "连不上 Twitch", unreachable=True) for room in rooms}
     size = max(1, _int(cfg.get("batch_size")) or 100)
     wait = cfg.get("timeout") or CONFIG["timeout"]
     headers = {**_headers("twitch"), "Content-Type": "text/plain;charset=UTF-8"}
     out = {}
-    for start in range(0, len(rooms), size):
-        batch = rooms[start:start + size]
-        try:
-            body = get(cfg["gql_url"], headers, data=twitch_body(batch), timeout=wait)
-        except StatusError as e:
-            if e.status is not None:
-                raise  # 平台回了 HTTP 错误：照旧当这次没查到（不算连不上）
-            _twitch_down[0] = time.time() + (_int(cfg.get("unreachable_retry_seconds")) or 120)
-            return {**out, **{room: result(ERROR, error=f"连不上 Twitch（{e}）", unreachable=True)
-                              for room in rooms if room not in out}}
-        except OSError as e:  # 测试时换掉的联网函数可能直接抛 OSError
-            _twitch_down[0] = time.time() + (_int(cfg.get("unreachable_retry_seconds")) or 120)
-            return {**out, **{room: result(ERROR, error=f"连不上 Twitch（{e}）", unreachable=True)
-                              for room in rooms if room not in out}}
-        try:
-            out.update(parse_twitch(body, batch))
-        except StatusError as e:  # Twitch 回了错误、回的不认识：这一批当作没查到，不算连不上
-            out.update({room: result(ERROR, error=str(e)) for room in batch})
+    with watch_proxy.scope("twitch"):
+        for start in range(0, len(rooms), size):
+            batch = rooms[start:start + size]
+            try:
+                body = get(cfg["gql_url"], headers, data=twitch_body(batch), timeout=wait)
+            except StatusError as e:
+                if e.status is not None:
+                    raise  # 平台回了 HTTP 错误：照旧当这次没查到（不算连不上）
+                msg = _twitch_error_text(e)
+                _twitch_down[0] = time.time() + (_int(cfg.get("unreachable_retry_seconds")) or 120)
+                _twitch_down_msg[0] = msg
+                return {**out, **{room: result(ERROR, error=msg, unreachable=True)
+                                  for room in rooms if room not in out}}
+            except OSError as e:  # 测试时换掉的联网函数可能直接抛 OSError
+                msg = _twitch_error_text(e)
+                _twitch_down[0] = time.time() + (_int(cfg.get("unreachable_retry_seconds")) or 120)
+                _twitch_down_msg[0] = msg
+                return {**out, **{room: result(ERROR, error=msg, unreachable=True)
+                                  for room in rooms if room not in out}}
+            try:
+                out.update(parse_twitch(body, batch))
+            except StatusError as e:  # Twitch 回了错误、回的不认识：这一批当作没查到，不算连不上
+                out.update({room: result(ERROR, error=str(e)) for room in batch})
     return out
 
 
@@ -539,6 +564,8 @@ def describe(found):
     if found["state"] == MISSING:
         return "房间不存在"
     if found.get("unreachable"):
+        if watch_proxy.uses_proxy("twitch") and found.get("error"):
+            return found["error"]
         return "连不上 Twitch（在国内要能访问国外网站）"
     return f"没查到（{found['error']}）"
 

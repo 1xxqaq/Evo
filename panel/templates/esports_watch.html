@@ -389,11 +389,17 @@
         if (!box.hidden && !fav) shown++;
       });
       $("watch-none").hidden = shown > 0;
-      // Twitch 连不上（网络层失败：在国内要能访问国外网站）：名单上方说一句；连上了就藏起来
-      $("watch-unreachable").hidden = !data.players.some(function (x) {
+      // Twitch 连不上（网络层失败：未开独立代理时提示在国内要能访问国外网站；开了独立代理时明确提示代理不可用）
+      var downBar = $("watch-unreachable");
+      downBar.hidden = !data.players.some(function (x) {
         var s = info(x.id);
         return x.platform === "twitch" && !!s && !!s.unreachable;
       });
+      if (!downBar.hidden && data.proxy && data.proxy.enabled) {
+        downBar.textContent = data.proxy.valid
+          ? "直播代理不可用（" + data.proxy.display + "），连不上 Twitch，请检查代理软件或在设置 → 电竞修改代理"
+          : "已开启直播独立代理但未填写有效地址，无法连接 Twitch，请到设置 → 电竞填写代理地址";
+      }
       var count = $("watch-count");
       count.textContent = "";
       if (st.status) count.append("在播 ", el("span", "num watch-count-live", liveTotal), " / ", el("span", "num", data.players.filter(function (x) { return !x.main && !x.off; }).length), data.solo ? " 位" : " 人");
@@ -553,13 +559,26 @@
       if (text) box.append(el("p", "watch-msg-text", text));
       return box;
     }
-    // 连不上 Twitch（在国内要能访问国外网站）时这一格显示的（文字是用户 2026-11-25 定的）和一个"重试"按钮：onRetry(按钮)
-    function twitchDown(onRetry) {
-      var box = message("啊哦，看起来你不具备看Twitch的“环境”，重试一下吧", "你知道怎么做的，对吧");
+    // 连不上 Twitch（未开独立代理时的文字是用户 2026-11-25 定的；开启直播独立代理时明确提示代理不可用）和一个"重试"按钮：onRetry(按钮)
+    function twitchDown(onRetry, detail) {
+      var box;
+      if (data.proxy && data.proxy.enabled) {
+        var fallbackText = data.proxy.valid
+          ? "已开启直播独立代理（" + data.proxy.display + "），请确认代理软件已启动且节点可用。"
+          : "已开启直播独立代理，但还没有填写有效的代理地址。";
+        box = message("直播代理不可用，连不上 Twitch", detail || fallbackText);
+      } else {
+        box = message("啊哦，看起来你不具备看Twitch的“环境”，重试一下吧", "你知道怎么做的，对吧");
+      }
       var again = el("button", "watch-primary", "重试");
       again.type = "button";
       again.addEventListener("click", function () { onRetry(again); });
       box.append(again);
+      if (data.proxy && data.proxy.enabled && data.proxy.settings_url) {
+        var cfg = el("a", "watch-secondary", "检查代理设置");
+        cfg.href = data.proxy.settings_url;
+        box.append(cfg);
+      }
       return box;
     }
 
@@ -632,8 +651,8 @@
         // 退路：平台开关关了、这个平台还不能在窗口里播，或者刚才没播成。按钮用玩家自己的默认浏览器打开直播间（2026-11-17 用户定的）
         key = "fallback:" + p.id + ":" + (st.playFailed[p.id] ? "failed" : "") + (st.unreachable[p.id] ? ":down" : "");
         build = function () {
-          // 连不上 Twitch（在国内要能访问国外网站）：和名单上连不上时一样的说法，点"重试"再要一次地址
-          if (st.unreachable[p.id]) return twitchDown(function () { delete st.playFailed[p.id]; delete st.unreachable[p.id]; render(); });
+          // 连不上 Twitch（在国内要能访问国外网站，或独立代理不可用）：和名单上连不上时一样的说法，点"重试"再要一次地址
+          if (st.unreachable[p.id]) return twitchDown(function () { delete st.playFailed[p.id]; delete st.unreachable[p.id]; render(); }, st.playFailed[p.id]);
           var box = message(p.platform_name + "的直播暂时不能在 Evo 里直接播放", "可以去" + p.platform_name + "看 " + p.name + " 的直播，会用你的浏览器打开。");
           var link = el("a", "watch-primary", "打开" + p.platform_name + "直播间");
           link.href = p.url;
@@ -935,12 +954,15 @@
       var chat = cell.chat = { id: p.id, socket: null, beat: null, retry: null, tries: 0 };
       function connect(found) {
         if (cell.chat !== chat) return;
-        if (found.feed) {  // 抖音：页面连不了抖音，由 Evo 的后台去连，这里收它转过来的（一行一条）
+        if (found.feed) {  // 抖音 / 开启独立代理的 Twitch：由 Evo 的后台去连，这里收它转过来的（一行一条）
           var source = chat.socket = new EventSource(found.feed);
           source.onmessage = function (e) {
             if (cell.chat !== chat) return;
             chat.tries = 0;
-            try { shoot(cell, String(JSON.parse(e.data).text || ""), ""); } catch (err) {}
+            try {
+              var dmMsg = JSON.parse(e.data);
+              shoot(cell, String(dmMsg.text || ""), String(dmMsg.color || ""));
+            } catch (err) {}
           };
           source.onerror = function () { if (cell.chat !== chat || ++chat.tries > 5) source.close(); };  // 浏览器自己会重连，连着不行就算了
           return;
