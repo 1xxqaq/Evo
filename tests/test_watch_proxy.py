@@ -16,6 +16,7 @@ import hashlib
 import http.server
 import json
 import os
+import re
 import select
 import socket
 import socketserver
@@ -463,7 +464,23 @@ def unavailable_and_panel_checks(out):
     no_tok_save = client.post("/esports/proxy", data={"on": "1", "url": "http://127.0.0.1:7890"}).status_code
     no_tok_test = client.post("/esports/proxy/test", data={"url": "http://127.0.0.1:7890"}).status_code
     bad_save = client.post("/esports/proxy", data={"token": token, "url": "socks5://127.0.0.1:7891"},
+                           headers={"X-Evo-Fetch": "1"})
+    off_save = client.post("/esports/proxy", data={"token": token, "url": "http://127.0.0.1:7890"},
                            headers={"X-Evo-Fetch": "1"}).get_json()
+    watch_proxy.save(enabled_flag=True, address="")
+    settings_missing = client.get("/settings").get_data(as_text=True)
+    # 2026-11-28 改了就存（没有看得见的"保存"按钮）、2026-12-05 文字说明越少越好：代理地址按回车 / 粘贴 / 点别处就存，
+    # 结果 {ok, text} 写在那一行下面；名字下面不写说明，只在开着却没填地址时写一句
+    block = settings_off.split('id="esports-proxy-name"')[1].split("</section>")[0]
+    shown = re.sub(r"<noscript>.*?</noscript>", "", block, flags=re.S)
+    out["设置页改了就存：代理地址没有看得见的'保存'按钮、不写说明，存的结果写在那一行下面，开着没填地址时提醒"] = (
+        re.search(r'id="esports-proxy-form"[^>]*data-autosave', block) is not None
+        and "data-autosave-status" in block and ">保存</button>" not in shown and "<noscript>" in block
+        and "setting-desc\">" not in shown.split("</label>")[0] and "还没填代理地址" not in settings_off
+        and bad_save.status_code == 400 and bad_save.get_json()["ok"] is False
+        and bad_save.get_json()["text"].startswith("没保存：") and "SOCKS" in bad_save.get_json()["text"]
+        and off_save["ok"] is True and off_save["text"] == "已保存，打开上面的开关才生效"
+        and "还没填代理地址，Twitch 连不上" in settings_missing)
     live_status._twitch_down[0] = time.time() + 120
     good_save = client.post("/esports/proxy", data={"token": token, "on": "1", "url": dead_url},
                             headers={"X-Evo-Fetch": "1"}).get_json()
@@ -473,8 +490,7 @@ def unavailable_and_panel_checks(out):
     out["设置页与代理接口：默认关闭、校验口令、拒绝非法地址、设置页不回显密码、保存后立即清 Twitch 冷却、测试接口返回明确原因"] = (
         "直播独立代理" in settings_off and 'id="esports-proxy-url"' in settings_off and 'id="esports-proxy-test"' in settings_off
         and no_tok_save == 403 and no_tok_test == 403
-        and bad_save["ok"] is False and "SOCKS" in bad_save["error"]
-        and good_save["ok"] is True and good_save["proxy"]["enabled"] is True
+        and good_save["ok"] is True and good_save["text"] == "已开启直播独立代理" and good_save["proxy"]["enabled"] is True
         and good_save["proxy"]["display"] == f"http://***@127.0.0.1:{dead_port}"
         and "secretpwd" not in json.dumps(good_save)
         and "secretpwd" not in settings_with_pwd

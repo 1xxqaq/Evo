@@ -14,9 +14,10 @@ TS 流给页面里的 mpegts.js），**不用** Twitch 官方的嵌入播放器�
   一律经本机中转（hls_relay.py），不让页面直连：取流只在玩家自己的电脑上、不存盘、不转推
 - **广告照放，不过滤**：Twitch 有时把广告插进视频（播放列表里的 #EXT-X-DATERANGE CLASS="twitch-stitched-ad"、
   #EXT-X-DISCONTINUITY）。Evo 原样转，不识别、不跳过、不去掉（PureLive 也不去）
-- **中国大陆上不去 Twitch**：玩家要自己开着能访问国外网站的工具（系统代理或 TUN），Evo 不加任何代理设置
-  （Python 的 urllib 和 WebView2 在 Windows 上本来就跟着系统代理走）。连不上时抛的 TwitchPlayError 带着
-  unreachable=True，面板据此告诉玩家"连不上 Twitch：在国内要能访问国外网站"
+- **中国大陆上不去 Twitch**：玩家要自己开着能访问国外网站的工具（系统代理或 TUN）；默认跟着系统代理走
+  （Python 的 urllib 和 WebView2 在 Windows 上本来就这样），设置页开了"直播独立代理"时走玩家填的 HTTP 代理
+  （watch_proxy.py，2026-12-05 起）。连不上时抛的 TwitchPlayError 带着 unreachable=True，面板据此告诉玩家
+  "连不上 Twitch：在国内要能访问国外网站"（开了直播独立代理时说是代理不可用）
 - 令牌、签名、段地址都不写进日志（日志里只有平台、房间号、清晰度和"接不接得上"）
 
 用法：python code/watch_twitch.py 登录名 [清晰度]   → 打印清晰度和实际给的那一档（地址只打印主机和路径开头）

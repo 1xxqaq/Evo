@@ -205,7 +205,9 @@ def _follow_context():
 
 @bp.post("/esports/proxy")
 def proxy_setting():
-    """设置页"直播独立代理"（Issue #17）：保存开关与 HTTP 代理地址，只影响 Evo 的境外直播平台请求，不改系统代理。"""
+    """设置页"直播独立代理"（Issue #17）：保存开关与 HTTP 代理地址，只影响 Evo 的境外直播平台请求，不改系统代理。
+    开关照旧提交、跳回这一栏；代理地址改了就存（页面脚本带 X-Evo-Fetch: 1，回 {ok, text}，结果写在那一行下面，
+    同 panel_app.setting_saved；docs/面板.md"改了就存"）。话越短越好（2026-12-05"文字说明越少越好"）。"""
     on = (request.form.get("on") == "1") if "on" in request.form else None
     address = request.form.get("url") if "url" in request.form else None
     is_fetch = request.headers.get("X-Evo-Fetch") == "1"
@@ -213,28 +215,27 @@ def proxy_setting():
         state = watch_proxy.save(enabled_flag=on, address=address)
     except watch_proxy.ProxyConfigError as e:
         if is_fetch:
-            return jsonify(ok=False, error=str(e))
+            return jsonify(ok=False, text=f"没保存：{e}"), 400
         flash(str(e), "error")
         return redirect(url_for("settings") + "#h-follow")
     live_status.retry_twitch()
     with _status_lock:
         _status["at"] = 0.0
     follow_alerts.wake.set()
-    if state["enabled"]:
-        if state["valid"]:
-            msg = f"已开启直播独立代理（{state['display']}）：Twitch 等境外直播平台走代理，国内平台直连。"
-            log.info("直播代理：已开启（%s），仅境外直播平台走代理", state["display"])
-        else:
-            msg = "已开启直播独立代理，请填写代理地址（例如 http://127.0.0.1:7890）并保存。"
-            log.info("直播代理：已开启，但尚未填写代理地址")
+    if on is True:
+        msg = "已开启直播独立代理" if state["valid"] else "已开启直播独立代理，还要填代理地址"
+        log.info("直播代理：已开启（%s），仅境外直播平台走代理", state["display"] or "还没填地址")
     elif on is False:
-        msg = "已关闭直播独立代理，恢复默认网络方式。"
+        msg = "已关闭直播独立代理"
         log.info("直播代理：已关闭")
     else:
-        msg = f"代理地址已保存（{state['display']}）" if state["valid"] else "已清空直播代理地址"
+        if not state["valid"]:
+            msg = "已清空"
+        else:
+            msg = "已保存" if state["enabled"] else "已保存，打开上面的开关才生效"
         log.info("直播代理：更新地址为 %s", state["display"] or "（空）")
     if is_fetch:
-        return jsonify(ok=True, message=msg, proxy={k: state[k] for k in ("enabled", "valid", "display")})
+        return jsonify(ok=True, text=msg, proxy={k: state[k] for k in ("enabled", "valid", "display")})
     flash(msg, "ok")
     return redirect(url_for("settings") + "#h-follow")
 
