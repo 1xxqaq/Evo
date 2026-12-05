@@ -27,7 +27,8 @@
 //   from / to 只留开打时间在这段里的预约车（日历用，现在就打的车不在里面）。{ok, now, cars: [车]}，车见 carView（没有 Oopz ID）
 // - GET  /v1/me?since=消息编号：我的车（带同车人的 Oopz ID、车主看得到申请）、我的申请、能评分的车、since 以后给我的消息。
 //   不带 since 只回 last_event（刚装的 Evo 不收以前的消息）。也算"联系了服务器"（车主掉线看这个）。
-//   {ok, now, me, cars, rate, applications, events, last_event, active}
+//   departed：RECENT_MS 内刚发车的车（带 Oopz ID，匿名的也有）。
+//   {ok, now, me, cars, departed, rate, applications, events, last_event, active}
 // - POST /v1/cars {mode, server, join: open|apply, start: 毫秒或 null, rank: [低, 高], need: [号位], seat}：建一辆车，自己是车主
 //   seat = {oopz, positions: [1–3], identities: [lead|gun|rookie|fun], card, mail}（排位车才看号位、身份；card、mail 只收登录的）
 // - POST /v1/cars/编号/join {seat}：自由加入的直接上车（人齐、现在就打就马上发车）；申请制的提交申请
@@ -42,7 +43,7 @@
 //
 // 测试：node server/squad/test.mjs（不用 wrangler、不联网）
 
-import { rateKey } from "../relay/client_ip.js";
+import { clientIp, rateKey } from "../relay/client_ip.js";
 import { blocked, cleanText } from "../stats/feedback.js";
 import { LEGENDS } from "./legends.js";
 
@@ -84,6 +85,7 @@ export const MAIL_PER_DAY = 20;          // 一个人一天最多收几封组队
 export const CACHE_SECONDS = 10;
 export const LIST_SIZE = 300;
 export const EVENTS_PAGE = 100;
+export const RECENT_MS = 6 * HOUR;       // 刚发车的车在"我的"里留多久（带 Oopz ID：发车以后去 Oopz 找人要用；匿名的也有）
 
 const OOPZ = /^\d{5,12}$/;
 const SQUAD_KEY = /^[A-Za-z0-9_-]{43}$/;
@@ -134,7 +136,7 @@ async function whoIs(env, request) {
   if (bearer) {
     if (!env.ACCOUNT) return { error: "account_unavailable", status: 503 };
     const res = await env.ACCOUNT.fetch(new Request(`${ACCOUNT_URL}/v1/me`, {
-      headers: { Authorization: `Bearer ${bearer[1]}`, "CF-Connecting-IP": request.headers.get("CF-Connecting-IP") || "" },
+      headers: { Authorization: `Bearer ${bearer[1]}`, "CF-Connecting-IP": clientIp(request, env, "") },  // 经香港来的：玩家的真实 IP（账户服务器按它限速）
     }));
     if (res.status === 401) return { error: "signed_out", status: 401 };
     if (!res.ok) return { error: "account_unavailable", status: 503 };
@@ -683,7 +685,7 @@ async function rate(env, request, who, id, now, skip) {
   return reply({ ok: true });
 }
 
-// 我的：在等人的车（带 Oopz ID；车主还看得到在等的申请）、能评分的车、我的申请、新消息
+// 我的：在等人的车（带 Oopz ID；车主还看得到在等的申请）、刚发车的车（带 Oopz ID）、能评分的车、我的申请、新消息
 async function mine(env, who, me, since, now) {
   const { results: cars } = await env.DB.prepare(
     "SELECT c.* FROM cars c JOIN members m ON m.car_id = c.id WHERE m.player = ? AND c.state = 'open' ORDER BY COALESCE(c.start_at, c.created_at)",
@@ -763,6 +765,7 @@ async function mine(env, who, me, since, now) {
       banned: !!me.banned,
     },
     cars: carsOut,
+    departed: done.filter((c) => now - c.ended_at < RECENT_MS).map((c) => carView(c, members, who.player, true)),
     rate: rateOut,
     applications: appsOut,
     events,

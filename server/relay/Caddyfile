@@ -40,6 +40,11 @@ community.cnevo.cn {
 	import relay https://community.evotracker.cn
 }
 
+squad.cnevo.cn {
+	# 组队大厅（2026-12-05，server/squad）
+	import relay https://squad.evotracker.cn
+}
+
 stats.cnevo.cn {
 	import relay https://stats.evotracker.cn
 }

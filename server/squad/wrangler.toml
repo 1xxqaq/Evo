@@ -2,8 +2,9 @@
 # ① wrangler d1 create evo-squad --location apac，把 database_id 填到下面
 # ② wrangler d1 execute evo-squad --remote --file schema.sql
 # ③ cd server/squad && wrangler deploy（squad.evotracker.cn 自定义域名）
+#   再存香港备用线路的口令 RELAY_SECRET（同别的 Worker，见 server/relay/README.md）
 # ④ 之后账户服务器（server/account）接上 SQUAD（注销时删组队数据）和 SquadHooks（发组队邮件），再部署账户服务器
-# 本机试：见 README.md（wrangler dev --test-scheduled，账户服务器一起起才能试登录的玩家）
+# 本机试：见 README.md（node server/squad/dev.mjs，不用 wrangler）
 name = "evo-squad"
 main = "worker.js"
 compatibility_date = "2026-06-01"

@@ -1,102 +1,16 @@
 // 组队大厅（squad.js）的测试：node server/squad/test.mjs（不用 wrangler、不联网）。
-// 用 Node 自带的 SQLite 当 D1（建表用 schema.sql）、假的限速、假的 Cloudflare 缓存、假的账户服务器和发信：
+// 假环境见 fakes.mjs（Node 自带的 SQLite 当 D1、假的限速、缓存、账户服务器和发信）：
 // 认人（登录 / 匿名钥匙）、建车的格式（模式、服务器、时间、段位、号位、Oopz ID、卡片）、公开列表不带 Oopz ID、
 // 自由加入（现在就打的车人齐马上发车）、申请制（同意、拒绝、作废、撤回、不能再申请）、踢人、撞车和上限、
 // 下车和解散的鸽子、定时任务（15 分钟提醒、到点发车 / 取消、车主掉线、挂满 1 小时、申请作废、评分截止结算"没来"、删旧数据）、
 // 评分（汇总、改、满 3 次才显示、匿名的不能评）、鸽子率、消息（since）、邮件（只发勾了的、登录的、一天上限）、注销、拉黑。
 
-import { readFileSync } from "node:fs";
-import { DatabaseSync } from "node:sqlite";
+import { FakeAccount, FakeCache, FakeD1, FakeLimiter, FakeMail, hex, newKey } from "./fakes.mjs";
 
-class FakeCache {
-  constructor() { this.store = new Map(); }
-  async match(req) { const r = this.store.get(req.url); return r ? new Response(r.body, { headers: r.headers }) : undefined; }
-  async put(req, res) { this.store.set(req.url, { body: await res.text(), headers: Object.fromEntries(res.headers) }); }
-  clear() { this.store.clear(); }
-}
 const cache = new FakeCache();
 globalThis.caches = { default: cache };
 
 const s = await import("./squad.js");
-
-class FakeD1 {
-  constructor() {
-    this.db = new DatabaseSync(":memory:");
-    this.db.exec(readFileSync(new URL("./schema.sql", import.meta.url), "utf-8"));
-  }
-  prepare(sql) {
-    const d1 = this;
-    const make = (args) => ({
-      bind: (...more) => make(more),
-      exec() {
-        const stmt = d1.db.prepare(sql);
-        if (/^\s*(INSERT|UPDATE|DELETE)/i.test(sql) && !/RETURNING/i.test(sql)) {
-          const r = stmt.run(...args);
-          return { results: [], meta: { changes: Number(r.changes), last_row_id: Number(r.lastInsertRowid) } };
-        }
-        return { results: stmt.all(...args).map((row) => ({ ...row })), meta: {} };
-      },
-      async all() { return this.exec(); },
-      async run() { return this.exec(); },
-      async first() { return this.exec().results[0] ?? null; },
-    });
-    return make([]);
-  }
-  async batch(list) {
-    this.db.exec("BEGIN");
-    try {
-      const out = list.map((st) => st.exec());
-      this.db.exec("COMMIT");
-      return out;
-    } catch (e) {
-      this.db.exec("ROLLBACK");
-      throw e;
-    }
-  }
-  one(sql, ...args) { return this.db.prepare(sql).get(...args); }
-  all(sql, ...args) { return this.db.prepare(sql).all(...args); }
-  run(sql, ...args) { this.db.prepare(sql).run(...args); }
-}
-
-class FakeLimiter {
-  constructor(limit) { this.limit_ = limit; this.counts = new Map(); }
-  async limit({ key }) {
-    const n = (this.counts.get(key) ?? 0) + 1;
-    this.counts.set(key, n);
-    return { success: n <= this.limit_ };
-  }
-}
-
-const hex = (n) => [...crypto.getRandomValues(new Uint8Array(n))].map((b) => b.toString(16).padStart(2, "0")).join("");
-const keyChars = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-";
-const newKey = () => Array.from(crypto.getRandomValues(new Uint8Array(43)), (b) => keyChars[b % 64]).join("");
-
-class FakeAccount {
-  constructor() { this.tokens = new Map(); this.accounts = new Map(); this.down = false; }
-  add(email, nickname) {
-    const id = hex(16);
-    this.accounts.set(email, { id, email, nickname });
-    const token = hex(20);
-    this.tokens.set(token, email);
-    return { id, token, signed: true };
-  }
-  async fetch(request) {
-    if (this.down) return new Response("{}", { status: 502 });
-    const auth = /^Bearer (\S+)$/.exec(request.headers.get("Authorization") || "");
-    const email = auth && this.tokens.get(auth[1]);
-    return email ? new Response(JSON.stringify({ ok: true, account: this.accounts.get(email) }))
-      : new Response(JSON.stringify({ ok: false, error: "signed_out" }), { status: 401 });
-  }
-}
-
-class FakeMail {
-  constructor() { this.sent = []; this.broken = false; }
-  async mail(accountId, kind, info) {
-    if (this.broken) throw new Error("mail down");
-    this.sent.push({ accountId, kind, info });
-    return true;
-  }
-}
 
 let failed = 0;
 function check(ok, what) {
@@ -216,6 +130,12 @@ check(MAIL.sent.length === 2 && MAIL.sent.every((m) => m.kind === "departed") &&
   && MAIL.sent.some((m) => m.accountId === bob.id) && MAIL.sent[0].info.mode === "匹配" && MAIL.sent[0].info.server === "港服",
   "发车邮件：只发给勾了的、登录的（匿名的勾了也不发）");
 check((await me(eve)).events.some((e) => e.kind === "departed"), "匿名的也收到\"发车了\"的消息");
+const eDone = await me(eve);
+check(eDone.departed.length === 1 && eDone.departed[0].id === car1 && eDone.departed[0].members.every((m) => /^\d+$/.test(m.oopz))
+  && eDone.cars.length === 0, "刚发车的车：匿名的也看得到大家的 Oopz ID（去 Oopz 找人）");
+now += 7 * HOUR;
+check((await me(eve)).departed.length === 0, "发车 6 小时以后：不在\"刚发车\"里");
+now -= 7 * HOUR;
 check(row(alice).cars_n === 1 && row(bob).cars_n === 1, "发车：登录的人\"参加过的车\"加一");
 check((await post(`/v1/cars/${car1}/join`, carol, { seat: seat("30003") })).json.error === "closed", "发了的车：不能再上");
 check((await list()).cars.length === 0, "发了的车不在列表里");

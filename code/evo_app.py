@@ -163,6 +163,10 @@ def start_update_checker(log, notify, stop, first_delay=UPDATE_FIRST_DELAY):
                     # 点过"以后再说"的版本、已经提醒过的版本都不再弹通知
                     if update_check.available() and app_settings.get("update_notified") != version:
                         notify(f"发现 Evo 新版本 {version}，打开 Evo 查看更新内容。", "Evo 有新版本")
+                        import messages  # 消息中心也记一条（2026-12-05，组队大厅二期）
+
+                        messages.add("update", f"Evo 新版本 {version}", "打开 Evo 查看更新内容、一键更新。", link="/settings",
+                                     key=f"update:{version}")
                         app_settings.set_value("update_notified", version)
             if stop.wait(UPDATE_EVERY):
                 return
@@ -198,6 +202,11 @@ def start_notice_checker(log, notify, stop, game_running, first_delay=NOTICE_FIR
                         text = f"公告：现在有 {len(result['notices'])} 条（{ids}）" if ids else "公告：现在没有公告"
                         if result.get("via") == "relay":
                             text += "（evotracker.cn 连不上，经国内备用线路读的）"
+                        import messages  # 公告也记进消息中心（2026-12-05，组队大厅二期），每条只记一次
+
+                        for n in notice_check.visible():
+                            messages.add("notice", "重要公告" if n["level"] == "important" else "公告", n["text"],
+                                         link=n.get("link"), key=f"notice:{n['id']}")
                     else:
                         text = f"公告：没读到（{result['error']}）"
                     if text != said:
@@ -255,6 +264,9 @@ def start_follow_checker(log, notify, stop, game_running, first_delay=FOLLOW_FIR
                 if started:
                     body, title = follow_alerts.text(started)
                     notify(body, title)
+                    import messages  # 消息中心也记一条（2026-12-05）
+
+                    messages.add("live", title, body, link="/esports")
                     log("关注：" + "、".join(player["name"] for player, _ in started) + " 开播了，用托盘通知提醒了")
                 if problem != said:
                     if problem:
@@ -843,6 +855,9 @@ def main():
             start_follow_checker(log, icon.notify, stop_update_checker,  # 关注的主播开播通知：玩家打开了才联网
                                  lambda: game_running(recorder.game_names),
                                  FOLLOW_FIRST_DELAY_BACKGROUND if args.background else FOLLOW_FIRST_DELAY)
+            import squad_watch  # 组队大厅：在车上、有申请在等时每 30 秒问一次新消息（不在车上不联网），Apex 开着只响一声
+
+            squad_watch.start(log, icon.notify, stop_update_checker, lambda: game_running(recorder.game_names))
             start_telemetry(log, stop_update_checker,  # 用户同意了才发匿名统计
                             STATS_FIRST_DELAY_BACKGROUND if args.background else STATS_FIRST_DELAY)
             try:  # 绑定了微信小程序才联网，定时上传战绩（cloud_sync.py）。打包时可以去掉它
