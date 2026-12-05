@@ -10,6 +10,8 @@
   连续 2 分钟没有新画面写一行（Apex 在不在前台），恢复了再写一行；dxcam 自己的警告写进日志，同一种 1 分钟只写一次
 - 截到全黑时日志里看得出来（2026-12-02）：新画面里全黑的另外数（每 5 分钟的占用、"本次记录"都写）；
   截到的新画面连续 1 分钟全黑写一行（截法、Apex 在不在前台），又有画面了再写一行
+- 截屏出错（2026-12-05 群友日志：dxcam 坏了以后每秒一行，把日志刷满）：同一种错 1 分钟只写一次，下次带上中间又出了几次；
+  有没写进日志的错、又截到了写一行；"本次记录"写一共出错几次
 图形设置全部写在测试用的注册表位置（HKCU\\Software\\Evo-test-gpu），跑完删掉，不碰真正的图形设置。
 
 运行：python tests/test_capture.py
@@ -20,7 +22,7 @@ import queue
 import sys
 import threading
 import winreg
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from unittest import mock
 
@@ -36,6 +38,7 @@ import evo_app  # noqa: E402
 import live_collect  # noqa: E402
 import tester_capture  # noqa: E402
 import tester_info  # noqa: E402
+import wgc_capture  # noqa: E402
 from paths import CAPTURES_DIR  # noqa: E402
 
 TEST_KEY = r"Software\Evo-test-gpu"
@@ -389,6 +392,74 @@ def black_checks():
     return out
 
 
+BROKEN = AttributeError("'NoneType' object has no attribute 'AcquireNextFrame'")  # dxcam 坏了以后每张都报的错
+
+
+def grab_error_checks():
+    """截屏出错（2026-12-05 群友日志：dxcam 坏了以后每秒一行"截屏出错，跳过"，4 个多小时 1.4 万行）。"""
+    out = {}
+    logs = []
+    errors = live_collect.GrabErrors(logs.append)
+    t0 = datetime(2026, 12, 5, 13, 28, 0)
+    for s in range(130):  # 每秒出错一次，130 秒
+        errors.error(BROKEN, 1000.0 + s, t0 + timedelta(seconds=s))
+    errors.error(OSError("别的错"), 1130.0, t0 + timedelta(seconds=130))
+    errors.ok(t0 + timedelta(seconds=131))
+    errors.ok(t0 + timedelta(seconds=132))
+    out[f"同一种截屏错误 1 分钟只写一次，下次带上中间又出现几次；别的错照样写；又截到了写一行从几点起连着出错几次（{logs}）"] = (
+        logs == ["[13:28:00] 截屏出错，跳过：'NoneType' object has no attribute 'AcquireNextFrame'",
+                 "[13:29:00] 截屏出错，跳过：'NoneType' object has no attribute 'AcquireNextFrame'（上次写到现在又出现 59 次）",
+                 "[13:30:00] 截屏出错，跳过：'NoneType' object has no attribute 'AcquireNextFrame'（上次写到现在又出现 59 次）",
+                 "[13:30:10] 截屏出错，跳过：别的错",
+                 "[13:30:11] 截屏又截到了：从 13:28:00 起连着出错 131 次以后"]
+        and errors.count == 131)
+
+    quiet = []
+    errors = live_collect.GrabErrors(quiet.append)
+    errors.error(BROKEN, 0.0, t0)  # 切分辨率那一下
+    errors.ok(t0)
+    errors.error(BROKEN, 100.0, t0)  # 过了 1 分钟以上，照样写
+    errors.ok(t0)
+    out[f"每次的错都写进日志了：又截到时不再多写一行；过了 1 分钟同一种错照样写、不带次数（{quiet}）"] = (
+        len(quiet) == 2 and all(x.endswith("截屏出错，跳过：'NoneType' object has no attribute 'AcquireNextFrame'") for x in quiet)
+        and errors.count == 2)
+    return out
+
+
+class ErrorCamera(fake_game.FakeCamera):
+    """截屏一直出错：前 5 张正常，接着 130 张每张都抛 dxcam 坏了以后的那个错，最后 3 张又好了。"""
+
+    def __init__(self, stop):
+        super().__init__(list(range(138)), lambda i: BLACK, stop)
+
+    def grab(self, new_frame_only=False):
+        frame = super().grab(new_frame_only)
+        if 5 <= self.current < 135:
+            raise BROKEN
+        return frame
+
+
+def grab_error_recorder_checks(tmp):
+    stop = threading.Event()
+    camera = ErrorCamera(stop)
+    logs = []
+    # 只看写日志：不让截屏对象重建、改用 mss（wgc_capture 的那部分在 test_wgc_capture.py 里测）
+    with mock.patch.object(dxcam, "create", lambda **kw: camera), \
+            mock.patch.object(wgc_capture.GameCamera, "SCREEN_ERROR_SECONDS", 10 ** 6), \
+            mock.patch.object(live_collect.game_window, "game_in_front", lambda: True), \
+            mock.patch.object(live_collect, "time", fake_game.FakeClock(camera)):
+        live_collect.collect(db_path=tmp / "grab_error.db", stop=stop, log=logs.append)
+    text = "\n".join(logs)
+    lines = [x for x in logs if "截屏出错" in x or "又截到了" in x]
+    written = [x for x in lines if "截屏出错，跳过" in x]
+    return {
+        f"记录程序：截屏连着出错 130 秒（每秒一张），日志里只写 3 行、又截到了写一行（以前写 130 行）（{lines}）": (
+            len(written) == 3 and written[1].endswith("（上次写到现在又出现 59 次）")
+            and sum("截屏又截到了：" in x and "连着出错 130 次以后" in x for x in lines) == 1),
+        "\"本次记录\"一行写着另有几次截屏出错（截屏次数只算截到的）": "本次记录：截屏 8 次（新画面里全黑 8 张），另有 130 次截屏出错（跳过）" in text,
+    }
+
+
 def stuck_checks(tmp):
     stop = threading.Event()
     camera = StuckCamera(stop)
@@ -437,7 +508,8 @@ def main():
     remove_test_key()
     try:
         checks = {**rules_checks(), **open_checks(), **mss_checks(), **recorder_checks(tmp), **tester_checks(),
-                  **fresh_checks(), **black_checks(), **stuck_checks(tmp)}
+                  **fresh_checks(), **black_checks(), **stuck_checks(tmp),
+                  **grab_error_checks(), **grab_error_recorder_checks(tmp)}
     finally:
         remove_test_key()
     return report(checks)

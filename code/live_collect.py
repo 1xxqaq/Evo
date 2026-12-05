@@ -6,7 +6,7 @@
 截屏见 wgc_capture.py（2026-12-02 起：默认截整个主显示器，见 capture.py：dxcam，双显卡的笔记本上先把 Evo 设成「节能」，
 还不行改用 mss；设置页"截屏方式"可以改成只抓 Apex 的窗口，记录中途改了几秒内换过去）。拿不到新画面时沿用上一张，
 连续 2 分钟没有新画面在日志里写一行（截屏卡住了？见 StaleWatch），截到的新画面连续 1 分钟全黑也写一行（见 BlackWatch）；
-dxcam 自己的警告也写进日志；
+dxcam 自己的警告也写进日志；截屏出错时同一种错 1 分钟只写一次（见 GrabErrors）；
 对局中很久没看到游戏、Apex 却在前台时写一行并重建截屏对象（截到的不是游戏画面？见 NoGameWatch；Evo 自己卡住的时间不算）；
 处理一张画面特别慢时写一行慢在哪几步（见 SlowFrames）。
 每截一张，先判断是哪个画面（见 screens.py：先比外观，几毫秒；像了才用识别引擎读关键字确认，
@@ -91,6 +91,7 @@ MODEL_IDLE_SECONDS = 120  # 识别模型闲置这么久就释放
 NO_SCREEN_WARNING_MINUTES = 45  # 这么久一个画面都没认出来，在日志里提醒（可能是游戏更新了界面，参照图过时了）
 STALE_WARNING_MINUTES = 2  # 这么久一张新画面都没截到，在日志里写一行（截屏卡住了，或者切出去了、屏幕没动；见 StaleWatch）
 BLACK_WARNING_SECONDS = 60  # 截到的新画面这么久都是全黑，在日志里写一行（截到的多半不是游戏；见 BlackWatch）
+GRAB_ERROR_REPEAT_SECONDS = 60  # 同一种截屏错误这么久只写一次（见 GrabErrors）
 NO_GAME_MINUTES = 3  # 对局中这么久没看到游戏、Apex 却在前台：截到的多半不是游戏画面（见 NoGameWatch）
 NO_GAME_ASK_SECONDS = 30  # 那时最多每隔这么久问一次 Apex 在不在前台（问一次要列一遍进程）
 NO_GAME_GAP_SECONDS = 5  # 两张之间隔得比这还久（Evo 自己卡住、没在看画面）：这一段最多算这么多秒"没看到游戏"
@@ -500,6 +501,43 @@ class BlackWatch:
                None: "没看出 Apex 在不在前台"}[front]
         how = f"（截屏：{label}）" if label else ""
         self.log(f"[{now:%H:%M:%S}] ⚠ 已经 {BLACK_WARNING_SECONDS // 60} 分钟截到的都是全黑的画面{how}：{why}")
+
+
+class GrabErrors:
+    """截屏出错（截屏对象抛异常，这一张跳过）时写日志：同一种错 GRAB_ERROR_REPEAT_SECONDS 秒内只写一次，下次写时带上
+    中间又出了几次；有没写进日志的错、后来又截到了，写一行从几点起连着出错几次（2026-12-05 群友日志：dxcam 坏了以后每张都出错，
+    每秒一行"截屏出错，跳过"，4 个多小时 1.4 万行；日志只留 3 个文件，前几天的都被挤掉了）。
+    count：这次记录一共出错几次（"本次记录"那一行写）。"""
+
+    def __init__(self, log):
+        self.log = log
+        self.count = 0
+        self.seen = {}  # 一种错（类型和说明）→ [上次写进日志的时刻（time.monotonic()）, 之后又出了几次]
+        self.streak = 0  # 连着出错几次（截到一张就从头算）
+        self.hidden = 0  # 其中几次没写进日志
+        self.since = None  # 这一串错从几点开始（datetime）
+
+    def error(self, e, tick, now):
+        """截屏抛了异常时调用。e：异常；tick：time.monotonic()；now：datetime。"""
+        self.count += 1
+        self.streak += 1
+        if self.since is None:
+            self.since = now
+        key = f"{type(e).__name__}: {e}"
+        last = self.seen.get(key)
+        if last is not None and tick - last[0] < GRAB_ERROR_REPEAT_SECONDS:
+            last[1] += 1
+            self.hidden += 1
+            return
+        more = f"（上次写到现在又出现 {last[1]} 次）" if last and last[1] else ""
+        self.seen[key] = [tick, 0]
+        self.log(f"[{now:%H:%M:%S}] 截屏出错，跳过：{e}{more}")
+
+    def ok(self, now):
+        """截到了（没抛异常）时调用。每次的错都写进日志了就不用再写（下面的日志照常接着）。"""
+        if self.hidden:
+            self.log(f"[{now:%H:%M:%S}] 截屏又截到了：从 {self.since:%H:%M:%S} 起连着出错 {self.streak} 次以后")
+        self.streak, self.hidden, self.since = 0, 0, None
 
 
 class NoGameWatch:
@@ -949,6 +987,7 @@ def collect(db_path=storage.DB_PATH, interval=1.0, fast=0.3, summary_timeout=10.
     feed = capture.FreshFrames(camera)  # 拿不到新画面时沿用上一张，但记下来（StaleWatch 写日志）
     stale = StaleWatch(log)
     black = BlackWatch(log)
+    grab_errors = GrabErrors(log)  # 截屏出错：同一种 1 分钟只写一次
     no_game = NoGameWatch(log)
     slow = SlowFrames(log)  # 处理一张特别慢时写日志：慢在哪几步
     usage = Usage(log)
@@ -1091,9 +1130,10 @@ def collect(db_path=storage.DB_PATH, interval=1.0, fast=0.3, summary_timeout=10.
             try:
                 frame = feed.grab()  # 没有新画面时是上一张（和以前 dxcam 的 new_frame_only=False 一样）
             except Exception as e:  # 切换分辨率、切出游戏等情况，跳过这一次
-                log(f"[{datetime.now():%H:%M:%S}] 截屏出错，跳过：{e}")
+                grab_errors.error(e, tick, datetime.now())  # 同一种错 1 分钟只写一次
                 frame = None
             else:
+                grab_errors.ok(datetime.now())
                 stale.update(feed.fresh, tick, datetime.now())  # 很久没截到新画面：写进日志（截屏卡住了？）
                 black.update(feed.fresh, feed.dark, tick, datetime.now(), camera.label)  # 截到的一直是全黑：写进日志
             slow.lap("截屏")
@@ -1189,7 +1229,8 @@ def collect(db_path=storage.DB_PATH, interval=1.0, fast=0.3, summary_timeout=10.
             notes.append(f"新画面里全黑 {feed.black} 张")
         no_new = f"（{'；'.join(notes)}）" if notes else ""
         dx_note = f"，dxcam 警告 {dx_warnings.count} 次" if dx_warnings.count else ""
-        log(f"本次记录：截屏 {frames} 次{no_new}{dx_note}，{camera.summary()}，其中外观像的 {detector.looked_alike + detector.unchanged} 次"
+        error_note = f"，另有 {grab_errors.count} 次截屏出错（跳过）" if grab_errors.count else ""
+        log(f"本次记录：截屏 {frames} 次{no_new}{error_note}{dx_note}，{camera.summary()}，其中外观像的 {detector.looked_alike + detector.unchanged} 次"
             f"（{detector.unchanged} 次画面没变，没再读关键字）；识别 {engine.calls} 次{per_call}，"
             f"加载识别模型 {engine.loads} 次；认传奇 {in_match.checks} 次，读右上角 {in_match.top_reads} 块；"
             f"读玩家名 {summary.name_reads + in_match.name_reads} 次（对局中 {in_match.name_reads} 次），"
