@@ -24,6 +24,7 @@ from fake_game import report  # 要在项目代码之前导入（设置临时数
 
 import numpy as np
 
+import hud as hud_module
 import pool_capture
 
 
@@ -71,6 +72,12 @@ def cell(value):
     c = np.zeros((10, 10), np.uint8)
     c[:, value % 10] = 255
     return c
+
+
+def top_snip():
+    """和记录程序里一样的右上角那一块（hud.Snip）：160×90 的画面上右上角 60×20。"""
+    frame = np.full((90, 160, 3), 200, np.uint8)
+    return hud_module.Snip(frame, [100, 0, 60, 20], [160, 90])
 
 
 def files(folder):
@@ -193,11 +200,11 @@ def checks():
         pool_capture.MAX_QUEUE = old_max
     out["队列攒满了：这一局不存"] = len(files(folder)) == 3
 
-    # 一局彻底结束
+    # 一局彻底结束（右上角那一块和记录程序里一样是 hud.Snip，不是整张图：0.8.1、0.8.2 在这里报错，记录程序整个崩掉）
     cap, conn, clock, hud, im, folder, log = make()
     im.started, im.active, im.saw_game = datetime(2026, 12, 2, 20, 0), True, True
     play(cap, clock, im, 70)
-    im.tops.append(np.full((20, 60), 200, np.uint8))
+    im.tops.append(top_snip())
     play(cap, clock, im, 0.3)
     key = cap.key
     conn.execute("INSERT INTO matches (match_id) VALUES (42)")
@@ -206,9 +213,12 @@ def checks():
     cap.close()
     mapping = json.loads((folder / pool_capture.MAP_FILE).read_text(encoding="utf-8"))
     finals = [m for m in metas(folder) if m["reason"] == "hud_final"]
-    out["一局结束：存右上角最后一块（PNG），记下写进数据库的本机编号、认出的语言和比例；只记一次"] = (
-        mapping == {key: {"id": 42, "lang": "zh-CN", "aspect": "16:9"}} and len(finals) == 1 and finals[0]["screen"] == "hud_top" and list(folder.glob("*.png")))
+    out["一局结束：存右上角最后一块（PNG，hud.Snip 里原分辨率的那一块），记下写进数据库的本机编号、认出的语言和比例；只记一次"] = (
+        mapping == {key: {"id": 42, "lang": "zh-CN", "aspect": "16:9"}} and len(finals) == 1
+        and finals[0]["screen"] == "hud_top" and (finals[0]["width"], finals[0]["height"]) == (60, 20)
+        and list(folder.glob("*.png")))
     out["日志里说这一局存了几张"] = any("这一局存了" in line for line in log)
+    out["一局结束没出错：日志里没有出错"] = not any("出错" in line for line in log)
     im.started = datetime(2026, 12, 2, 20, 30)
     play(cap, clock, im, 0.3)
     out["下一局换一个编号"] = cap.key != key and len(cap.key) == 16
@@ -228,6 +238,61 @@ def checks():
     cap.worker = None
     cap.close()
     out["日志里写丢了几张"] = any("丢了 2 张" in line for line in log)
+
+    # 素材池出错：不往外抛（记录程序会整个停下、60 秒后才重启，错过下一局的大厅和开局画面）
+    cap, conn, clock, hud, im, folder, log = make()
+    im.started, im.active, im.saw_game = datetime(2026, 12, 2, 20, 0), True, True
+    play(cap, clock, im, 0.3)
+    key = cap.key
+    cap.top = object()  # 右上角那一块存不了（不是图）
+    conn.execute("INSERT INTO matches (match_id) VALUES (42)")
+    try:
+        cap.round_end()
+        thrown = False
+    except Exception:
+        thrown = True
+    cap.close()
+    mapping = json.loads((folder / pool_capture.MAP_FILE).read_text(encoding="utf-8"))
+    out["一局结束时右上角那一块存不了：不往外抛，编号照样记下（先记编号），日志里写出错和详情"] = (
+        not thrown and mapping.get(key, {}).get("id") == 42
+        and any("素材池：一局结束时记编号出错" in line and "Traceback" in line for line in log))
+
+    cap, conn, clock, hud, im, folder, log = make()
+    im.started, im.active, im.saw_game = datetime(2026, 12, 2, 20, 0), True, True
+    cap.update(None, np.zeros((90, 160, 3), np.uint8), im, datetime(2026, 12, 2, 20, 0))
+    cap.next_random = 10 ** 9
+
+    def broken(snip):
+        raise ValueError("假的出错")
+
+    hud.kp_cells = broken
+    thrown = False
+    try:
+        for i in range(3):
+            im.tops.append(top_snip())  # 右上角变了：要看击杀那一格，出错
+            play(cap, clock, im, 0.3)
+    except Exception:
+        thrown = True
+    errors = [line for line in log if "素材池：对局中存图出错" in line]
+    del hud.kp_cells  # 不再出错
+    hud.kill_cell = cell(1)
+    im.tops.append(top_snip())
+    play(cap, clock, im, 0.3)
+    same_match = len(files(folder))
+    key = cap.key
+    conn.execute("INSERT INTO matches (match_id) VALUES (42)")
+    cap.round_end()
+    im.started, im.tops, hud.kill_cell = datetime(2026, 12, 2, 20, 30), [], None  # 下一局（真的 InMatchWatcher 换局时清掉右上角）
+    play(cap, clock, im, 0.3)
+    hud.kill_cell = cell(2)
+    im.tops.append(top_snip())
+    play(cap, clock, im, 0.3)
+    cap.close()
+    kills = [m for m in metas(folder) if m["reason"] == "kill_change"]
+    mapping = json.loads((folder / pool_capture.MAP_FILE).read_text(encoding="utf-8"))
+    out["对局中存图出错：不往外抛，日志只写一次，这一局不再存"] = not thrown and len(errors) == 1 and same_match == 0
+    out["对局中存图出过错的这一局：结束时照样记编号；下一局照常存"] = (mapping.get(key, {}).get("id") == 42 and len(kills) == 1
+                                                     and kills[0]["match"] != key)
     return out
 
 

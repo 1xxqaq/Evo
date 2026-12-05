@@ -11,6 +11,9 @@
   托盘传的时候按它带上这一局的答案（读出来的、玩家改过的）；这一局的总结页截图也按它填上语言、比例（设置里是"自动识别"的玩家，
   托盘自己不知道这一局是什么语言）
 - 一局最多存 MAX_PER_MATCH 张；队列里攒了 MAX_QUEUE 张还没传（一直没关游戏、连不上）就先不存
+- 素材池是可选的：这里出错只写日志（同一种错一次记录只写一次详情）、这一局不再存，不让记录程序停下来。0.8.1、0.8.2 每局彻底
+  结束时都报错（右上角那一块是 hud.Snip、当成了整张图），整个记录程序崩掉、60 秒后才重启：没记下这一局的编号（对局中的图
+  都不带答案、等满一天才传），重启前错过了下一局的大厅和开局画面（2026-12-05 查到）
 - 整屏存成 JPG（质量 85；PNG 慢十倍、大五倍），在后台线程里压缩、写盘，主循环只多复制一下画面（只用主循环已经截到的那一张，
   不为存图多截）。后台最多排 QUEUE_SIZE 张，满了（击杀扎堆、电脑慢）这一张就不存，不在内存里攒整屏（一张 2560×1440 就是 11 MB）。
   先写图片、再写同名的 .json（托盘看到 .json 才传）。停止记录时日志里写这次存了几张、丢了几张、压缩和写盘平均 / 最长多少毫秒
@@ -26,6 +29,7 @@ import random
 import secrets
 import threading
 import time
+import traceback
 from datetime import datetime
 from pathlib import Path
 
@@ -70,15 +74,32 @@ class PoolCapture:
         self.aspect = ""  # 这一局最后存的那张的画面比例（记进 matches.json）
         self.dropped = 0  # 后台排满了没存的
         self.times = {"encode": [], "write": []}  # 每张压缩、写盘花的毫秒
+        self.errors = set()  # 这次记录里已经写过详情的出错（见 _failed）
+        self.halted = False  # 这一局对局中存图出过错：这一局不再存（下一局重来）
 
     # ---------- 记录程序调用的 ----------
 
     def update(self, screen, frame, in_match, now):
-        """每截一张调用一次（在 in_match.update 之后）。"""
+        """每截一张调用一次（在 in_match.update 之后）。出错只写日志、这一局不再存（见 _failed）。"""
+        try:
+            self._update(screen, frame, in_match, now)
+        except Exception:
+            self.halted = True  # 这一局不再存；一局结束时照样记编号（已经存下的那几张要带上答案）
+            self._failed("对局中存图")
+
+    def round_end(self):
+        """一局彻底结束（记录程序的 round_end）：记下这一局写进数据库的本机编号，存右上角最后一块。出错只写日志（见 _failed）。"""
+        try:
+            self._round_end()
+        except Exception:
+            self._failed("一局结束时记编号")
+
+    def _update(self, screen, frame, in_match, now):
         tick = self.clock()
         if in_match.started is not None and in_match.started != self.started:
             self._new_match(in_match.started, tick)
-        if not self.on or frame is None or screen is not None or not in_match.active or self.started is None:
+        if (not self.on or self.halted or frame is None or screen is not None or not in_match.active
+                or self.started is None):
             return
         if self.count >= MAX_PER_MATCH:
             return
@@ -101,16 +122,16 @@ class PoolCapture:
                     self._save(frame, "assist_knock" if hud.knock_assist(frame, x) else "knock", now, tick)
                 self.knock_seen, self.knock_x = tick, x
 
-    def round_end(self):
-        """一局彻底结束（记录程序的 round_end）：存右上角最后一块，记下这一局写进数据库的本机编号。"""
+    def _round_end(self):
+        """先记编号（托盘靠它给这一局的图带上答案，最要紧），再存右上角最后一块。"""
         if not self.on or self.key is None or self.key in self.mapped:
             return
         self.mapped.add(self.key)
-        if self.top is not None:
-            self._queue(self.top, {"screen": "hud_top", "reason": "hud_final"}, ".png", datetime.now(), self.clock())
         new = self.conn.execute("SELECT MAX(match_id) FROM matches").fetchone()[0]
         if new is not None and (self.max_id is None or new > self.max_id):
             self._write_map(self.key, {"id": new, "lang": self.lang() or "", "aspect": self.aspect})
+        if self.top is not None:  # in_match.tops 里的 hud.Snip：img 是原分辨率的那一块
+            self._queue(self.top.img, {"screen": "hud_top", "reason": "hud_final"}, ".png", datetime.now(), self.clock())
         if self.count:
             self.log(f"           素材池：这一局存了 {self.count} 张，关了游戏以后传")
 
@@ -128,10 +149,18 @@ class PoolCapture:
 
     # ---------- 内部 ----------
 
+    def _failed(self, what):
+        """素材池是可选的：出错不往外抛（记录程序会整个停下、60 秒后才重启）；同一种错这次记录只写一次详情。"""
+        if what in self.errors:
+            return
+        self.errors.add(what)
+        self.log(f"           素材池：{what}出错，这一局不再存（不影响记录）\n{traceback.format_exc().rstrip()}")
+
     def _new_match(self, started, tick):
         self.started, self.key, self.t0 = started, secrets.token_hex(8), tick
         self.count, self.minute, self.top, self.kp_last = 0, 0, None, {}
         self.knock_seen = self.knock_x = None
+        self.halted = False
         was = self.on
         self.on = bool(self.active()) and self._room()
         if self.on:
