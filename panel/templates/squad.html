@@ -101,7 +101,7 @@
         <legend>模式</legend>
         <div class="sq-row">
           {% for key, m in modes.items() %}
-          <label class="sq-pick"><input type="radio" name="mode" value="{{ key }}"{{ ' checked' if loop.first }}><span>{{ m.label }}{% if m.size == 2 %}（2 人）{% endif %}</span></label>
+          <label class="sq-pick"><input type="radio" name="mode" value="{{ key }}"{{ ' checked' if loop.first }}><span>{{ m.label }}</span></label>
           {% endfor %}
         </div>
       </fieldset>
