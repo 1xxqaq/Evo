@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% block title %}组队 · Evo{% endblock %}
+{% block title %}捍卫者酒馆 · Evo{% endblock %}
 
 {# 「组队」页（组队大厅，panel_squad.py，2026-12-05 用户定的；规则见 docs/组队大厅.md，样式在 static/squad.css，脚本在 static/squad.js）。
    页面先画出来（不联网），我的车、等人的车、日历由脚本问 /squad/data、/squad/calendar 再画，页面开着时每 15 秒刷新一次。
@@ -10,7 +10,7 @@
 
 <section class="card sq-head">
   <div class="sq-head-text">
-    <h1>组队</h1>
+    <h1>捍卫者酒馆</h1>
     <p class="sq-who" id="sq-who">
       {% if signed_in %}
       <span>你以 <strong>{{ nickname }}</strong> 的身份组队</span>

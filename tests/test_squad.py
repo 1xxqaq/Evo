@@ -366,6 +366,8 @@ def check_panel():
     out["组队页打开不联网，有建车按钮、选项、各个弹窗"] = (
         page.status_code == 200 and not Handler.requests and 'id="sq-new"' in html and 'id="sq-create"' in html
         and 'id="sq-join"' in html and 'id="sq-confirm"' in html and "港服" in html and "匿名玩家" in html)
+    out["组队页叫'捍卫者酒馆'（2026-12-05 用户起的名字；侧边栏照旧写'组队'）"] = (
+        "<title>捍卫者酒馆 · Evo</title>" in html and "<h1>捍卫者酒馆</h1>" in html)
     script = (ROOT / "panel" / "static" / "squad.js").read_text(encoding="utf-8")
     out["建车框的服务器可以多选（2026-12-05）：勾选框、默认勾港服；一个都不勾不让建；筛哪个服务器都看得到选了它的车"] = (
         '<input type="checkbox" name="server" value="hk" checked>' in html and 'type="radio" name="server"' not in html
