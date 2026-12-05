@@ -2,7 +2,8 @@
 
 - /tools（tools.html）：卡片墙，每个工具一张（图标、名字、一句话），清单是下面的 TOOLS。以后加工具就往里加一张
 - /tools/launch-options（tools_launch.html）：Apex 启动项，像买菜一样点想要的，下面的框里拼好一整行、一键复制
-  （清单在 launch_options.py；只生成文字，不替玩家改 Steam / EA App，也不读游戏的任何文件）。
+  （清单在 launch_options.py；「Steam 启动项」玩家确认后能读出某个账号现在的启动项放进来改，Evo 不写 Steam，
+  Steam / EA App 都是复制以后玩家自己粘贴）。
   上面两栏「自己配」「抄作业」：抄作业是玩家分享的方案（2026-12-02 用户定的，联网在 community.py），页面上的脚本问下面几个接口：
   - GET  /tools/launch-options/presets?sort=hot|new&force=1：{ok, presets, me}（me：登录了才有，我分享的、我投过的、昵称能不能公开）
   - POST /tools/launch-options/presets（name、signed、items 是 JSON）：分享现在选的
@@ -12,28 +13,110 @@
   - POST /tools/launch-options/tips（args、effect）：投稿一条
   - POST /tools/launch-options/tips/编号/vote（value 1 / -1 / 0）、/tools/launch-options/tips/编号/delete
   都回 JSON，没成功 {ok: false, error: 给玩家看的话, offline}
+- /tools/apex-settings（tools_apex_settings.html）：游戏设置方案；/tools/apex-help（tools_apex_help.html）：语音包与启动排查
+- POST /tools/apex-settings/local/<scope>/<action>：本机配置（能做的见 LOCAL_ACTIONS），没成功 {error: 给玩家看的话}
+  - steam/read：不带 account 回本机 Steam 账号 {accounts: [{key, name}]}（key 是加了密的账号编号），带 account 回 {launch}
+  - game/read：{values, colors}；game/preview（changes 是 JSON）：{changes, preview}；game/apply（preview）：{backup}
 子页上侧边栏的"工具"照样是选中的（_side.html）。规则见 docs/面板.md"工具页"。
 """
 
 import json
 import secrets
+import threading
 
 from flask import Blueprint, abort, current_app, jsonify, render_template, request, url_for
+from itsdangerous import BadData, URLSafeTimedSerializer
 
 import account
+import apex_config_edit
 import community
 import launch_options
+import paths
+import steam_apex_options
+from apex_config_files import ConfigError, revision, write_changes
 
 bp = Blueprint("tools", __name__)
+_config_lock = threading.Lock()
 # 工具页的卡片：(页面, 名字, 一句话, 图标)。图标是 24×24 的线条画（和侧边栏一样 stroke 2），写在 tools.html 的 tool_icons 里
 TOOLS = (
     ("tools.launch", "启动项", "点选想要的 Apex 启动项，拼成一行，一键复制到 Steam 或 EA App；也能抄别的玩家分享的方案", "launch"),
+    ("tools.apex_settings", "游戏设置方案", "预览准星和激光颜色，整理画面、操控和音频设置，保存或导入方案", "settings"),
+    ("tools.apex_help", "语音包与启动排查", "在 Steam 或 EA App 下载配音，排查游戏打不开、闪退和设置没生效", "help"),
 )
 
 
 @bp.route("/tools")
 def page():
     return render_template("tools.html", tools=TOOLS)
+
+
+@bp.route("/tools/apex-settings")
+def apex_settings():
+    return render_template("tools_apex_settings.html", applied_fields=apex_config_edit.SUPPORTED)
+
+
+# 本机配置能做的事：Steam 启动项只读（2026-12-05 用户定的：只读取 + 复制，Evo 不写 Steam 的文件，
+# 玩家改好以后自己粘贴）；Apex 的游戏设置能读、预览，确认以后应用
+LOCAL_ACTIONS = {("steam", "read"), ("game", "read"), ("game", "preview"), ("game", "apply")}
+
+
+@bp.post("/tools/apex-settings/local/<scope>/<action>")
+def local_config(scope, action):
+    if (scope, action) not in LOCAL_ACTIONS:
+        return _private_json({"error": "未知操作"}, 404)
+    secret = current_app.config["TOKEN"]
+    signer = URLSafeTimedSerializer(secret, salt="apex-local-settings-v1")
+    try:
+        with _config_lock:
+            if scope == "steam":
+                selected = request.form.get("account", "")
+                if not selected:
+                    _, accounts = steam_apex_options.accounts(secret)
+                    return _private_json({"accounts": [{"key": key, "name": info[1]} for key, info in accounts.items()]})
+                return _private_json({"launch": steam_apex_options.LaunchOptions(selected, secret).current})
+            if action == "apply":
+                grant = signer.loads(request.form.get("preview", ""), max_age=300)
+            config = apex_config_edit.GameConfig()
+            rev = revision(config.files.values())
+            if action == "read":
+                return _private_json(config.current())
+            if action == "preview":
+                payload = request.form.get("changes", "")
+                if len(payload) > 12000:
+                    raise ConfigError("要应用的内容过长")
+                requested = json.loads(payload)
+            else:
+                if grant["revision"] != rev:
+                    raise ConfigError("原配置已改变，请重新预览")
+                requested = grant["requested"]
+            if not isinstance(requested, dict):
+                raise ConfigError("要应用的设置格式有误")
+            preview, changes = config.prepare(requested)
+            if action == "preview":
+                return _private_json({"changes": preview, "preview": signer.dumps({
+                    "requested": requested, "revision": rev}) if changes else ""})
+            if not changes:
+                raise ConfigError("没有需要应用的改动")
+            # 备份放在数据文件夹的 data 里（"更改数据位置"时跟着搬），只留最近 KEEP_BACKUPS 次
+            backup = write_changes(changes, paths.DB_DIR / "apex-config-backups", apex_config_edit.require_closed)
+            return _private_json({"backup": backup})
+    except BadData:
+        return _private_json({"error": "预览已过期，请重新预览"}, 400)
+    except ConfigError as error:
+        return _private_json({"error": str(error)}, 400)
+    except (OSError, ValueError):
+        return _private_json({"error": "无法读取配置，请检查文件是否可访问"}, 400)
+
+
+def _private_json(value, status=200):
+    response = jsonify(value)
+    response.headers["Cache-Control"] = "no-store"
+    return response, status
+
+
+@bp.route("/tools/apex-help")
+def apex_help():
+    return render_template("tools_apex_help.html", where=launch_options.WHERE)
 
 
 @bp.route("/tools/launch-options")

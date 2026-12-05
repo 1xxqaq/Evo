@@ -1,0 +1,52 @@
+{% extends "base.html" %}
+{% from "_peek.html" import back_link %}
+{% block title %}语音包与启动排查 · 工具 · Evo{% endblock %}
+{# Apex 语音包、启动失败与设置失效的手动排查入口。 #}
+
+{% block content %}
+<div>{{ back_link(url_for('tools.page'), '工具') }}</div>
+<h1 class="tools-h1">语音包与启动排查</h1>
+
+<div class="apex-tool-columns">
+  <section class="card apex-tool-section">
+    <h2>Steam 语音包</h2>
+    <ol>
+      <li>在库里右键 Apex Legends，打开「属性 → 通用 → 语言」，选要下载的语言。</li>
+      <li>下载完后，从「属性 → 已安装文件 → 浏览」打开游戏文件夹，在 <code>audio/ship</code> 里备份该语言的 <code>.mstr</code> 文件。</li>
+      <li>切回平时用的界面语言。等 Steam 下载完，若备份的配音文件已经被移除，再把它们复制回 <code>audio/ship</code>。</li>
+      <li>在「启动项」里选对应的配音，复制到 Steam 的「启动选项」。</li>
+    </ol>
+    <p class="muted">更新后如果配音恢复默认，检查语音包还在不在，必要时再用 Steam 下载一次。</p>
+  </section>
+
+  <section class="card apex-tool-section">
+    <h2>EA App 语音包</h2>
+    <ol>
+      <li>通过 EA App 安装 Apex Legends 时，在安装界面选择要下载的语言。</li>
+      <li>在「启动项」里选已安装的配音，复制到 EA App 的「高级启动选项」。</li>
+    </ol>
+    <p class="muted">从 Steam 安装的游戏用 Steam 管理。EA App 已有安装的语言选项因游戏而异，可查 EA 的语言设置帮助。</p>
+    <a class="text-link" href="https://help.ea.com/en/ea-app/" target="_blank" rel="noopener noreferrer">EA App 帮助 ↗</a>
+  </section>
+
+  <section class="card apex-tool-section">
+    <h2>打不开游戏或进游戏就闪退</h2>
+    <ol>
+      <li>把原来的启动项复制到文本里留一份，再清空启动项，试一次默认启动。</li>
+      <li>Steam 在「属性 → 已安装文件」验证游戏文件完整性。EA App 在游戏卡片的「管理」菜单里选「修复」。</li>
+      <li>重启启动器后仍然打不开时，记下错误码，根据报错查 EA 的故障排查。</li>
+    </ol>
+    <a class="text-link" href="https://help.ea.com/en/games/apex-legends/" target="_blank" rel="noopener noreferrer">EA 的 Apex 帮助 ↗</a>
+  </section>
+
+  <section class="card apex-tool-section">
+    <h2>设置没生效</h2>
+    <ol>
+      <li>核对当前启动平台和账号。</li>
+      {% for name, path in where %}<li>{{ path }}。</li>{% endfor %}
+      <li>同时出现两套分辨率、窗口或配音参数时，先保留一套再试。退出游戏后重新启动才能看出改动。</li>
+    </ol>
+    <a class="text-link" href="{{ url_for('tools.launch') }}">打开启动项</a>
+  </section>
+</div>
+{% endblock %}

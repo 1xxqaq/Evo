@@ -1,0 +1,98 @@
+{% extends "base.html" %}
+{% from "_peek.html" import back_link %}
+{% block title %}游戏设置方案 · 工具 · Evo{% endblock %}
+{# 游戏内设置方案与颜色预览，脚本只处理玩家在工具页填写的值和主动选中的方案。 #}
+
+{% block content %}
+<div>{{ back_link(url_for('tools.page'), '工具') }}</div>
+<div class="apex-settings-header">
+  <h1 class="tools-h1">游戏设置方案</h1>
+  <div class="apex-tool-bar">
+    <button class="btn" type="button" id="apex-config-read">读取当前设置</button>
+    <button class="btn btn-primary" type="button" id="apex-config-apply">应用到游戏</button>
+  </div>
+</div>
+<p class="apex-tool-status apex-settings-status" id="apex-plan-status" role="status"></p>
+
+<form id="apex-plan" class="apex-tool-columns apex-settings-form" data-config-url="{{ url_for('tools.local_config', scope='game', action='action') }}"
+      data-token="{{ token }}" data-applied-fields='{{ applied_fields | tojson }}'>
+  <section class="card apex-tool-section">
+    <h2>画面与玩法</h2>
+    <div class="apex-tool-fields" data-apex-fields="video"></div>
+  </section>
+
+  <section class="card apex-tool-section">
+    <h2>键鼠与手柄</h2>
+    <div class="apex-tool-fields" data-apex-fields="controls"></div>
+  </section>
+
+  <section class="card apex-tool-section" aria-labelledby="apex-plan-heading">
+    <h2 id="apex-plan-heading">方案管理</h2>
+    <div class="apex-tool-bar" id="apex-plan-actions">
+      <button class="btn" type="button" data-action="import" title="选择或拖入 Evo 方案和 MXTools 配置快照">导入 JSON</button>
+      <button class="btn" type="button" data-action="export">导出 JSON</button>
+      <button class="btn" type="button" data-action="save">保存当前方案</button>
+      <input type="file" id="apex-plan-file" accept=".json,application/json" hidden>
+    </div>
+    <div class="apex-tool-fields">
+      <label class="apex-tool-field">方案名<input name="name" type="text" maxlength="60" autocomplete="off"></label>
+      <label class="apex-tool-field">快速方案
+        <select id="apex-plan-preset">
+          <option value="">选择后填入相关设置</option>
+          <option value="visibility">减少画面特效</option>
+          <option value="holdAim">按住瞄准</option>
+        </select>
+      </label>
+    </div>
+    <label class="apex-tool-field">已保存的方案
+      <select id="apex-plan-history"><option value="">选择一个方案</option></select>
+    </label>
+    <div class="apex-tool-bar" id="apex-plan-history-actions">
+      <button type="button" class="btn" data-action="restore" disabled>载入</button>
+      <button type="button" class="btn" data-action="delete" disabled>删除</button>
+      <button type="button" class="btn" data-action="clear">清空当前表单</button>
+      <p class="apex-tool-status" id="apex-plan-file-status" role="status"></p>
+    </div>
+  </section>
+
+  <section class="card apex-tool-section">
+    <h2>音频</h2>
+    <div class="apex-tool-fields" data-apex-fields="audio"></div>
+  </section>
+
+  <section class="card apex-tool-section">
+    <h2>准星和激光瞄准器</h2>
+    <div class="apex-tool-fields">
+      <label class="apex-tool-field">准星颜色<input type="color" id="apex-reticle" value="#80ff40" data-default="true"></label>
+      <label class="apex-tool-field">激光颜色<input type="color" id="apex-laser" value="#ff3030" data-default="true"></label>
+    </div>
+    <div class="apex-tool-swatches" role="img" aria-label="在深色、中间色和浅色背景上近似预览准星和激光颜色">
+      {% for _ in range(3) %}
+      <span class="apex-tool-swatch" aria-hidden="true">
+        <svg viewBox="0 0 48 48" fill="none" stroke-width="2" stroke-linecap="round">
+          <path data-reticle d="M24 11v7m0 12v7M11 24h7m12 0h7"></path>
+          <circle data-laser cx="24" cy="24" r="2.5"></circle>
+        </svg>
+      </span>
+      {% endfor %}
+    </div>
+    <p class="muted" id="apex-plan-rgb"></p>
+  </section>
+
+  <section class="card apex-tool-section" aria-labelledby="apex-plan-summary">
+    <h2 id="apex-plan-summary">设置清单</h2>
+    <label class="apex-tool-field">键位备注（仅方案）<textarea name="bindings" maxlength="2000" rows="3"></textarea></label>
+    <textarea class="apex-tool-output" id="apex-plan-output" aria-labelledby="apex-plan-summary" readonly></textarea>
+    <div class="apex-tool-bar" id="apex-plan-summary-actions">
+      <button class="btn" type="button" data-action="copy">复制设置清单</button>
+      <p class="apex-tool-status" id="apex-plan-copy-status" role="status"></p>
+    </div>
+  </section>
+</form>
+
+{% include '_apex_config_dialog.html' %}
+{% endblock %}
+
+{% block scripts %}
+<script type="module" src="{{ url_for('static', filename='tools_apex_settings.js') }}"></script>
+{% endblock %}

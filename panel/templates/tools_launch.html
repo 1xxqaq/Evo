@@ -5,7 +5,9 @@
 {# 工具页的「启动项」（panel_tools.launch，2026-12-02 用户定的："像买菜一样，想要什么点什么，最后装在一个框里"）。
    左边按类别列出启动项（launch_options.GROUPS），点一下装进右边的框、再点一下拿出来；"选一个"的那几项（窗口模式、配音……）互相替换。
    要填数字的（锁帧、分辨率……）选上以后下面出现输入框，数字不对时不装进框、写明原因。
-   右边的框：拼好的一整行（按页面上的顺序）、"自己加"、复制、贴到哪儿。只生成文字，不替玩家改 Steam / EA App。
+   右边的框：拼好的一整行、"自己加"、复制、贴到哪儿。
+   左边最上面「读取 Steam 里的启动项」：玩家同意以后选账号，把那个账号现在的启动项换进来改（tools_launch_files.js，能撤销）；
+   只读（2026-12-05 用户定的）：Evo 不写 Steam，改好照样复制、自己粘贴。
    选了什么记在这台电脑上（localStorage 的 evo-launch），下次打开还在；读不到就从空的开始。
    上面两栏「自己配」「抄作业」（2026-12-02 用户定的）：抄作业是别的玩家分享的方案（community.py、server/community），
    点「抄作业」复制好那一行、也换进「自己配」里（能撤销）；登录了能分享现在选的（只传清单里的项，「自己加」的不传）、点赞、点踩。
@@ -53,6 +55,32 @@
 
 <div class="lo-layout" id="lo-panel-mine" role="tabpanel" aria-labelledby="lo-tab-mine">
   <div class="lo-main">
+    <details class="card apex-launch-import" id="apex-steam-options"
+             data-config-url="{{ url_for('tools.local_config', scope='steam', action='action') }}" data-token="{{ token }}">
+      <summary>读取 Steam 里的启动项</summary>
+      <div class="apex-tool-bar lo-steam-tools">
+        <button class="btn" id="apex-steam-read" type="button" aria-haspopup="dialog" aria-controls="apex-steam-dialog">读取 Steam 账号</button>
+        <div id="apex-steam-controls" class="apex-tool-bar" hidden>
+          <label class="apex-tool-field">Steam 账号<select id="apex-steam-account"></select></label>
+          <button class="btn" type="button" id="apex-steam-load" disabled>读取启动项</button>
+        </div>
+        <p class="apex-tool-status" id="apex-steam-status" role="status"></p>
+      </div>
+    </details>
+    <details class="card apex-launch-import">
+      <summary>导入已有启动项</summary>
+      <form id="lo-import-form">
+        <label class="apex-tool-field">从 Steam 或 EA App 复制的启动项
+          <textarea id="lo-import" rows="2" maxlength="2000" spellcheck="false" required></textarea>
+        </label>
+        <div class="apex-tool-bar">
+          <button class="btn btn-primary" type="submit">导入并替换当前选择</button>
+          <button class="btn" type="button" id="lo-import-json">读取方案 JSON</button>
+          <input type="file" id="lo-import-file" accept=".json,application/json" hidden>
+          <p class="apex-tool-status" id="lo-import-status" role="status"></p>
+        </div>
+      </form>
+    </details>
     {% for g in groups %}
     <section class="card lo-group" aria-labelledby="lo-g-{{ g.id }}">
       <h2 class="lo-group-title" id="lo-g-{{ g.id }}">{{ g.title }}</h2>
@@ -99,13 +127,16 @@
   <aside class="card lo-basket" aria-labelledby="lo-basket-title">
     <div class="lo-basket-head">
       <h2 class="lo-basket-title" id="lo-basket-title">已选 <span class="num" id="lo-count">0</span> 项</h2>
-      <button type="button" class="btn lo-clear" id="lo-clear" disabled>清空</button>
+      <div class="apex-tool-bar">
+        <button class="btn lo-clear" type="button" id="lo-import-undo" hidden>撤销导入</button>
+        <button type="button" class="btn lo-clear" id="lo-clear" disabled>清空</button>
+      </div>
     </div>
     <div class="lo-cmd" id="lo-cmd" data-empty="true" aria-label="拼好的启动项">还是空的：点左边的启动项，会一项一项装进这里</div>
     <p class="lo-warn" id="lo-warn" role="status"></p>
     <label class="lo-extra">
       <span class="label">自己加（选填）</span>
-      <input type="text" id="lo-extra" autocomplete="off" spellcheck="false" placeholder="别处看到的启动项，原样接在最后">
+      <input type="text" id="lo-extra" maxlength="2000" autocomplete="off" spellcheck="false" placeholder="别处看到的启动项，原样接在最后">
     </label>
     <p class="lo-extra-hint">有这里没有展示的启动项？欢迎在「非官方」里<button type="button" class="lo-link-btn" data-tip-open aria-haspopup="dialog">投稿</button></p>
     <div class="lo-copy-row">
@@ -248,6 +279,17 @@
 </dialog>
 
 <p class="lo-credit">启动项清单参考了 <a class="source-link" href="{{ credit.url }}" target="_blank" rel="noopener noreferrer">{{ credit.name }} ↗</a> 整理的版本，感谢</p>
+
+<dialog class="dialog" id="apex-steam-dialog" aria-labelledby="apex-steam-dialog-title" aria-describedby="apex-steam-dialog-desc">
+  <form method="dialog">
+    <h2 id="apex-steam-dialog-title">允许 Evo 读取本机 Steam 账号列表吗？</h2>
+    <p class="dialog-desc" id="apex-steam-dialog-desc">Evo 会列出这台电脑上登录过的 Steam 账号（只显示昵称）让你选，再读出那个账号现在的 Apex 启动项。只读不改 Steam，读到的不保存、不上传。</p>
+    <div class="dialog-actions">
+      <button class="btn" type="submit" value="cancel" autofocus>取消</button>
+      <button class="btn btn-primary" type="submit" value="allow">允许读取</button>
+    </div>
+  </form>
+</dialog>
 {% endblock %}
 
 {% block scripts %}
@@ -264,6 +306,9 @@
     var copyBtn = document.getElementById("lo-copy"), copyText = document.getElementById("lo-copy-text");
     var copied = document.getElementById("lo-copied"), clearBtn = document.getElementById("lo-clear");
     var EMPTY = cmd.textContent;
+    var importForm = document.getElementById("lo-import-form"), importInput = document.getElementById("lo-import");
+    var importStatus = document.getElementById("lo-import-status"), undoButton = document.getElementById("lo-import-undo");
+    var preImport = null;
 
     function load() {
       try { return JSON.parse(localStorage.getItem(KEY) || "{}") || {}; } catch (e) { return {}; }
@@ -315,7 +360,7 @@
         else parts.push(text);
       });
       tipsOn.forEach(function (t) { parts.push(t.args); n += 1; });
-      var more = extra.value.trim().replace(/\s+/g, " ");
+      var more = extra.value.trim();
       if (more) parts.push(more);
       var line = parts.join(" ");
       cmd.textContent = line || EMPTY;
@@ -394,6 +439,82 @@
       tipsChanged();
     }
     applyState(load());
+    save();
+
+    function parseLaunch(line) {
+      // 每个词保留引号内的空格。无法放进清单的词按原来的顺序留在「自己加」。
+      var words = line.match(/(?:[^\s"]|"(?:\\.|[^"\\])*"|\\")+/g) || [];
+      var oneLine = words.join(" ");
+      if (oneLine.replace(/\s+/g, " ") !== line.replace(/\s+/g, " ")) return null;
+      var matches = [], counts = Object.create(null);
+      var patterns = items.map(function (item) {
+        return { item: item, words: item.dataset.args.split(" "), inputs: inputs(item) };
+      }).sort(function (a, b) { return b.words.length - a.words.length; });
+
+      for (var pos = 0; pos < words.length;) {
+        var values, match = patterns.find(function (pattern) {
+          values = {};
+          return pattern.words.every(function (word, i) {
+            var value = words[pos + i];
+            if (word.charAt(0) !== "{") return value === word;
+            var key = word.slice(1, -1);
+            var field = pattern.inputs.find(function (input) { return input.dataset.key === key; });
+            if (!/^\d+$/.test(value || "") || Number(value) < Number(field.dataset.min) || Number(value) > Number(field.dataset.max)) return false;
+            values[pattern.item.dataset.id + "." + key] = value;
+            return true;
+          });
+        });
+        var key = match && (match.item.dataset.set || match.item.dataset.id);
+        var length = match ? match.words.length : 1;
+        if (key) counts[key] = (counts[key] || 0) + 1;
+        matches.push({ match: match, key: key, values: values });
+        pos += length;
+      }
+
+      // 遇到未识别的写法时保留整行，避免把某个已识别的参数移到原有冲突项前面。
+      var state = stateNow();
+      state.on = [];
+      if (matches.some(function (part) { return !part.match || counts[part.key] > 1; })) {
+        state.extra = line;
+        return state;
+      }
+      state.extra = "";
+      matches.forEach(function (part) {
+        state.on.push(part.match.item.dataset.id);
+        Object.assign(state.vals, part.values);
+      });
+      return state;
+    }
+
+    function importLaunch(text) {
+      var line = text.trim();
+      if (line.length > 2000 || /[\r\n]/.test(line)) throw new Error("启动项须为一行文字，最多 2000 字符");
+      var next = parseLaunch(line);
+      if (!next) throw new Error("请检查启动项的引号有没有闭合");
+      preImport = stateNow();
+      applyState(next); save();
+      undoButton.hidden = false;
+      return next.extra ? "含自定义或冲突参数，整行已放到「自己加」。" : "已导入 " + next.on.length + " 项。";
+    }
+    importForm.addEventListener("submit", function (event) {
+      event.preventDefault();
+      try {
+        if (!importInput.value.trim()) throw new Error("请粘贴要导入的启动项");
+        importStatus.textContent = importLaunch(importInput.value);
+        importStatus.dataset.error = "false";
+      } catch (error) {
+        importStatus.textContent = error.message;
+        importStatus.dataset.error = "true";
+      }
+    });
+    undoButton.addEventListener("click", function () {
+      if (!preImport) return;
+      applyState(preImport); save();
+      preImport = null;
+      undoButton.hidden = true;
+      importStatus.dataset.error = "false";
+      importStatus.textContent = "已恢复导入前的选择。";
+    });
 
     // 给「抄作业」用（下面那段脚本）：现在选的（数字对的才算，不含"自己加"）、现在的整份选法、换成一份选法（会存下来）
     window.EvoLaunch = {
@@ -413,6 +534,7 @@
       state: stateNow,
       apply: function (state) { applyState(state); save(); },
       has: function (id) { return items.some(function (it) { return it.dataset.id === id; }); },
+      import: importLaunch,
       // 「非官方」（下面最后一段脚本用）：选没选上、点一下装进 / 拿出、选上了几项、
       // 列表读到以后对一遍（已经不在列表里的拿掉，返回拿掉的启动项）、选上的变了时叫一声
       tipOn: function (id) { return tipsOn.some(function (t) { return t.id === id; }); },
@@ -747,6 +869,7 @@
     if (location.hash === "#copy") show("copy");
   })();
 </script>
+<script type="module" src="{{ url_for('static', filename='tools_launch_files.js') }}"></script>
 <script>
   // 「非官方」：网友投稿的启动项（2026-12-04 用户定的）。打开页面时读一次；能点选装进框（选上的记在 EvoLaunch 里）；
   // 登录了能点赞点踩（再点一下取消，自己投的不能投）、投稿（先审后发）、删自己投的。转正了的收在下面折叠起来，不再投票。

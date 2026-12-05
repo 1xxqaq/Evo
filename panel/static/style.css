@@ -2705,7 +2705,8 @@ button.watch-mate:focus-visible { outline: 2px solid var(--p3-bg); outline-offse
 .tools-head { display: flex; flex-direction: column; gap: 6px; padding: 20px 24px; }
 .tools-h1 { margin: 0; font-size: 18px; font-weight: 600; }
 .tools-head p { margin: 0; line-height: 1.7; }
-.tool-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 16px; margin: 0; padding: 0; list-style: none; }
+.tool-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(280px, 100%), 1fr)); gap: 16px; margin: 0; padding: 0; list-style: none; }
+.tool-grid > li { display: grid; }
 .tool-card { display: flex; align-items: center; gap: 16px; min-height: 88px; padding: 18px 20px; color: var(--text);
   transition: border-color 0.15s, background-color 0.15s; }
 .tool-card:hover { border-color: var(--muted); }
@@ -2787,6 +2788,55 @@ button.watch-mate:focus-visible { outline: 2px solid var(--p3-bg); outline-offse
   .lo-basket { position: static; max-height: none; }
 }
 @media (prefers-reduced-motion: reduce) { .tool-card, .tool-go, .lo-item, .lo-tick { transition: none; } .tool-card:hover .tool-go { transform: none; } }
+
+/* 游戏设置方案、语音包与启动排查、启动项导入 */
+.apex-tool-bar { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; }
+.apex-tool-bar p { flex-basis: 100%; margin: 0; }
+.apex-tool-bar p:empty { display: none; }
+.apex-tool-bar button:disabled { opacity: 0.5; cursor: default; }
+.apex-tool-bar [hidden] { display: none; }
+.apex-tool-bar [data-action="import"].file-drag { outline: 2px solid var(--p3-bg); outline-offset: 2px; }
+.apex-tool-bar[hidden], .apex-config-diff:empty { display: none; }
+.lo-steam-tools { margin-top: 12px; }
+#apex-steam-controls { flex-basis: 100%; align-items: end; min-width: 0; }
+#apex-steam-controls label { flex: 1 1 150px; min-width: 0; max-width: 280px; }
+#apex-steam-account { text-overflow: ellipsis; }
+.lo-basket-head .apex-tool-bar { justify-content: flex-end; }
+.apex-config-diff { margin: 0; padding-inline-start: 24px; max-height: 40vh; overflow: auto; overflow-wrap: anywhere; }
+.apex-config-diff li + li { margin-top: 6px; }
+.apex-tool-columns { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; align-items: start; }
+.apex-settings-header { display: flex; flex-wrap: wrap; gap: 12px 20px; align-items: center; justify-content: space-between; }
+.apex-settings-status { margin: -8px 0 0; overflow-wrap: anywhere; }
+.apex-settings-status:empty { display: none; }
+.apex-settings-form { align-items: stretch; }
+.apex-settings-form .apex-tool-section { align-content: start; }
+.apex-tool-section { display: grid; gap: 14px; padding: 18px 20px; }
+.apex-tool-section h2, .apex-tool-section h3, .apex-tool-section p { margin: 0; }
+.apex-tool-section h2 { font-size: 16px; }
+.apex-tool-section h3 { font-size: 14px; }
+.apex-tool-section ol { margin: 0; padding-inline-start: 24px; line-height: 1.75; }
+.apex-tool-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 14px; }
+.apex-tool-field { display: grid; gap: 5px; align-content: start; font-size: 13px; }
+.apex-tool-note { line-height: 1.6; overflow-wrap: anywhere; }
+.apex-tool-field :is(input:not([type="color"]), select, textarea) { width: 100%; min-width: 0; }
+.apex-tool-field input[type="number"] { font: inherit; color: var(--text); background: var(--select-bg); min-height: 38px;
+  padding: 8px 12px; border: 1px solid var(--input-border); border-radius: 4px; }
+.apex-tool-field input[type="color"] { width: 100%; height: 36px; padding: 3px 5px; background: var(--inset); border: 1px solid var(--border); border-radius: 6px; }
+.apex-tool-field textarea, .apex-tool-output { min-height: 80px; padding: 8px 10px; resize: vertical; font: inherit; color: var(--text);
+  background: var(--inset); border: 1px solid var(--input-border); border-radius: 6px; user-select: text; }
+.apex-tool-output { width: 100%; min-height: 180px; }
+.apex-tool-field textarea:focus-visible, .apex-tool-output:focus-visible { outline: 2px solid var(--p3-bg); outline-offset: 1px; }
+.apex-tool-swatches { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); overflow: hidden; border: 1px solid var(--border); border-radius: 6px; }
+.apex-tool-swatch { min-height: 86px; display: grid; place-items: center; background: #1b2328; }
+.apex-tool-swatch:nth-child(2) { background: #626b55; }
+.apex-tool-swatch:nth-child(3) { background: #dad0bb; }
+.apex-tool-swatch svg { width: 44px; height: 44px; }
+.apex-tool-status { overflow-wrap: anywhere; }
+.apex-tool-status[data-error="true"] { color: var(--bad); }
+.apex-launch-import { padding: 12px 16px; }
+.apex-launch-import summary { cursor: pointer; font-weight: 500; }
+.apex-launch-import form { display: grid; gap: 10px; margin: 12px 0 0; }
+@container page (max-width: 639px) { .apex-tool-columns { grid-template-columns: minmax(0, 1fr); } }
 
 /* 启动项的「自己配」「抄作业」两栏（2026-12-02 用户定的：玩家分享方案，一键抄作业、点赞、点踩） */
 .lo-tabs { display: inline-flex; align-self: flex-start; padding: 4px; gap: 4px; border: 1px solid var(--border); border-radius: 8px; background: var(--card); }

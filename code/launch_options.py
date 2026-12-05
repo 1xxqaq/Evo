@@ -1,7 +1,8 @@
 """工具页「启动项」的清单（2026-12-02 用户要的；最早参考了 shengerq 在 PR #25 里给的那份，一项一项核实过）。
 
 页面在 panel_tools.launch / tools_launch.html：玩家像买菜一样点想要的，页面把选上的按这里的顺序拼成一行，复制到 Steam / EA App。
-Evo 只生成文字：不替玩家改 Steam、EA App 的设置，也不读游戏的任何文件（只看不动）。
+Evo 只生成文字，不替玩家改 Steam / EA App 的设置（2026-12-05 用户又定了一次：Steam 只读取 + 复制）。
+玩家同意以后能读出某个 Steam 账号现在的启动项、换进页面里改（panel_tools.local_config、steam_apex_options.py），改好照样复制、自己粘贴。
 
 GROUPS：每组一张卡片（id、标题），里面
 - sets：几项里只能选一个的（窗口模式、配音……）：id、标题、options，可以有 note（写在标题下面，几项共用的说明）
