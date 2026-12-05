@@ -40,6 +40,7 @@ import global_stats
 import installed
 import live_status
 import map_rotation
+import messages
 import mirrorchyan
 import modes
 import notice_check
@@ -51,6 +52,7 @@ import panel_pool
 import panel_promo
 import panel_recordings
 import panel_seasons
+import panel_messages
 import panel_squad
 import panel_tools
 import predator_line
@@ -384,6 +386,7 @@ app.register_blueprint(panel_esports.bp)  # "电竞"页面：赛事列表，从�
 app.register_blueprint(panel_feedback.bp)  # "反馈"页面：反馈版，玩家发反馈、顶、举报（panel_feedback.py）
 app.register_blueprint(panel_recordings.bp)  # "录像"页面：整局录像的列表和播放（panel_recordings.py；内测中）
 app.register_blueprint(panel_tools.bp)  # "工具"页面：一页卡片，点进各个小工具（第一个是启动项；panel_tools.py）
+app.register_blueprint(panel_messages.bp)  # "消息"页面：消息中心（组队、公告、开播、新版本；panel_messages.py，记录在 messages.py）
 app.register_blueprint(panel_squad.bp)  # "组队"页面：组队大厅，建车、上车、我的车、评分、日历（panel_squad.py；联网在 squad.py）
 
 
@@ -506,6 +509,8 @@ def template_globals():
         # 侧边栏的账户块和菜单（_side.html）：登录了的 Evo 账户和头像（panel_account.me_view；不联网）
         "me": panel_account.me_view(),
         "login_prompt": panel_account.login_prompt(),  # 没登录时提示登录（账户菜单里能关，设置页"常规"里能开）
+        # 侧边栏的铃铛（消息中心，2026-12-05）：没读的消息有几条（只读本机文件，还没有消息时是 0）
+        "unread_messages": messages.unread(),
         # 侧边栏下面的「Evo 占用」（_usage.html，每一页都有）、总览页的「赛季倒计时」（_season_countdown.html）：用到时才算
         "usage_card": usage_card,
         "season_countdown": season_countdown,

@@ -13,7 +13,7 @@
   记住上次填的；"不评了"把总览页的卡片拿掉；服务器挡回来的原样说
 - 托盘：新消息都记进消息中心（同一条只记一次）；Apex 开着只响一声、不弹通知；没开弹 Windows 通知；10 分钟以前的只记不弹；
   发车了能评分的记下来；换了身份从头取（不补以前的）
-- 消息中心：记、去重、没读几条、标成读过、按种类筛、30 天以前的不要、清空
+消息中心本身（messages.py、消息页、铃铛）在 tests/test_messages.py。
 
 运行：python tests/test_squad.py
 """
@@ -480,34 +480,8 @@ def check_watch():
     return out
 
 
-def check_messages(folder):
-    out = {}
-    path = folder / "messages-test.db"
-    out["还没有消息文件：没读的 0 条，也不建文件"] = messages.unread(path) == 0 and not path.exists()
-    messages.add("notice", "公告", "服务器维护", link="https://example.com", key="notice:1", path=path)
-    out["同一件事（key 一样）只记一次"] = not messages.add("notice", "公告", "又一次", key="notice:1", path=path)
-    messages.add("live", "开播了", "某某开播了", link="/esports", path=path)
-    messages.add("update", "新版本", "Evo 1.2.3", key="update:1.2.3", path=path, at=time.time() - 31 * 86400)
-    rows = messages.recent(path=path)
-    out["30 天以前的不要；新的在前；带种类的中文名"] = (
-        [r["kind"] for r in rows] == ["live", "notice"] and rows[0]["kind_label"] == "开播" and messages.unread(path) == 2)
-    out["按种类筛"] = [r["title"] for r in messages.recent(kind="notice", path=path)] == ["公告"]
-    messages.mark_read([rows[0]["id"]], path=path)
-    out["标一条读过"] = messages.unread(path) == 1 and messages.recent(path=path)[0]["read"]
-    messages.mark_read(path=path)
-    out["全部标成读过"] = messages.unread(path) == 0
-    try:
-        messages.add("bogus", "x", path=path)
-        out["认不得的种类：不记"] = False
-    except ValueError:
-        out["认不得的种类：不记"] = True
-    messages.clear(path=path)
-    out["清空"] = messages.recent(path=path) == []
-    return out
-
-
 def main():
-    print("组队大厅：两边的选项、联网、本机记的、消息的说法、卡片数据、页面的接口、托盘提醒、消息中心")
+    print("组队大厅：两边的选项、联网、本机记的、消息的说法、卡片数据、页面的接口、托盘提醒")
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     base = f"http://127.0.0.1:{server.server_address[1]}"
@@ -518,8 +492,7 @@ def main():
     panel_app.app.config["DB"] = str(db)
     out = {}
     try:
-        for part in (check_options, lambda: check_network(base), check_local, check_texts, check_card, check_panel, check_watch,
-                     lambda: check_messages(storage.DB_PATH.parent)):
+        for part in (check_options, lambda: check_network(base), check_local, check_texts, check_card, check_panel, check_watch):
             out.update(part())
         return report(out)
     finally:
