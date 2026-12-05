@@ -54,7 +54,7 @@ class FakeTeam:
         it = self.items[item_id]
         return {"id": item_id, "kind": it["kind"], "content_type": it["content_type"], "bytes": len(it["data"]),
                 "sha256": hashlib.sha256(it["data"]).hexdigest(), "screen": it.get("screen", "summary"), "lang": "zh-CN",
-                "match_key": "0123456789abcdef", "meta": {"answers": {"place": 3}}}
+                "match_key": it.get("match_key", "0123456789abcdef"), "meta": it.get("meta", {"answers": {"place": 3}})}
 
     def handle(self, h):
         url = urllib.parse.urlsplit(h.path)
@@ -192,6 +192,22 @@ def check_sync(tmp):
         stats, _ = quiet_sync(dest, client)
         out["再同步一次：不要详情、不重下"] = (stats["downloaded"] == 0 and stats["removed"] == 0
                                     and not any(p.startswith("/api/pool/file/") or p == "/api/pool/rows" for p in team.requests))
+
+        # ---------- 服务器上改了详情（补了答案）：--refresh ----------
+        team.items["00000000000000005"].update(match_key="fedcba9876543210",
+                                               meta={"answers": {"place": 7}, "backfill": {"from": "00000000000000001"}})
+        quiet_sync(dest, client)
+        stale = next(x for x in labels(dest) if x["id"] == "00000000000000005")["meta"]
+        team.requests.clear()
+        before = files(dest)
+        stats, _ = quiet_sync(dest, client, refresh=True)
+        fresh = next(x for x in labels(dest) if x["id"] == "00000000000000005")
+        out["服务器上改了详情：平常同步拿不到，--refresh 重新要一遍拿到了"] = (
+            stale == {"answers": {"place": 3}} and fresh["meta"]["answers"]["place"] == 7
+            and fresh["match_key"] == "fedcba9876543210" and "/api/pool/rows" in team.requests)
+        out["--refresh：下载过的文件照旧记着、不重下"] = (
+            stats["downloaded"] == 0 and files(dest) == before and len(labels(dest)) == 4
+            and not any(p.startswith("/api/pool/file/") for p in team.requests))
 
         # ---------- 服务器上没有了的、新来的 ----------
         del team.items["00000000000000002"]  # 玩家注销

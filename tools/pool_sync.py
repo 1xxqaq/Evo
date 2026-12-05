@@ -10,7 +10,8 @@ team.evotracker.cn 的「素材」页生成（server/team/poolkeys.js），存�
 1. 列服务器上全部没藏的素材（编号和 SHA-256，一页 5000 份）
 2. 服务器上没有了的（玩家注销、开发者删了、藏了、拉黑）：本机的记录和文件都删掉。玩家注销时"贡献的素材一起删"
    靠这一步，所以每次训练前先同步一次
-3. 本机没有记录的：要详情（一次 100 份），记进 index.sqlite（不带账户编号、昵称）
+3. 本机没有记录的：要详情（一次 100 份），记进 index.sqlite（不带账户编号、昵称）。服务器上改过详情时（比如
+   tools/pool_backfill.py 给对局中的图补了答案）加 --refresh：本机有记录的也重新要一遍，下载过的文件不重下
 4. 要的、还没下载的：几份一起下（--jobs，默认 4），大小和 SHA-256 都对上才放进 files/；对不上的这次跳过，下次再试。
    --limit N：这次最多下 N 份（试一下用），剩下的下次接着下
 5. 删掉没有记录用到的文件（包括换了条件以后不再要的），重写 labels.jsonl
@@ -179,9 +180,10 @@ def wanted(row, kinds, only):
     return all(not values or str(row.get(field) or "") in values for field, values in (only or {}).items())
 
 
-def sync(dest, client, kind="image", jobs=4, log=print, only=None, limit=None):
+def sync(dest, client, kind="image", jobs=4, log=print, only=None, limit=None, refresh=False):
     """同步一次（见文件开头），返回 {"server", "removed", "downloaded", "downloaded_bytes", "failed", "left", "kept"}。
-    only：{"screen": {...}, "event": {...}, ...} 只要这些（没给的不筛）；limit：这次最多下载几份（剩下的下次接着下）。"""
+    only：{"screen": {...}, "event": {...}, ...} 只要这些（没给的不筛）；limit：这次最多下载几份（剩下的下次接着下）。
+    refresh：本机有记录的也重新要一遍详情（服务器上改过详情时用，比如 tools/pool_backfill.py 补了答案；下载过的文件不重下）。"""
     dest = Path(dest)
     dest.mkdir(parents=True, exist_ok=True)
     kinds = KINDS[kind]
@@ -199,15 +201,19 @@ def sync(dest, client, kind="image", jobs=4, log=print, only=None, limit=None):
         stats["removed"] = len(gone)
         db.commit()
 
-        # 本机没有记录的：要详情（筛选在本机做，所以全部的详情都记着，换了条件不用重新要）
-        new = [i for i in server if i not in local or i in gone]
+        # 本机没有记录的：要详情（筛选在本机做，所以全部的详情都记着，换了条件不用重新要）。--refresh：全部重新要
+        new = list(server) if refresh else [i for i in server if i not in local or i in gone]
         if new:
-            log(f"服务器上有 {len(server)} 份，本机还没有记录的 {len(new)} 份：要详情……")
+            log(f"服务器上有 {len(server)} 份，" + ("全部重新要详情（--refresh）……" if refresh
+                                                 else f"本机还没有记录的 {len(new)} 份：要详情……"))
         for n, start in enumerate(range(0, len(new), ROWS_MAX), 1):
             batch = new[start:start + ROWS_MAX]
             rows = client.get_json("/api/pool/rows?" + urllib.parse.urlencode({"ids": ",".join(batch)}))["items"]
-            db.executemany(
-                "INSERT OR REPLACE INTO items (id, sha256, kind, content_type, bytes, row, file) VALUES (?, ?, ?, ?, ?, ?, NULL)",
+            db.executemany(  # 已经有记录的（--refresh）只换详情，下载过的文件照旧记着
+                "INSERT INTO items (id, sha256, kind, content_type, bytes, row, file) VALUES (?, ?, ?, ?, ?, ?, NULL) "
+                "ON CONFLICT (id) DO UPDATE SET sha256 = excluded.sha256, kind = excluded.kind, "
+                "content_type = excluded.content_type, bytes = excluded.bytes, row = excluded.row, "
+                "file = CASE WHEN items.sha256 = excluded.sha256 THEN items.file END",
                 [(r["id"], r["sha256"], r["kind"], r["content_type"], int(r["bytes"]), json.dumps(r, ensure_ascii=False))
                  for r in rows if server.get(r["id"]) == r["sha256"]],
             )
@@ -315,6 +321,8 @@ def main(argv=None):
     parser.add_argument("--aspect", default="", help="只要这几种画面比例，逗号隔开（16:9、16:10、4:3-stretch 拉伸、4:3-bars 带黑边、5:4、21:9……）")
     parser.add_argument("--limit", type=int, default=None, help="这次最多下载几份（试一下用；剩下的下次接着下）")
     parser.add_argument("--jobs", type=int, default=4, help="几份一起下（默认 4）")
+    parser.add_argument("--refresh", action="store_true",
+                        help="本机有记录的也重新要一遍详情（服务器上补过答案以后跑一次；下载过的文件不重下）")
     parser.add_argument("--key-file", default=str(KEY_FILE), help=f"钥匙文件（默认 {KEY_FILE}）")
     parser.add_argument("--base", default=os.environ.get("EVO_POOL_SYNC_URL", BASE), help=f"后台的地址（默认 {BASE}）")
     args = parser.parse_args(argv)
@@ -322,7 +330,7 @@ def main(argv=None):
         client = Client(args.base, read_key(args.key_file))
         began = time.monotonic()
         only = {f: {v.strip() for v in getattr(args, f).split(",") if v.strip()} for f in FILTERS}
-        stats = sync(args.dest, client, kind=args.kind, jobs=args.jobs, only=only, limit=args.limit)
+        stats = sync(args.dest, client, kind=args.kind, jobs=args.jobs, only=only, limit=args.limit, refresh=args.refresh)
     except SyncError as e:
         print(f"没同步完：{e}")
         return 1
