@@ -62,7 +62,8 @@ CREATE TABLE IF NOT EXISTS coverage (
   PRIMARY KEY (kind, aspect, lang, event)
 );
 
--- 征集清单：后台写的"现在缺什么"，每条按条件从覆盖表数"已有累计几份"（空 = 不限）。不设上限，收够了也照收
+-- 征集清单：后台写的"现在缺什么"，每条按条件从覆盖表数"已有累计几份"（空 = 不限）。不设上限，网站上传的收够了也照收
+-- （Evo 自动传的一格满 500 份就不收了，2026-12-05 起，见 pool.js 的 ENOUGH）
 CREATE TABLE IF NOT EXISTS campaigns (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   title TEXT NOT NULL,

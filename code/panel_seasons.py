@@ -88,9 +88,11 @@ def table_row(row):
 
 def mode_view():
     """录入模式现在的样子（设置页、"赛季"页面都用）：开没开、还剩几秒、待核对几项、能不能开（演示数据时不能）。"""
-    pending = len(_mine(storage.season_rows(_db(), "pending")))
-    return {"active": season_import.active(), "remaining": season_import.remaining(), "minutes": season_import.MINUTES,
-            "pending": pending, "demo": _is_demo()}
+    pending = _mine(storage.season_rows(_db(), "pending"))
+    remaining = season_import.remaining()
+    return {"active": remaining > 0, "remaining": remaining, "minutes": season_import.MINUTES,
+            "pending": len(pending), "latest_pending": max((r["stat_id"] for r in pending), default=0),
+            "demo": _is_demo()}
 
 
 @bp.app_context_processor
@@ -119,9 +121,9 @@ def page():
 
 @bp.get("/seasons/status")
 def status():
-    """录入模式开着时页面每隔几秒问一次：还剩几秒、待核对几项（多了就刷新页面）。"""
+    """录入模式开着时页面每隔几秒问一次；待核对增加或被新读数替换时刷新。"""
     view = mode_view()
-    return jsonify({"active": view["active"], "remaining": view["remaining"], "pending": view["pending"]})
+    return jsonify({k: view[k] for k in ("active", "remaining", "pending", "latest_pending")})
 
 
 def _back(anchor=""):
@@ -138,7 +140,7 @@ def start_import():
         flash("正在看演示数据，不能录入（读到的会记进你真正的数据）", "error")
         return _back()
     end = season_import.start()
-    flash(f"开始录入（到 {end:%H:%M}）：在游戏里打开数据页，一个一个点右边下拉菜单里的赛季", "ok")
+    flash(f"录入倒计时已开启（到 {end:%H:%M}），等待读取游戏数据页", "info")
     return _back("#season-import")
 
 

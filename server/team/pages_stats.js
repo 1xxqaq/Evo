@@ -150,7 +150,7 @@ function tierCard(tiers) {
 // 数是 statsroll.js 的 pc、use（统计服务器的 daily 表），0.7.6 之后的 Evo 才发
 const PAGE_NAMES = { overview: "总览", matches: "战绩", recordings: "录像", recording_play: "录像播放", stats: "数据", stats_all: "全体玩家",
                      seasons: "赛季", esports: "电竞", esports_watch: "看比赛直播", streamers: "看主播", esports_scrims: "训练赛积分",
-                     tools: "工具", launch_options: "启动项", feedback: "反馈", settings: "设置" };
+                     tools: "工具", launch_options: "启动项", squad: "组队", messages: "消息", feedback: "反馈", settings: "设置" };
 const PLATFORM_NAMES = { douyu: "斗鱼", huya: "虎牙", bilibili: "B站", douyin: "抖音", twitch: "Twitch" };
 const SOURCE_NAMES = { bilibili: "B站", douyin: "抖音", xiaoheihe: "小黑盒", qq: "QQ群", friend: "朋友", other: "其他" };
 const LANG_NAMES = { "zh-CN": "简体中文", "zh-TW": "繁體中文", en: "English", auto: "还没认出" };

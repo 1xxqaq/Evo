@@ -59,7 +59,10 @@ WEAPON_NAMES = ["R-301", "复仇女神", "C.A.R.", "平行步枪", "R-99冲锋�
 COMBOS = [sorted(["恶灵", "罗芭", "命脉"]), ["万蒂奇", "探路者", "罗芭"], ["导线管", "探路者", "班加罗尔"],
           ["希尔", "恶灵", "疯玛吉"], ["命脉", "恶灵", "艾克赛尔"], ["万蒂奇", "命脉", "罗芭"], ["探路者", "疯玛吉", "罗芭"]]
 SUMMARY = {
-    "v": 1, "made_at": f"{TODAY.isoformat()}T05:07:00Z", "recent_from": RECENT_FROM,
+    # 用本机时区的当天正午（带时区偏移），这样任何时区里 when_text 都算"今天"；
+    # 写死 UTC 05:07Z 在 UTC-8 的电脑上会变成昨天 21:07，测试就挂了
+    "v": 1, "made_at": datetime.combine(TODAY, datetime.min.time()).replace(hour=12).astimezone().isoformat(),
+    "recent_from": RECENT_FROM,
     "slices": {
         "all.ranked.all": {**part(12, 340, [legend(n, 100 - i * 9, 9.5 + i / 10) for i, n in enumerate(LEGENDS)], COMBOS),
                            "weapon_games": 120, "weapons": weapons(*WEAPON_ROWS)},

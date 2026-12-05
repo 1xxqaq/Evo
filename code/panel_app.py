@@ -40,6 +40,7 @@ import global_stats
 import installed
 import live_status
 import map_rotation
+import messages
 import mirrorchyan
 import modes
 import notice_check
@@ -51,6 +52,8 @@ import panel_pool
 import panel_promo
 import panel_recordings
 import panel_seasons
+import panel_messages
+import panel_squad
 import panel_tools
 import predator_line
 import radar
@@ -82,7 +85,8 @@ PER_PAGE = 20
 # 侧边栏的导航：(页面, 显示名)。顺序也决定切换页面时，选中标签的底色从哪边滑过来。
 # 「赛季」页 2026-12-03 并进数据页（数据页最上面的「赛季」标签，地址还是 /seasons；用户定的，给侧边栏的赞助位腾地方）
 NAV = (("overview", "总览"), ("matches", "战绩"), ("recordings.page", "录像"), ("stats", "数据"),
-       ("esports.page", "电竞"), ("tools.page", "工具"), ("feedback.page", "反馈"), ("settings", "设置"))
+       ("esports.page", "电竞"), ("tools.page", "工具"), ("squad.page", "组队"), ("feedback.page", "反馈"), ("settings", "设置"))
+# 「组队」（组队大厅，2026-12-05 用户定的：侧边栏加一项；放在工具下面是 Claude 定的，不打乱原来的顺序，验收时可以挪）
 # 页面上的按钮点完以后可以跳回去的页面：导航里的，加上不在导航里的赛季页
 BACK_PAGES = tuple(endpoint for endpoint, _ in NAV) + ("seasons.page",)
 MODES = modes.LABELS  # 模式的值 → 显示的名字（排位、匹配、外卡、其他；见 modes.py）
@@ -382,6 +386,8 @@ app.register_blueprint(panel_esports.bp)  # "电竞"页面：赛事列表，从�
 app.register_blueprint(panel_feedback.bp)  # "反馈"页面：反馈版，玩家发反馈、顶、举报（panel_feedback.py）
 app.register_blueprint(panel_recordings.bp)  # "录像"页面：整局录像的列表和播放（panel_recordings.py；内测中）
 app.register_blueprint(panel_tools.bp)  # "工具"页面：一页卡片，点进各个小工具（第一个是启动项；panel_tools.py）
+app.register_blueprint(panel_messages.bp)  # "消息"页面：消息中心（组队、公告、开播、新版本；panel_messages.py，记录在 messages.py）
+app.register_blueprint(panel_squad.bp)  # "组队"页面：组队大厅，建车、上车、我的车、评分、日历（panel_squad.py；联网在 squad.py）
 
 
 # ---------- 数据库连接：每次网页请求打开一次，请求结束时关闭 ----------
@@ -503,6 +509,8 @@ def template_globals():
         # 侧边栏的账户块和菜单（_side.html）：登录了的 Evo 账户和头像（panel_account.me_view；不联网）
         "me": panel_account.me_view(),
         "login_prompt": panel_account.login_prompt(),  # 没登录时提示登录（账户菜单里能关，设置页"常规"里能开）
+        # 侧边栏的铃铛（消息中心，2026-12-05）：没读的消息有几条（只读本机文件，还没有消息时是 0）
+        "unread_messages": messages.unread(),
         # 侧边栏下面的「Evo 占用」（_usage.html，每一页都有）、总览页的「赛季倒计时」（_season_countdown.html）：用到时才算
         "usage_card": usage_card,
         "season_countdown": season_countdown,
@@ -595,6 +603,8 @@ def set_account_display_name(account_id, name):
 
 
 panel_seasons.account_names = lambda: account_view()["names"]  # "赛季"页面也只看选中的账号
+panel_squad.game_accounts = lambda: display_accounts(storage.accounts(db()))  # 组队页：展示哪个游戏账号的数据
+panel_squad.db = lambda: db()
 
 
 def game_account_rows():
@@ -658,10 +668,13 @@ def page_switch():
 def url_with(**changes):
     """在当前网址的筛选条件基础上，改动其中几项（值为 None 表示去掉这一项）。
     改了展开哪一局（open）时，"详情与修改"（detail）也收起，除非同时指定了 detail。
-    网址里没写赛季、是推断出来的（点开上赛季的一局、只看待确认，见 match_range）：写上，翻页、换筛选时不跳回本赛季。"""
+    网址里没写赛季或页码、是推断出来的（点开上赛季或后面页的一局、只看待确认，见 match_range / match_page）：
+    写上，翻页、展开收起或换筛选时不跳回本赛季或第一页。"""
     args = request.args.to_dict()
     if "range" not in args and g.get("match_range") not in (None, DEFAULT_RANGE):
         args["range"] = g.match_range
+    if "page" not in args and g.get("match_page", 1) > 1:
+        args["page"] = g.match_page
     if "open" in changes and "detail" not in changes:
         args.pop("detail", None)
     for key, value in changes.items():
@@ -1405,6 +1418,7 @@ def overview():
         follow=FOLLOW_LINKS,
         maps=map_rotation.card(),
         predator=predator,
+        squad_rate=panel_squad.rate_cards(),  # 给队友评分（组队大厅三期）：发车以后挂一张卡片，读本机文件、不联网
         game_screen=game_window.panel_view(),  # Apex 开在副屏上、开成窗口模式：页面顶部醒目地提示（这时记不到）
         program_dir=unwritable_program_dir(),  # 程序文件夹写不进去：页面顶部醒目地提示（录像、一键更新用不了）
     )
@@ -1481,12 +1495,18 @@ def matches():
     mode = choose_mode(request.args)  # 和数据页同一套（排位 / 匹配 / 外卡 / 其他），storage 的 SQL 也认这些键
     only_review = request.args.get("review") == "1"
     legend = request.args.get("legend") or None
+    explicit_page = "page" in request.args
     page = max(1, request.args.get("page", 1, type=int))
     open_id = request.args.get("open", type=int)
     names = account_view()["names"]
     range_key = g.match_range = match_range(request.args, open_id, only_review)
     number = range_season(range_key)
     between = seasons.bounds(number) if number is not None else None
+    if open_id is not None and not explicit_page:
+        idx = storage.match_index(db(), open_id, mode, only_review, legend, names, between)
+        if idx is not None:
+            page = idx // PER_PAGE + 1
+    g.match_page = page
 
     raw, total = storage.query_matches(db(), mode, only_review, legend, PER_PAGE, (page - 1) * PER_PAGE, names,
                                        between)

@@ -744,72 +744,93 @@ class SeasonWatcher:
 
     OWNER_SECONDS = 30  # 读过一次页面上的名字，这么久之内回到数据页（比如下拉菜单收起来）不再读
 
-    def __init__(self, engine, conn, post, log, play=None, page=None, lang=None):
-        """page：season_stats.SeasonPage（不给就在第一次用到时新建：读规则、参照图）；lang：游戏语言（None 是简体）。"""
+    def __init__(self, engine, conn, post, log, play=None):
         self.engine, self.conn, self.post, self.log = engine, conn, post, log
         self.play = play or sounds.play
-        self.page = page
-        self.lang = lang
-        self.on = False
+        self.pages = {}  # 语言 → 数据页识别器，首次用到时才加载规则和参照图
+        self.until = None
         self.saved = 0  # 这一次录入存了几项
         self._reset()
 
     def _reset(self):
-        self.memo = {}  # 每一块上次读的（没变就不再识别，见 season_stats.SeasonPage.read）
-        self.last = {}  # 每一栏上一张读到的：栏 → (哪一项, 读数)，连续两张一样才存
+        self.memo = {}  # 每种语言各自缓存上次读过的区域
+        self.last = {}  # 每一栏上一张读到的语言、哪一项和读数，连续两张一样才存
         self.stored = {}  # 这一次录入存过的：哪一项 → 读数（数字没变就不再存）
         self.said = set()  # 已经在日志里说过的（被挡住、0 局、不是自己的），每项只说一次
         self.owner = None  # 页面上的名字和它是不是自己：(名字, 是不是自己, 读的时刻)
         self.showing = False  # 上一张是数据页（截图加快）
 
-    def use_language(self, lang):
-        """认定的游戏语言变了：数据页换成这种语言的规则（下次用到时新建）。2026-11-13 以前一直按简体认，繁体认不出。"""
-        if lang != self.lang:
-            self.lang, self.page = lang, None
-            self._reset()
+    @property
+    def on(self):
+        return self.until is not None
 
-    def check_mode(self, now):
-        """看一眼设置里录入模式开没开（记录程序每隔几秒调用一次，和"游戏语言"一样）。"""
-        on = season_import.active(now)
-        if on and not self.on:
-            self.log(f"[{now:%H:%M:%S}] 录入历史赛季数据：开始（{season_import.until():%H:%M} 结束）。"
+    def check_mode(self, now, refresh):
+        """设置每隔几秒刷新一次，每轮截图都检查是否已经到期。"""
+        until = season_import.until() if refresh else self.until
+        if until is None or now >= until:
+            if self.on:
+                self.stop(now)
+            return
+        if not self.on:
+            self.log(f"[{now:%H:%M:%S}] 录入历史赛季数据：开始（{until:%H:%M} 结束）。"
                      "在游戏里打开数据页，一个一个点下拉菜单里的赛季")
             self.saved = 0
             self._reset()
-        elif self.on and not on:
-            self.stop(now)
-        self.on = on
+        self.until = until
 
     def stop(self, now):
         """录入模式结束了（到时间、点了"结束"、停止记录）。"""
         if self.on:
             self.log(f"[{now:%H:%M:%S}] 录入历史赛季数据：结束，这次存了 {self.saved} 项待核对"
                      + ("，到 Evo 窗口的\"赛季\"页面核对、保存" if self.saved else ""))
-        self.on = False
+        self.until = None
         self._reset()
 
-    def update(self, screen, frame, now, in_match):
-        """每截一帧调用一次。screen：认出的画面（数据页不在里面，是 None）；in_match：正在对局中。"""
+    def skip_frame(self):
         self.showing = False
-        if not self.on or screen is not None or in_match:
+        self.last.clear()
+
+    def _find_page(self, frame, languages):
+        """自动语言尚未确定时，也让数据页参与识别。两个语言都认出角标时，以能读出赛季标题的为准。"""
+        from season_stats import SeasonPage
+        first = None
+        for lang in languages:
+            if lang not in self.pages:
+                self.pages[lang] = SeasonPage(self.engine, lang=lang)
+            page = self.pages[lang]
+            if not page.on_page(frame):
+                continue
+            label = page.label(frame, self.memo.setdefault(lang, {}))
+            if label[0] is not None:
+                return lang, label
+            if first is None:  # 赛季标题读不出时，仍可读中间的生涯合计
+                first = lang, label
+        return first
+
+    def update(self, screen, frame, now, in_match, languages):
+        """screen 为 None 且不在对局中时，才尝试识别录入模式的数据页。"""
+        if screen is not None or in_match:
+            self.skip_frame()
             return
-        if self.page is None:
-            from season_stats import SeasonPage
-            self.page = SeasonPage(self.engine, lang=self.lang)
-        if not self.page.on_page(frame):
+        found = self._find_page(frame, languages)
+        if found is None:
+            self.skip_frame()
             return
         self.showing = True
-        if not self._own(frame, now):
+        lang, (season, kind, season_name, _) = found
+        if not self._own(self.pages[lang], frame, now):
+            self.last.clear()
             return
-        season, kind, season_name, raw = self.page.label(frame, self.memo)
         if season is not None:
-            self._panel("season", (season, kind), season_name, frame, now)
-        self._panel("career", (None, "career"), "大逃杀", frame, now)
+            self._panel("season", (season, kind), season_name, frame, now, lang)
+        else:
+            self.last.pop("season", None)
+        self._panel("career", (None, "career"), "大逃杀", frame, now, lang)
 
-    def _own(self, frame, now):
+    def _own(self, page, frame, now):
         """页面上的名字是不是自己（结果留 OWNER_SECONDS 秒）。"""
         if self.owner is None or (now - self.owner[2]).total_seconds() > self.OWNER_SECONDS:
-            name = self.page.name(frame)
+            name = page.name(frame)
             mine = {storage.untagged_key(k) for k in storage.known_names(self.conn)} | (
                 {storage.untagged_key(self.post.player_name)} if self.post.player_name else set())
             own = name is not None and (not mine or any(
@@ -822,17 +843,22 @@ class SeasonWatcher:
             self.owner = (*self.owner[:2], now)
         return self.owner[1]
 
-    def _panel(self, panel, key, season_name, frame, now):
+    def _panel(self, panel, key, season_name, frame, now, lang):
         from season_stats import check, empty, show
-        reading = self.page.read(frame, panel, self.memo)
+        reading = self.pages[lang].read(frame, panel, self.memo[lang])
         what = "生涯合计" if key[0] is None else f"第 {key[0]} 赛季 {'排位' if key[1] == 'ranked' else '全部'}"
         if reading["obscured"]:
             self.last.pop(panel, None)
             self._say(("obscured", key), now, f"数据页（{what}）被鼠标弹出的说明框挡住了，把鼠标移开一点")
             return
         values = reading["values"]
-        stable = self.last.get(panel) == (key, values)
-        self.last[panel] = (key, values)
+        if not values:
+            self.last.pop(panel, None)
+            self._say(("blank", key), now, f"数据页（{what}）没读到数字，继续等待读取")
+            return
+        current = (lang, key, values)
+        stable = self.last.get(panel) == current
+        self.last[panel] = current
         if not stable or self.stored.get(key) == values:
             return
         values, approx, problems = check(values, reading["approx"])
@@ -994,17 +1020,24 @@ def collect(db_path=storage.DB_PATH, interval=1.0, fast=0.3, summary_timeout=10.
     in_match = InMatchWatcher(hud, post, log, name_cfg, save=save_hud,
                               keep_all=lambda: other.keep_all, before_hand_over=summary.catch_up)
     lobby = LobbyWatcher(LobbyReader(engine, load_config("lobby.json", lang)), post, conn, log)
-    seasons = SeasonWatcher(engine, conn, post, log, lang=lang)  # 录入历史赛季数据（设置页的按钮）
-    recording = match_recording.MatchRecorder(log)  # 录像（设置里打开才录，默认关；见 match_recording.py）
+    seasons = SeasonWatcher(engine, conn, post, log)  # 录入历史赛季数据（设置页的按钮）
+    # 录像（设置里打开才录，默认关；见 match_recording.py）。mode：开局横幅读到的模式（设置里"录哪些模式"用）
+    recording = match_recording.MatchRecorder(log, mode=lambda: post.info.get("mode"))
     # 素材池（侧边栏「帮 Evo 变得更准」开着、登录了 Evo 账户才存，默认关）：对局中每分钟随机一张、击杀数变了、"击倒"那一刻，
     # 存进 pool_queue/，托盘关了游戏以后传（见 pool_capture.py）
     pool = pool_capture.PoolCapture(log, conn, rules=load_config("recording.json")["kills"], lang=lambda: detector.lang)
 
+    def season_languages():
+        preferred = detector.lang
+        if detector.locked:
+            return (preferred,)
+        return (preferred, *(lang for lang in detector.detectors if lang != preferred))
+
     def aspect_sources():
         """看游戏画面认比例时比哪些画面：认定了游戏语言就只比这种语言的；录入模式里加上数据页。"""
         found = [detector.detectors[detector.lang]] if detector.locked else list(detector.detectors.values())
-        if seasons.on and seasons.page is not None:
-            found.append(seasons.page.detector)
+        if seasons.on:
+            found.extend(seasons.pages[lang].detector for lang in season_languages() if lang in seasons.pages)
         return found
 
     # 游戏画面比例：视频设置文件里没有能用的全屏分辨率时看游戏画面认（左下角的传奇、各种画面），有也拿游戏画面核对
@@ -1025,7 +1058,6 @@ def collect(db_path=storage.DB_PATH, interval=1.0, fast=0.3, summary_timeout=10.
         hud.use_language(lang)
         in_match.name_place = names["places"]["hud"]
         lobby.reader.cfg = load_config("lobby.json", lang)
-        seasons.use_language(lang)
 
     log(f"{'游戏窗口' if camera.method == 'wgc' else '屏幕'}: {camera.width}x{camera.height}（截屏：{camera.label}）")
     if len(detector.detectors) > 1:
@@ -1066,14 +1098,17 @@ def collect(db_path=storage.DB_PATH, interval=1.0, fast=0.3, summary_timeout=10.
                 black.update(feed.fresh, feed.dark, tick, datetime.now(), camera.label)  # 截到的一直是全黑：写进日志
             slow.lap("截屏")
 
+            now = datetime.now()
+            refresh = tick >= next_lang_check
+            if refresh:  # 游戏语言和录入模式：即使暂时拿不到画面，也继续看设置
+                next_lang_check = tick + game_lang.CHECK_SECONDS
+                detector.use_choice(game_lang.choice())
+            seasons.check_mode(now, refresh)
+            if frame is None or not feed.fresh:
+                seasons.skip_frame()
             if frame is not None:
                 frames += 1
-                now = datetime.now()
                 aspect.check(frame)  # 游戏画面比例（16:10、4:3 时界面摆法不一样，见 layout.py）
-                if tick >= next_lang_check:  # 设置页的"游戏语言"：每隔几秒看一眼，改了几秒内生效
-                    next_lang_check = tick + game_lang.CHECK_SECONDS
-                    detector.use_choice(game_lang.choice())
-                    seasons.check_mode(now)  # 录入历史赛季数据开没开（设置页的按钮），同样每隔几秒看一眼
                 screen = detector.detect(frame)
                 if detector.lang != lang:
                     lang = detector.lang
@@ -1096,7 +1131,8 @@ def collect(db_path=storage.DB_PATH, interval=1.0, fast=0.3, summary_timeout=10.
                 slow.lap("经验值页、开局和上一局收尾")
                 lobby.update(screen, frame, now)
                 slow.lap("大厅")
-                seasons.update(screen, frame, now, in_match.active)  # 录入模式里：游戏里的数据页
+                if seasons.on and feed.fresh:
+                    seasons.update(screen, frame, now, in_match.active, season_languages())
                 aspect.verify(frame, screen, in_match.active)  # 进入画面时拿游戏画面看一眼比例，对不上才核对（读完这一张才看，不耽误读数）
                 slow.lap("数据页和画面比例")
                 if screen is not None:

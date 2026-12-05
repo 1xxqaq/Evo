@@ -1,0 +1,51 @@
+# 组队大厅（server/squad，2026-12-05 用户定的，见 squad.js 开头和 docs/组队大厅.md）。部署前都先问用户：
+# ① wrangler d1 create evo-squad --location apac，把 database_id 填到下面
+# ② wrangler d1 execute evo-squad --remote --file schema.sql
+# ③ cd server/squad && wrangler deploy（squad.evotracker.cn 自定义域名）
+#   再存香港备用线路的口令 RELAY_SECRET（同别的 Worker，见 server/relay/README.md）
+# ④ 之后账户服务器（server/account）接上 SQUAD（注销时删组队数据）和 SquadHooks（发组队邮件），再部署账户服务器
+# 本机试：见 README.md（node server/squad/dev.mjs，不用 wrangler）
+name = "evo-squad"
+main = "worker.js"
+compatibility_date = "2026-06-01"
+workers_dev = false  # 只用自己的域名（国内连不上 workers.dev）
+preview_urls = false
+
+routes = [
+  { pattern = "squad.evotracker.cn", custom_domain = true },
+]
+
+[triggers]
+crons = ["* * * * *"]  # 每分钟：到点发车 / 取消、15 分钟提醒、申请作废、车主掉线、评分截止、删旧数据
+
+[[d1_databases]]
+binding = "DB"
+database_name = "evo-squad"
+database_id = "826ceed9-a648-4773-9eb6-55a4b8a91523"  # 2026-12-05 建的（apac）
+
+# 认人：问 Evo 账户服务器（GET /v1/me）
+[[services]]
+binding = "ACCOUNT"
+service = "evo-account"
+
+# 发组队邮件：账户服务器的 SquadHooks.mail(账户编号, 种类, 内容)（它知道邮箱，这里不存）
+[[services]]
+binding = "MAIL"
+service = "evo-account"
+entrypoint = "SquadHooks"
+
+# 同一个玩家一分钟最多改几次（上车、下车、评分……）；同一个 IP 一分钟最多建几辆车（匿名钥匙谁都能随便生成）。
+# 只在 Cloudflare 那边短时间计数，不存下来
+[[ratelimits]]
+name = "WRITE_LIMITER"
+namespace_id = "5001"  # 账户服务器用 200x、素材池 300x、方案分享 4001
+simple = { limit = 30, period = 60 }
+
+[[ratelimits]]
+name = "CREATE_LIMITER"
+namespace_id = "5002"
+simple = { limit = 10, period = 60 }
+
+# 不写日志：不存 IP、请求内容
+[observability]
+enabled = false

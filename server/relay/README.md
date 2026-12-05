@@ -29,7 +29,7 @@ ssh -i $HOME\.ssh\evo_hk root@47.242.57.106
 
 ## Worker 那边（第 2 步，2026-12-04 部署）
 
-按 IP 限速的 Worker 不能直接用 `CF-Connecting-IP`：经香港来的都是这台服务器的 IP，会互相挡住。它们都 import 这里的 `client_ip.js`：口令和 Worker 的 secret `RELAY_SECRET` 对上时用 `X-Evo-Client-IP`，否则（直连、口令不对、没设口令）照旧用 `CF-Connecting-IP`。用它的：`evo-account`（发验证码、登录、其余接口的限速）、`evo-pool`、`evo-community`（转给账户服务器时带上玩家的 IP，素材池的人机验证）、`evo-stats`（反馈版、发送日志的限速）。**以后新的 Worker 要按 IP 限速，也用它、也存 `RELAY_SECRET`**。测试 `node server/relay/test.mjs`。
+按 IP 限速的 Worker 不能直接用 `CF-Connecting-IP`：经香港来的都是这台服务器的 IP，会互相挡住。它们都 import 这里的 `client_ip.js`：口令和 Worker 的 secret `RELAY_SECRET` 对上时用 `X-Evo-Client-IP`，否则（直连、口令不对、没设口令）照旧用 `CF-Connecting-IP`。用它的：`evo-account`（发验证码、登录、其余接口的限速）、`evo-pool`、`evo-community`（转给账户服务器时带上玩家的 IP，素材池的人机验证）、`evo-stats`（反馈版、发送日志的限速）、`evo-squad`（组队大厅，还没部署：建车按 IP 限速、转给账户服务器时带上玩家的 IP）。**以后新的 Worker 要按 IP 限速，也用它、也存 `RELAY_SECRET`**。测试 `node server/relay/test.mjs`。
 
 四个 Worker 的 `RELAY_SECRET` 是直接从服务器读出来存进去的（不经过屏幕），在 `server\<名字>` 里：
 

@@ -19,6 +19,7 @@
 import csv
 import sqlite3
 import tempfile
+from contextlib import closing
 from datetime import datetime, timedelta
 from pathlib import Path
 from unittest import mock
@@ -27,10 +28,13 @@ import fake_game
 from fake_game import SOUNDS_PLAYED, SHOTS, load, report, run_collect  # 要在项目代码之前导入（设置临时数据文件夹）
 
 import app_settings
+import game_aspect
 import game_lang
+import layout
 import live_collect
 import ocr
 import season_import
+import season_stats
 import storage
 
 FOLDER = SHOTS / "frames" / "20261101_161135"
@@ -94,11 +98,87 @@ def mode_checks():
     out = {
         "按一次：开 10 分钟": until == now + timedelta(minutes=10) and season_import.until() == until,
         "还剩几秒；到时间就关": season_import.remaining(now + timedelta(minutes=3)) == 420
-        and season_import.active(now + timedelta(minutes=9)) and not season_import.active(now + timedelta(minutes=10)),
+        and season_import.remaining(until - timedelta(milliseconds=1)) == 1
+        and not season_import.active(until),
     }
     season_import.stop()
     out["点\"结束\"：马上关"] = not season_import.active(now) and season_import.until() is None
     return out
+
+
+def capture_checks():
+    """不需要私有截图：假摄像头模拟丢帧，数据页识别边界返回繁体或空读数。"""
+    started = datetime(2026, 11, 1, 16, 0)
+    now = started
+
+    def replay(frame_names, language):
+        nonlocal now
+        now = started
+        app_settings.set_value(game_lang.SETTING_KEY, language)
+        app_settings.set_value(game_aspect.SETTING_KEY, "16:10")
+        SOUNDS_PLAYED.clear()
+        season_import.start(started)
+        try:
+            with mock.patch.object(live_collect, "datetime", wraps=datetime) as clock:
+                clock.now.side_effect = lambda: now
+                _, _, log = run_collect(frame_names, picture)
+            with closing(storage.connect(fake_game.last_db)) as conn:
+                rows = [(r["season"], r["kind"], r["games"]) for r in storage.season_rows(conn)]
+            return rows, list(SOUNDS_PLAYED), log
+        finally:
+            season_import.stop()
+            app_settings.set_value(game_lang.SETTING_KEY, game_lang.AUTO)
+            app_settings.set_value(game_aspect.SETTING_KEY, game_aspect.AUTO)
+
+    def picture(name):
+        nonlocal now
+        if name == "到期丢帧":
+            now = started + timedelta(minutes=10)
+            return None
+        if name == "丢帧":
+            return None
+        return fake_game.BLACK
+
+    def read(page, frame, panel, memo):
+        values = {} if fake_game.FakeCamera.showing == "没有数字" else {"games": 54}
+        return {"values": values, "approx": {}, "obscured": False}
+
+    def label(page, frame, memo):
+        if page.detector.lang == "zh-TW":
+            return 31, "ranked", "排位", "賽季31：積分賽"
+        return None, None, None, "賽季31：積分賽"
+
+    def on_page(page, frame):
+        # 右上角的「赛季 / 前5名」两种规则都可能认出，赛季标题才分得出。
+        return layout.game_aspect() == game_aspect.ASPECTS["16:10"]
+
+    with (mock.patch.object(season_stats.SeasonPage, "on_page", on_page),
+          mock.patch.object(season_stats.SeasonPage, "name", return_value="TestPlayer"),
+          mock.patch.object(season_stats.SeasonPage, "label", label),
+          mock.patch.object(season_stats.SeasonPage, "read", read)):
+        auto_rows, auto_sounds, _ = replay(["繁体", "繁体"], game_lang.AUTO)
+        manual_rows, manual_sounds, _ = replay(["繁体", "繁体"], game_lang.DEFAULT)
+        blank_rows, blank_sounds, blank_log = replay(["没有数字", "没有数字"], "zh-TW")
+        gap_rows, gap_sounds, _ = replay(["繁体", "丢帧", "繁体"], "zh-TW")
+        retry_rows, retry_sounds, _ = replay(["没有数字", "丢帧", "繁体", "繁体"], "zh-TW")
+        expired_rows, expired_sounds, expired_log = replay(["繁体", "到期丢帧", "繁体", "繁体"], "zh-TW")
+
+    want = [(31, "ranked", 54), (None, "career", 54)]
+    return {
+        f"自动语言、16:10：数据页是首个画面，按繁体录入排位和生涯（{auto_rows}）":
+            auto_rows == want and auto_sounds == ["summary"],
+        "手动指定简体：不会切去繁体规则":
+            manual_rows == [(None, "career", 54)] and not manual_sounds,
+        f"两帧数字全空：不入库、不响成功音（{blank_rows} / {blank_sounds}）":
+            not blank_rows and not blank_sounds and any("没读到数字" in line for line in blank_log),
+        f"两张相同读数之间丢帧：不当作连续两帧（{gap_rows} / {gap_sounds}）":
+            not gap_rows and not gap_sounds,
+        "丢帧后重新拿到两个有效画面：入库后提示一次":
+            retry_rows == want and retry_sounds == ["summary"],
+        "倒计时结束时即使丢帧也停止，之后恢复画面也不录入":
+            not expired_rows and not expired_sounds
+            and any("[16:10:00] 录入历史赛季数据：结束" in line for line in expired_log),
+    }
 
 
 def collect_checks():
@@ -190,41 +270,46 @@ def collect_checks():
     got = rows_of(fake_game.last_db)
     out[f"Evo 认识的名字带战队标签、数据页上不带：照样读（{len(got)} 行）"] = (
         len(got) == 3 and not any("不是 Evo 认识的你的名字" in line for line in log))
-    out.update(traditional_checks())
     return out
 
 
 def traditional_checks():
-    """设置页选了繁体：录入模式按繁体的规则认数据页（2026-11-13 以前一直按简体，繁体一张都认不出）。"""
+    """繁体 16:10 实图分别走手动和自动语言，数据页前只有一张加载画面。"""
     if not TW_FOLDER.is_dir():
         return {}
     files = {f.name[:4]: f for f in TW_FOLDER.glob("*.jpg")}
     # 加载画面 → S31 全部 → S31 排位 → S30 全部
     frames = ["0001", "0003", "0003", "0004", "0004", "0005", "0005"]
-    app_settings.set_value(game_lang.SETTING_KEY, "zh-TW")
-    season_import.start()
-    try:
-        _, _, log = run_collect(frames, lambda key: load(files[key]), game_aspect="16:10")
-    finally:
-        season_import.stop()
-        app_settings.set_value(game_lang.SETTING_KEY, game_lang.AUTO)
-    conn = storage.connect(fake_game.last_db)
-    got = [(r["season"], r["kind"], r["season_name"], r["games"], r["assists"], r["respawns"])
-           for r in storage.season_rows(conn)]
-    conn.close()
     want = [(31, "all", "破譯天機", 54, 76, 9), (31, "ranked", "排位", 54, 76, 9), (30, "all", "諸神烙印", 280, 317, 26),
             (None, "career", "大逃杀", 1671, 3437, 74)]
-    return {f"设置页选了繁体：S31 全部、S31 排位、S30 全部、生涯合计存成待核对（{got}）": got == want}
+    checks = {}
+    for choice in ("zh-TW", game_lang.AUTO):
+        app_settings.set_value(game_lang.SETTING_KEY, choice)
+        season_import.start()
+        try:
+            run_collect(frames, lambda key: load(files[key]), game_aspect="16:10")
+            with closing(storage.connect(fake_game.last_db)) as conn:
+                got = [(r["season"], r["kind"], r["season_name"], r["games"], r["assists"], r["respawns"])
+                       for r in storage.season_rows(conn)]
+            checks[f"语言 {choice}：S31 全部、S31 排位、S30 全部、生涯合计存成待核对（{got}）"] = got == want
+        finally:
+            season_import.stop()
+            app_settings.set_value(game_lang.SETTING_KEY, game_lang.AUTO)
+    return checks
 
 
 def main():
     print("录入历史赛季数据（新表、录入模式、记录程序读数据页）")
-    checks = {**table_checks(), **mode_checks()}
+    checks = {**table_checks(), **mode_checks(), **capture_checks()}
     shots = collect_checks()
     if shots is None:
         print(f"  ⏭ 截图部分跳过：找不到 {FOLDER}（截图只在开发者电脑上，不在仓库里）")
     else:
         checks.update(shots)
+    traditional = traditional_checks()
+    if not traditional:
+        print(f"  ⏭ 繁体截图部分跳过：找不到 {TW_FOLDER}")
+    checks.update(traditional)
     return report(checks)
 
 

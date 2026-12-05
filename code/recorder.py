@@ -20,6 +20,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import game_lang
+import modes
 import paths
 
 CONFIG_NAME = "recording.json"
@@ -83,6 +84,10 @@ class Options:
     audio_device_name: str = ""
     mic: bool = False  # 同时录麦克风（默认关）：开了以后第 1 条音轨是混好的，原声各自另存一条
     mic_volume: int = 100  # 麦克风的音量（%，设置页的滑块，0–200）
+    # 录哪个麦克风（反馈版 #19，2026-12-05：电脑上有几个麦克风时，Windows 默认的不一定是玩家说话用的那个）：
+    # 设备 ID（obs_engine.microphones），"" = Windows 默认；名字写日志用
+    mic_device: str = ""
+    mic_device_name: str = ""
 
 
 AUDIO_SOURCES = ("game", "system")
@@ -96,6 +101,21 @@ def start_point(settings):
     """设置里的录制起点（drop / select），没设过、不认得的是 drop。"""
     value = settings.get(START_KEY)
     return value if value in START_POINTS else START_POINTS[0]
+
+
+# 录哪些模式（设置页的三个勾，2026-12-04 网友 PR #39 加的，比如只录排位）：排位 / 匹配 / 外卡（开局横幅、外卡圆标认得出的
+# 只有这三种），没设过 = 全都录（和以前一样）。认不出模式的局照常录（2026-12-05 维护者定的），所以"其他"总算勾上、
+# 页面上不给勾。怎么认这一局是什么模式见 match_recording.MatchRecorder._match_mode
+MODES_KEY = "recording_modes"
+CHOOSABLE_MODES = (modes.RANKED, modes.PUBS, modes.WILDCARD)
+
+
+def wanted_modes(settings):
+    """设置里勾了哪些模式（set，总带着"其他"）。没设过、不是列表的 = 全都勾；不认得的值不算。"""
+    value = settings.get(MODES_KEY)
+    if not isinstance(value, list):
+        return set(modes.MODES)
+    return {m for m in value if m in CHOOSABLE_MODES} | {modes.OTHER}
 
 MIC_VOLUME = (0, 200, 5)  # 麦克风音量滑块：最小、最大、一格（%）
 TRACK_TITLES = {"mix": "混音", "game": "游戏", "system": "电脑上所有的声音", "mic": "麦克风"}  # MP4 里每条音轨的名字
@@ -112,11 +132,12 @@ def track_title_args(tracks):
 
 
 AUDIO_DEVICE_KEY = "recording_audio_device"  # {"id": 设备 ID, "name": 名字}；没有 = Windows 默认（2026-12-02）
+MIC_DEVICE_KEY = "recording_mic_device"  # 录哪个麦克风，写法同上（反馈版 #19，2026-12-05）
 
 
-def device_choice(settings):
-    """设置里选的播放设备 (ID, 名字)，没选（Windows 默认）、不对的是 ("", "")。"""
-    value = settings.get(AUDIO_DEVICE_KEY)
+def device_choice(settings, key=AUDIO_DEVICE_KEY):
+    """设置里选的播放设备（key 换成 MIC_DEVICE_KEY 是麦克风）(ID, 名字)，没选（Windows 默认）、不对的是 ("", "")。"""
+    value = settings.get(key)
     if isinstance(value, dict) and isinstance(value.get("id"), str) and value["id"]:
         return value["id"], str(value.get("name") or "")
     return "", ""
@@ -126,6 +147,7 @@ def options_from(settings, rules=None):
     """设置（settings.json 的内容）→ Options。没设过的、配置里已经没有的那一档（比如以前的 "low"）用默认。"""
     rules = rules or load_rules()
     default = Options()
+    mic_device, mic_device_name = device_choice(settings, MIC_DEVICE_KEY)
 
     def pick(key, allowed, fallback, cast=str):
         try:
@@ -143,7 +165,8 @@ def options_from(settings, rules=None):
                    audio_source=pick("recording_audio_source", AUDIO_SOURCES, default.audio_source),
                    audio_device=device_choice(settings)[0], audio_device_name=device_choice(settings)[1],
                    mic=settings.get("recording_mic") is True,
-                   mic_volume=pick("recording_mic_volume", range(MIC_VOLUME[0], MIC_VOLUME[1] + 1), default.mic_volume, int))
+                   mic_volume=pick("recording_mic_volume", range(MIC_VOLUME[0], MIC_VOLUME[1] + 1), default.mic_volume, int),
+                   mic_device=mic_device, mic_device_name=mic_device_name)
 
 
 _user32 = ctypes.WinDLL("user32")
@@ -280,6 +303,46 @@ def make_thumbnail(ffmpeg, video, at, out=None, width=480):
         set_hidden(out, True)
         return out
     return None
+
+
+# 录完看录像是不是整段全黑（2026-12-05 用户定的方案 D：反馈版 #117、#137、#162 都是"录像黑屏、声音正常"，
+# 玩家打完才发现）：均匀抽几帧，每帧都几乎是纯黑才算。黑画面录出来亮度是 16（有限范围）或 0，一点起伏都没有；
+# 游戏里再暗的画面也有界面、准星，标准差不会这么小
+BLACK_SAMPLES = 8
+BLACK_MEAN = 24  # 一帧的平均亮度（0–255）不到这个
+BLACK_STDEV = 3.0  # 而且亮度的标准差不到这个，算黑的
+
+
+def frame_luma(ffmpeg, video, at):
+    """录像 at 秒附近那个关键帧的亮度 (平均, 标准差)（0–255，ffmpeg 的 showinfo 算的：Evo 带的精简 ffmpeg 里有它，
+    没有输出原始画面的格式）；读不出返回 None。只解关键帧（-skip_frame nokey、不精确跳转），一帧零点几秒。"""
+    code, err = run_ffmpeg(ffmpeg, ["-loglevel", "info", "-skip_frame", "nokey", "-noaccurate_seek",
+                                    "-ss", f"{max(0.0, at):.2f}", "-i", str(video), "-map", "0:v:0", "-frames:v", "1",
+                                    "-vf", "scale=320:-2,showinfo", "-f", "null", "-"], timeout=60)
+    m = re.search(r"mean:\[(\d+(?:\.\d+)?)[^\]]*\]\s*stdev:\[(\d+(?:\.\d+)?)", err or "")
+    return (float(m.group(1)), float(m.group(2))) if code == 0 and m else None
+
+
+def is_black(luma):
+    mean, stdev = luma
+    return mean < BLACK_MEAN and stdev < BLACK_STDEV
+
+
+def black_video(ffmpeg, video, duration, samples=BLACK_SAMPLES):
+    """录像是不是整段全黑：在中间 90% 里均匀抽 samples 帧，碰到一帧不黑马上说不是（正常的录像只读一帧）；
+    读出来的不少于一半、每帧都黑才算黑。返回 {"black": True / False, "frames": 读出来几帧}；
+    没有 ffmpeg、读不出来（Evo 带的 ffmpeg 解不了 HEVC：玩家自己的 OBS 录 HEVC 时）返回 None。"""
+    if not ffmpeg or not duration or duration <= 0:
+        return None
+    read = 0
+    for i in range(samples):
+        luma = frame_luma(ffmpeg, video, duration * (0.05 + 0.9 * (i + 0.5) / samples))
+        if luma is None:
+            continue
+        read += 1
+        if not is_black(luma):
+            return {"black": False, "frames": read}
+    return {"black": True, "frames": read} if read * 2 >= samples else None
 
 
 def thumbnail_time(events, duration):

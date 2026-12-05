@@ -361,9 +361,9 @@ def portable_checks(tmp):
     return out
 
 
-def make_obs_file(ffmpeg, path):
+def make_obs_file(ffmpeg, path, picture="testsrc2=s=640x360:r=30"):
     """做一段像 OBS 录的 MKV（H.264 + AAC，2 秒），用显卡编码器（按 N 卡、A 卡、Intel 试，精简版 ffmpeg 没有软件编码）；
-    做不成返回 None。"""
+    picture：画面（lavfi 的写法，默认测试图案；全黑的录像用 color=c=black）。做不成返回 None。"""
     wav = path.with_suffix(".wav")
     with wave.open(str(wav), "wb") as w:
         w.setnchannels(1)
@@ -372,7 +372,7 @@ def make_obs_file(ffmpeg, path):
         w.writeframes(b"\0\0" * 48000 * 2)
     code = None
     for encoder in ("h264_nvenc", "h264_amf", "h264_qsv"):
-        code, _ = recorder.run_ffmpeg(ffmpeg, ["-y", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc2=s=640x360:r=30",
+        code, _ = recorder.run_ffmpeg(ffmpeg, ["-y", "-loglevel", "error", "-f", "lavfi", "-i", picture,
                                                "-i", str(wav), "-t", "2", "-c:v", encoder, "-b:v", "2M", "-g", "30",
                                                "-pix_fmt", "yuv420p", "-c:a", "aac", str(path)], timeout=60)
         if code == 0 and path.exists():
@@ -416,6 +416,7 @@ def recording_checks(tmp, ffmpeg):
     finally:
         obs.close()
     meta = json.loads(mp4.with_suffix(".json").read_text(encoding="utf-8")) if mp4 else {}
+    normal_black = meta.get("black")  # 有画面的录像：不标黑屏
     after = stream_info(ffmpeg, mp4) if mp4 else None
     t = (meta.get("events") or [{}])[0].get("t")
     out[f"录一局：让 OBS 开始、停下（{obs.requests}），日志写明用 OBS 录（{logs[:1]}）"] = (
@@ -467,6 +468,46 @@ def recording_checks(tmp, ffmpeg):
         out[f"之后补的击杀、助攻：OBS 停下以后的不要（{[(e['kind'], e['t']) for e in meta['events']]}），全在后面时不写"] = (
             kept and not none and sorted(e["kind"] for e in meta["events"]) == ["kill", "knocked"]
             and all(e["t"] <= meta["duration"] for e in meta["events"]))
+
+    source = make_obs_file(ffmpeg, obs_dir / "2026-11-29 20-20-00.mkv", "color=c=black:s=640x360:r=30")
+    obs = FakeObs(output=source)
+    obs.start()
+    logs = []
+    try:
+        settings["recording_obs"]["port"] = obs.port
+        rec = obs_control.ObsRecording(ffmpeg, recorder.Options(), evo_dir, log=logs.append, settings=settings)
+        rec.start(1234)
+        time.sleep(1.1)  # 换一秒：名字不和上一段撞
+        mp4 = rec.finish({"mode": "排位", "legend": "恶灵"})
+    finally:
+        obs.close()
+    meta = json.loads(mp4.with_suffix(".json").read_text(encoding="utf-8")) if mp4 else {}
+    said = [line for line in logs if "整段是黑的" in line]
+    out[f"录出来整段全黑（方案 D，反馈版 #162）：照常存，.json 标上 black，日志说了、教玩家查 OBS 的预览和显卡（{said}）；"
+        f"有画面的那段不标（{normal_black}）"] = (
+        mp4 is not None and meta.get("black") is True and len(said) == 1 and "预览" in said[0] and "节能" in said[0]
+        and normal_black is None)
+
+    source = make_obs_file(ffmpeg, obs_dir / "2026-11-29 20-30-00.mkv", "color=c=black:s=640x360:r=30")
+    obs = FakeObs(output=source)
+    obs.start()
+    logs = []
+    real_black = recorder.black_video
+    recorder.black_video = lambda *a, **k: (_ for _ in ()).throw(RuntimeError("想不到的错"))
+    try:
+        settings["recording_obs"]["port"] = obs.port
+        rec = obs_control.ObsRecording(ffmpeg, recorder.Options(), evo_dir, log=logs.append, settings=settings)
+        rec.start(1234)
+        time.sleep(1.1)
+        mp4 = rec.finish({"mode": "排位", "legend": "恶灵"})
+    finally:
+        recorder.black_video = real_black
+        obs.close()
+    meta = json.loads(mp4.with_suffix(".json").read_text(encoding="utf-8")) if mp4 and mp4.with_suffix(".json").exists() else {}
+    said = [line for line in logs if "全黑时出错" in line]
+    out[f"兜底：看是不是全黑时出了想不到的错，录像照常存（.json、缩略图都有，不标黑屏），日志说一句（{said}）"] = (
+        mp4 is not None and meta.get("video") == mp4.name and "black" not in meta and mp4.with_suffix(".jpg").exists()
+        and not source.exists() and len(said) == 1 and "不影响录像" in said[0])
     return out
 
 
@@ -624,7 +665,8 @@ def match_checks(tmp):
         and tools.asked and all(a is settings for a in tools.asked) and used is not None and used.kind == "obs" and used.extra.get("settings") is settings)
     tools2 = FakeObsTools(running=False)
     FakeRec.made = []
-    quiet = SimpleNamespace(warm_up=lambda log=print: None, recover_leftovers=lambda *a, **k: [])  # 不真的去探内置 OBS
+    quiet = SimpleNamespace(warm_up=lambda log=print, **k: None, look_at_gpus=lambda log=print, **k: False,
+                            recover_leftovers=lambda *a, **k: [])  # 不真的去探内置 OBS、看显卡
     mr2 = match_recording.MatchRecorder(lambda s: None, settings=lambda: {"recording_enabled": True}, data_dir=tmp,
                                         factory=FakeRec, obs_factory=obs_rec, obs=tools2, find_pid=lambda: None, engine=quiet)
     mr2._start(SimpleNamespace(started=1, state="alive", saw_start=True))

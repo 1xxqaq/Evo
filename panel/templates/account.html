@@ -22,15 +22,18 @@
           <div class="setting-desc acct-hero-mail">{{ me.masked }}<button type="button" class="btn-text" id="email-open" aria-haspopup="dialog">换邮箱…</button></div>
         </div>
       </div>
-      <form method="post" action="{{ url_for('account.nickname') }}" class="setting name-row acct-nick" data-autosave data-autosave-done="nick-status">
+      {# 昵称 2026-12-05 起 30 天只能改一次（组队大厅会公开昵称，用户定的；注册时那个不算一次）：不再"改了就存"，
+         点"保存"先弹确认（#nick-dialog）；还没到时间时输入框不能改，写哪天能再改（nick_wait，上次问服务器时记下的） #}
+      <form method="post" action="{{ url_for('account.nickname') }}" class="setting name-row acct-nick" id="nick-form" novalidate>
         <input type="hidden" name="token" value="{{ token }}">
         <div class="setting-text">
           <label class="setting-name" for="acct-nick">昵称</label>
-          <div class="setting-desc autosave-status" id="nick-status" data-autosave-status role="status" aria-live="polite"></div>
+          <div class="setting-desc" id="nick-rule">{% if nick_wait %}30 天只能改一次，<span class="num">{{ nick_wait }}</span> 以后才能再改{% else %}30 天只能改一次{% endif %}</div>
+          <div class="setting-desc acct-status" id="nick-status" role="status" aria-live="polite"></div>
         </div>
         <div class="setting-actions inline">
-          <input type="text" id="acct-nick" name="nickname" value="{{ me.nickname }}" maxlength="16" aria-describedby="nick-status">
-          <noscript><button type="submit" class="btn">保存</button></noscript>
+          <input type="text" id="acct-nick" name="nickname" value="{{ me.nickname }}" maxlength="16" aria-describedby="nick-rule nick-status"{{ ' disabled' if nick_wait }}>
+          {% if not nick_wait %}<button type="submit" class="btn" id="nick-save" disabled>保存</button>{% endif %}
         </div>
       </form>
       <form method="post" action="{{ url_for('account.logout') }}" class="setting" id="logout-form">
@@ -318,6 +321,17 @@
 </dialog>
 
 {# 注销：说清楚删什么、不能恢复、这台电脑的战绩不受影响 #}
+<dialog class="dialog" id="nick-dialog" aria-labelledby="h-nick">
+  <div class="dialog-body">
+    <h2 id="h-nick" tabindex="-1">改成「<span id="nick-new"></span>」？</h2>
+    <p><span class="num" id="nick-until"></span> 之前不能再改</p>
+    <div class="dialog-actions">
+      <button type="button" class="btn" data-close>再想想</button>
+      <button type="button" class="btn btn-primary" id="nick-ok">确定修改</button>
+    </div>
+  </div>
+</dialog>
+
 <dialog class="dialog" id="delete-dialog" aria-labelledby="h-delete">
   <div class="dialog-body">
     <h2 id="h-delete" tabindex="-1">注销账户？</h2>
@@ -328,6 +342,7 @@
       <li>云端的账户（{{ me.masked }}）和所有电脑的备份</li>
       <li>你传到 Evo 素材池的截图和数据</li>
       <li>你分享的启动项方案，和你点过的赞、踩</li>
+      <li>你在组队大厅的车、申请、评分和鸽子</li>
     </ul>
     <p>这台电脑上的战绩不受影响，这台电脑也会退出登录。</p>
     <div class="setting-desc acct-status" id="delete-status" role="status" aria-live="polite"></div>
@@ -448,6 +463,37 @@
           busy(btn, false);
           say(status, d.text, true);
           codeInput.select();
+        });
+      });
+    }
+
+    // ---------- 昵称：改了"保存"才亮，点了先确认（30 天只能改一次） ----------
+    var nickForm = document.getElementById("nick-form"), nickInput = document.getElementById("acct-nick"),
+        nickSave = document.getElementById("nick-save"), nickDialog = dialog("nick-dialog", nickSave);
+    if (nickForm && nickSave && nickDialog) {
+      var nickNow = nickInput.value;
+      var cleanNick = function () { return nickInput.value.split(/\s+/).filter(Boolean).join(" "); };
+      nickInput.addEventListener("input", function () {
+        nickSave.disabled = !cleanNick() || cleanNick() === nickNow;
+        say(document.getElementById("nick-status"), "");
+      });
+      nickForm.addEventListener("submit", function (e) {
+        e.preventDefault();
+        if (nickSave.disabled) return;
+        var until = new Date(Date.now() + 30 * 24 * 3600 * 1000);
+        document.getElementById("nick-new").textContent = cleanNick();
+        document.getElementById("nick-until").textContent = (until.getMonth() + 1) + "月" + until.getDate() + "日";
+        nickDialog.showModal();
+        document.getElementById("h-nick").focus();
+      });
+      document.getElementById("nick-ok").addEventListener("click", function () {
+        var ok = this;
+        busy(ok, true, "正在保存…");
+        post(nickForm.action, { nickname: cleanNick() }).then(function (d) {
+          if (d.ok) { location.reload(); return; }
+          busy(ok, false);
+          nickDialog.close();
+          say(document.getElementById("nick-status"), d.text, true);
         });
       });
     }

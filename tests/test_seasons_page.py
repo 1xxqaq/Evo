@@ -82,7 +82,7 @@ def main():
     nav = re.findall(r'<nav class="nav".*?</nav>', home, re.S)[0]
     raw = client.get("/seasons").get_data(as_text=True)
     out["侧边栏里没有\"赛季\"（2026-12-03 并进数据页），数据页最上面有「赛季」标签进来"] = (
-        text(nav).split() == ["总览", "战绩", "录像", "数据", "电竞", "工具", "反馈", "设置"]
+        text(nav).split() == ["总览", "战绩", "录像", "数据", "电竞", "工具", "组队", "反馈", "设置"]
         and '<a href="/seasons" class="">赛季</a>' in client.get("/stats").get_data(as_text=True)
         and '<a href="/seasons" class="on" aria-current="page">赛季</a>' in raw)
     page = text(raw)
@@ -100,13 +100,22 @@ def main():
         season_import.active() and r.headers["Location"].endswith("/settings#season-import")
         and 590 <= season_import.remaining() <= 600)
     settings = client.get("/settings").get_data(as_text=True)
-    out["设置页\"识别\"一节：正在录入、还剩几分、读到 2 项、\"结束录入\"、\"去核对\""] = (
+    out["开始录入时只确认已开启倒计时，已有待核对项仍显示为当前总数"] = (
         settings.find('id="season-import"') > settings.find('id="h-rec"') > 0
-        and "正在录入" in text(settings) and "已读到 2 项待核对" in text(settings) and "结束录入" in settings
-        and "去核对 →" in settings)
+        and "正在录入" in text(settings) and "当前有 2 项待核对" in text(settings) and "结束录入" in settings
+        and "去核对 →" in settings and any("等待读取游戏数据页" in msg for _, msg in flashes(settings)))
     status = client.get("/seasons/status").get_json()
     out[f"录入中页面每隔几秒问的：开着、还剩几秒、2 项待核对（{status}）"] = (
         status["active"] and status["pending"] == 2 and status["remaining"] > 500)
+    conn = storage.connect(db)
+    ids["s30a"] = storage.save_season_pending(conn, {**BASE, "player_name": "ImperialHzd", "season": 30, "kind": "all",
+                                                        "season_name": "诸神烙印", "games": 315, "kd": 0.68})
+    conn.close()
+    newer_status = client.get("/seasons/status").get_json()
+    out["同一赛季的新读数替换待核对项：总数不变，页面仍能发现更新"] = (
+        'data-latest-pending="' + str(status["latest_pending"]) + '"' in settings
+        and newer_status["pending"] == status["pending"] and newer_status["latest_pending"] == ids["s30a"]
+        and newer_status["latest_pending"] > status["latest_pending"])
     r = client.post("/seasons/import/stop", data={"token": token, "next": "https://example.com/"})
     out["结束录入；next 不是这两页时回到\"赛季\"页面"] = (
         not season_import.active() and r.headers["Location"].endswith("/seasons#season-import"))

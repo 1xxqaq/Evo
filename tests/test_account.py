@@ -4,10 +4,10 @@
 - 没登录：一个请求都不发；备份什么都不做
 - 登录：发验证码、输错时说还能试几次、对了存登录钥匙（用 Windows 加密，文件里看不到钥匙）、带上设备编号和电脑名字、建议的昵称
 - 登录钥匙失效（服务器回 401）：本机退出登录
-- 改昵称（本机先挡掉空的、太长的）、换邮箱、在别处改了昵称打开账户页时跟着变、退出、注销
+- 改昵称（本机先挡掉空的、太长的；30 天只能改一次，注册时的不算、改成一样的不算，没到时间说哪天能再改）、换邮箱、在别处改了昵称打开账户页时跟着变、退出、注销
 - 云备份：压缩包里是数据库和展示名；没变就不传；离上次不到 3 小时、Apex 开着都不传；带上设备编号、局数、表结构版本
 - 恢复：恢复前另存这台电脑的数据库、恢复后对局和展示名都回来；坏的备份不动这台电脑的数据库；Apex 开着不能恢复
-- 账户页：没登录是填邮箱登录；登录（建议的昵称）、换头像（传奇头像 + 颜色、自己的图片）、"打开 Evo 时先看"、立即备份、改昵称、退出；
+- 账户页：没登录是填邮箱登录；登录（建议的昵称）、换头像（传奇头像 + 颜色、自己的图片）、"打开 Evo 时先看"、立即备份、改昵称（点保存、先确认；改过以后输入框锁住、写哪天能再改）、退出；
   侧边栏的账户块跟着变；设置页不再有"账号"一栏
 
 运行：python tests/test_account.py
@@ -21,7 +21,9 @@ import os
 import re
 import tarfile
 import threading
+import time
 import urllib.parse
+from datetime import datetime
 from unittest import mock
 
 from fake_game import report  # 要在项目代码之前导入（设置临时数据文件夹）
@@ -47,6 +49,22 @@ class Server:
         cls.tokens = {}         # 钥匙 → 账户编号
         cls.backups = {}        # (账户, 电脑, 日期) → (字节, 头)
         cls.logins = []         # 登录请求的内容
+        cls.nick_at = {}        # 账户编号 → 上次改昵称的时刻（毫秒；注册时那个不算）
+        cls.now_ms = None       # 冒充的"现在"（毫秒）；None 是真的现在
+
+
+NICK_WAIT_MS = 30 * 86400 * 1000  # 昵称 30 天只能改一次（2026-12-05 用户定的，和 worker.js 一样）
+
+
+def _now_ms():
+    return Server.now_ms if Server.now_ms is not None else int(time.time() * 1000)
+
+
+def _view(acc):
+    """账户的回答带上 nick_next：下次能改昵称的时刻，现在就能改是 None（和 worker.js 一样）。"""
+    last = Server.nick_at.get(acc["id"])
+    after = last + NICK_WAIT_MS if last else None
+    return {**acc, "nick_next": after if after and after > _now_ms() else None}
 
 
 Server.reset()
@@ -95,14 +113,18 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 Server.accounts[found["id"]] = found
             token = f"t{len(Server.tokens):042d}"
             Server.tokens[token] = found["id"]
-            return self._send(200, {"ok": True, "token": token, "account": found})
+            return self._send(200, {"ok": True, "token": token, "account": _view(found)})
         me = self._me()
         if me is None:
             return self._send(401, {"ok": False, "error": "signed_out"})
         if url.path == "/v1/me":
-            if method == "POST":
+            if method == "POST" and body["nickname"] != me["nickname"]:  # 改成和现在一样的不算一次
+                last = Server.nick_at.get(me["id"])
+                if last and _now_ms() - last < NICK_WAIT_MS:
+                    return self._send(409, {"ok": False, "error": "nickname_wait", "until": last + NICK_WAIT_MS})
                 me["nickname"] = body["nickname"]
-            return self._send(200, {"ok": True, "account": me})
+                Server.nick_at[me["id"]] = _now_ms()
+            return self._send(200, {"ok": True, "account": _view(me)})
         if url.path == "/v1/email/code":
             Server.codes["change:" + body["email"]] = "654321"
             return self._send(200, {"ok": True, "wait": 60})
@@ -110,7 +132,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if Server.codes.get("change:" + body["email"]) != body.get("code"):
                 return self._send(400, {"ok": False, "error": "bad_code", "left": 4})
             me["email"] = body["email"]
-            return self._send(200, {"ok": True, "account": me})
+            return self._send(200, {"ok": True, "account": _view(me)})
         if url.path == "/v1/logout":
             Server.tokens = {k: v for k, v in Server.tokens.items() if v != me["id"] or k != self.headers["Authorization"][7:]}
             return self._send(200, {"ok": True})
@@ -193,10 +215,24 @@ def account_checks():
 
     out["改昵称：空的本机就挡掉"] = _raises(lambda: account.set_nickname("  "), "昵称不能是空的")
     out["改昵称：太长本机就挡掉"] = _raises(lambda: account.set_nickname("一" * 17), "昵称最多 16 个字")
+    out["注册时的昵称不算一次：刚登录就能改"] = account.nick_next() is None
     out["改昵称"] = account.set_nickname(" 黄指导 ")["nickname"] == "黄指导" and Server.accounts[me["id"]]["nickname"] == "黄指导"
+    until = Server.nick_at[me["id"]] + NICK_WAIT_MS
+    out["改了以后记下 30 天后才能再改（nick_next，不联网就能问）"] = account.nick_next() == until
+    calls = len(Server.calls)
+    account.set_nickname("黄指导")
+    out["改成和现在一样的：不算一次，照样能存"] = Server.calls[calls:] == [("POST", "/v1/me")] and account.nick_next() == until
+    out["30 天里再改：服务器回 nickname_wait，说哪天以后才能再改，昵称不变"] = (
+        _raises(lambda: account.set_nickname("又改了"), f"昵称 30 天只能改一次，{account.nick_time_text(until)} 以后才能再改")
+        and Server.accounts[me["id"]]["nickname"] == "黄指导")
+    out["能再改的时刻写成\"12月20日 21:00\""] = account.nick_time_text(
+        datetime(2026, 12, 20, 21, 0).timestamp() * 1000) == "12月20日 21:00"
+    out["过了时间（nick_next 早于现在）当成现在就能改"] = account.nick_next(now=until / 1000 + 1) is None
 
     Server.accounts[me["id"]]["nickname"] = "在别的电脑上改的"
-    out["打开账户页时向服务器核对：昵称跟着变"] = account.refresh()["nickname"] == "在别的电脑上改的"
+    Server.nick_at[me["id"]] -= NICK_WAIT_MS  # 别的电脑上改的是 30 天以前
+    out["打开账户页时向服务器核对：昵称跟着变，能不能改也跟着变"] = (
+        account.refresh()["nickname"] == "在别的电脑上改的" and account.nick_next() is None)
 
     account.email_code("new@163.com")
     out["换邮箱：验证码不对报错"] = _raises(lambda: account.change_email("new@163.com", "000000"), "验证码不对，还能再试 4 次")
@@ -387,8 +423,23 @@ def panel_checks():
     page = client.get("/account").get_data(as_text=True)
     out["备份完：页面顶部说已备份，\"上次备份\"写着时间"] = "已备份到云端" in page and "今天 " in page
 
+    form = re.search(r'<form[^>]*id="nick-form"[^>]*>.*?</form>', page, re.S).group(0)
+    out["改昵称：写 30 天只能改一次（别的说明不写）；不再改了就存，点'保存'（先弹确认框）"] = (
+        "30 天只能改一次" in form and "组队大厅" not in form and "data-autosave" not in form
+        and 'id="nick-save" disabled>保存</button>' in form and '<dialog class="dialog" id="nick-dialog"' in page)
     nick = client.post("/account/nickname", data={"token": token, "nickname": "黄指导"}, headers=fetch).get_json()
-    out["改昵称：改了就存（页面重新打开）"] = nick == {"ok": True, "text": "已保存：黄指导", "reload": True}
+    out["改昵称：保存以后页面重新打开"] = nick == {"ok": True, "text": "已保存：黄指导", "reload": True}
+    page = client.get("/account").get_data(as_text=True)
+    form = re.search(r'<form[^>]*id="nick-form"[^>]*>.*?</form>', page, re.S).group(0)
+    when = account.nick_time_text(account.nick_next())
+    out["改过以后：输入框不能改、没有保存按钮，写着哪天以后才能再改"] = (
+        re.search(r'<input type="text" id="acct-nick"[^>]*disabled>', form) is not None and 'id="nick-save"' not in form
+        and f'<span class="num">{when}</span> 以后才能再改' in form)
+    again = client.post("/account/nickname", data={"token": token, "nickname": "又改了"}, headers=fetch)
+    out["30 天里再改（比如别的窗口）：回 400 和原因（写哪天能再改）"] = (
+        again.status_code == 400 and again.get_json()["text"] == f"昵称 30 天只能改一次，{when} 以后才能再改")
+    dialog = re.search(r'id="delete-dialog".*?</dialog>', page, re.S)
+    out["注销确认框：也说会删掉组队大厅的车、申请、评分和鸽子"] = "你在组队大厅的车、申请、评分和鸽子" in dialog.group(0)
 
     client.post("/account/logout", data={"token": token}, headers=fetch)
     home = client.get("/").get_data(as_text=True)

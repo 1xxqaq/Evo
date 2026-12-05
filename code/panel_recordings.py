@@ -109,6 +109,7 @@ AUDIO_SOURCE_NAMES = {"game": "只录 Apex 的声音", "system": "电脑上所�
 # 电脑上所有的声音录哪个播放设备（2026-12-02 用户要的）：下面那句是用户改定的说法
 DEVICE_HINT = "建议选择和你的游戏、语音软件一样的输出设备"
 PLAYBACK_DEVICES = None  # 测试用：换掉列播放设备（默认 obs_engine.playback_devices）
+MICROPHONES = None  # 测试用：换掉列麦克风（默认 obs_engine.microphones）
 MIC_TEST_SECONDS = 5  # 测试麦克风录几秒（2026-11-21 用户要的，像 Zoom 那样：录一段、按滑块的音量放给自己听）
 MIC_TEST_DIR = Path(tempfile.gettempdir())  # 测试录音只放临时文件夹：每次一个新文件（上一段可能还被播放占着，Windows 删不掉），
 # 旧的能删就删，面板关掉时再删一遍
@@ -119,6 +120,8 @@ LIMIT_RANGE = (1, 10000)  # 硬盘上限能填多少（GB）
 START_NAMES = {"drop": "跳伞时", "select": "选传奇时"}  # 从哪里开始录（2026-12-01 用户要的，默认跳伞时；recorder.START_POINTS）
 START_DESCS = {"drop": "认出左下角你的传奇时开始录，不录选传奇那一段；认不出时，开局 2 分钟后照样开始录",
                "select": "看到开局画面就开始录，选传奇那一段也录进去"}
+# 录哪些模式（2026-12-04 网友 PR #39 加的）下面那一行：认不出模式的局照常录（2026-12-05 维护者定的）
+MODES_DESC = "只录勾上的模式；认不出是什么模式的局（比如 Evo 在对局中途才打开）照样录"
 MODE_NAMES = {"full": "整局录像", "highlights": "只录高光"}  # 录制模式（2026-11-21 用户定的，默认整局）
 STRATEGY_NAMES = {"evo": "Evo", "obs": "OBS"}  # 录制策略（2026-11-29 用户定的）：Evo 自己录 / 用玩家自己的 OBS 录
 HIGHLIGHT_NAMES = {"knocked": "自己倒地"}  # 设置页"高光包括"里和事件名不一样的（倒地 → 自己倒地，免得以为是击倒对手）
@@ -214,6 +217,8 @@ def load(video):
         "when": when_text(started), "duration": duration, "clock": clock(duration),
         "size": video.stat().st_size, "size_text": size_text(video.stat().st_size),
         "legend": legend, "title": legend or "录像", "unfinished": "_未完成" in video.stem,
+        "black": bool(meta.get("black")),  # 录完抽帧看出整段全黑（obs_control.ObsRecording.finish）
+        "embedded": bool((meta.get("obs") or {}).get("embedded")),  # 内置 OBS 录的（黑屏时说的话不一样）
         "events": events, "marks": marks, "outages": outages, "match": None,
         "clip": clip, "group": group,
     }
@@ -603,7 +608,8 @@ def check_encoders(obs_dir):
     每次检测都在 evo.log 里写一行（check_log_text）：玩家说检测不过时，发来日志就看得出 OBS 列了哪些。"""
     rules = recorder.load_rules()
     result = obs_engine.probe(obs_dir, log=log.warning, fresh=True)
-    gpu = obs_engine.gpu_for(obs_engine.monitor_of(None))[2]
+    where = obs_engine.obs_gpu(obs_dir, obs_engine.monitor_of(None))  # 和开录时一样（图形设置给 OBS 选过显卡时照那块）
+    gpu = where["gpu"]
     found = {"obs": str(obs_dir), "version": CHECK_VERSION, "encoders": result["encoders"], "why": None}
     if result.get("nvenc"):  # N 卡插件探显卡失败的原因（只写进 evo.log 帮着排查）
         found["nvenc"] = result["nvenc"]
@@ -611,7 +617,7 @@ def check_encoders(obs_dir):
     if skipped:
         found["skipped"] = skipped
     for codec in rules["encoders"]:
-        picked = obs_engine.pick_encoder(rules, codec, result["encoders"], gpu)
+        picked = obs_engine.pick_encoder(rules, codec, result["encoders"], gpu, where["prefer"])
         found[codec] = picked[1] if picked[0] == codec else None
     if not found.get(recorder.FALLBACK_CODEC):
         if result["driver"]:
@@ -751,6 +757,7 @@ def settings_view():
     used = sum(v.stat().st_size for v in videos)
     note = session.pop(NOTE_KEY, None)
     picked = highlights.choices(settings, rules)
+    keep = highlights.keep_rules(settings)
     obs_conf = obs_control.saved_conf(settings)
     return {
         # 剪高光（2026-11-21）：录制模式、高光包括哪些事件、每种事件前后录几秒（滑块）
@@ -758,12 +765,24 @@ def settings_view():
         "hl_events": [{"kind": k, "name": HIGHLIGHT_NAMES.get(k) or EVENTS.get(k, (k, ""))[0], "css": EVENTS.get(k, ("", ""))[1], **c}
                       for k, c in picked.items()],
         "hl_max": highlights.config(rules).get("max_seconds", 60),
+        # 整局录像按条件保留（2026-12-04）：整局模式下可选只保留吃鸡 / 击杀≥N / 击倒 / 助攻，不满足则自动删整局
+        "keep_rules": {
+            "enabled": keep["enabled"],
+            "min_kills": keep["min_kills"],
+            "min_kills_range": highlights.KEEP_MIN_KILLS_RANGE,
+            "events": [{"kind": k, "name": highlights.KEEP_LABELS[k], "css": EVENTS.get(k, ("", ""))[1],
+                        "on": k in keep["events"]} for k in highlights.KEEP_EVENTS],
+        },
         "shown": bool(ffmpeg) or enabled,  # 没带 ffmpeg（GitHub 上的源码没编过）：没开着就整栏不显示（开着时照样显示，能关掉）
         "enabled": enabled, "blocked": blocked,
         # 录制策略（2026-11-29）：选 OBS 时画质、声音、麦克风那几项不显示（OBS 里设置），下面写 OBS 连没连上
         "strategy": strategy, "strategies": [{"value": k, "name": STRATEGY_NAMES.get(k, k)} for k in obs_control.STRATEGIES],
         "start": recorder.start_point(settings), "start_desc": START_DESCS[recorder.start_point(settings)],
         "starts": [{"value": k, "name": START_NAMES.get(k, k)} for k in recorder.START_POINTS],
+        # 录哪些模式（2026-12-04）：排位、匹配、外卡三个勾（名字和战绩页的模式一样，modes.LABELS）
+        "game_modes": [{"value": k, "name": modes.LABELS[k], "on": k in recorder.wanted_modes(settings)}
+                       for k in recorder.CHOOSABLE_MODES],
+        "modes_desc": MODES_DESC,
         "obs": obs_control.describe(obs_conf, settings=settings) if strategy == "obs" else None,
         "obs_read": obs_conf is not None,
         "encoder": f"{family_name(encoder)} 显卡" if encoder else None,
@@ -778,6 +797,7 @@ def settings_view():
                    for k in rules["encoders"]],
         "audio_sources": [{"value": k, "name": AUDIO_SOURCE_NAMES.get(k, k)} for k in recorder.AUDIO_SOURCES],
         "devices": device_options(settings) if enabled and strategy == "evo" else [], "device_hint": DEVICE_HINT,
+        "mics": mic_options(settings) if enabled and strategy == "evo" else [],  # 录哪个麦克风（反馈版 #19）
         "mic_volume_range": recorder.MIC_VOLUME, "mic_test_seconds": MIC_TEST_SECONDS,
         "current": opts, "estimates": estimates,
         "estimate": estimates.get(f"{recorder.CUSTOM}|{opts['kbps']}" if custom
@@ -793,11 +813,25 @@ def _playback_devices():
     return (PLAYBACK_DEVICES or obs_engine.playback_devices)()
 
 
+def _microphones():
+    return (MICROPHONES or obs_engine.microphones)()
+
+
 def device_options(settings, found=None):
     """设置页"录哪个播放设备"的下拉框：第一项 Windows 默认（写着现在默认的是哪个），后面是正在用的播放设备；
     选过的设备现在没连着时也列出来（写"没连着"），免得玩家以为设置丢了。[{"value": 设备 ID 或 "", "name", "selected"}]。"""
     found = _playback_devices() if found is None else found
-    chosen, chosen_name = recorder.device_choice(settings)
+    return _device_list(found, *recorder.device_choice(settings))
+
+
+def mic_options(settings, found=None):
+    """设置页"录哪个麦克风"的下拉框（反馈版 #19），写法和 device_options 一样："Windows 默认（现在是：…）"写的是
+    Windows 的默认通信设备，OBS 录默认麦克风用的就是它（obs_engine.microphones）。"""
+    found = _microphones() if found is None else found
+    return _device_list(found, *recorder.device_choice(settings, recorder.MIC_DEVICE_KEY))
+
+
+def _device_list(found, chosen, chosen_name):
     default = next((d["name"] for d in found if d.get("default")), None)
     out = [{"value": "", "name": f"Windows 默认（现在是：{default}）" if default else "Windows 默认", "selected": not chosen}]
     out += [{"value": d["id"], "name": d["name"], "selected": d["id"] == chosen} for d in found]
@@ -821,17 +855,21 @@ class MicTest:
             if old != keep:
                 shutil.rmtree(old, ignore_errors=True) if old.is_dir() else old.unlink(missing_ok=True)
 
-    def start(self):
+    def start(self, device=""):
+        """device：录哪个麦克风（""= Windows 默认）；现在没连着的录 Windows 默认，和对局里一样（obs_engine._check_device）。"""
         with self.lock:
             if self.check is not None and self.check.state in ("starting", "recording"):
                 return "正在录，等这一段录完"
             obs_dir = _obs_dir()
             if obs_dir is None:
                 return NO_OBS
+            if device:
+                ids = {d["id"] for d in _microphones()}
+                device = device if not ids or device in ids else ""
             self.count += 1
             folder = MIC_TEST_DIR / f"evo_mic_test_{os.getpid()}_{self.count}"
             self.clean()
-            self.check = (MIC_CHECK or obs_engine.MicCheck)(obs_dir, folder, MIC_TEST_SECONDS)
+            self.check = (MIC_CHECK or obs_engine.MicCheck)(obs_dir, folder, MIC_TEST_SECONDS, device=device)
             self.check.start()
             return None
 
@@ -915,6 +953,21 @@ def save_start():
         return _done("start", "没保存：选项不对，刷新一下页面再试", error=True)
     app_settings.set_value(recorder.START_KEY, value)
     return _done("start", "已保存，从下一局开始生效", reload=True)
+
+
+@bp.post("/settings/recording/modes")
+def save_modes():
+    """录哪些模式：排位 / 匹配 / 外卡三个勾（2026-12-04 网友 PR #39 加的，比如只录排位），默认全勾。改了就存，从下一局开始生效。
+    认不出模式的局照常录（2026-12-05 维护者定的），所以没有"其他"这个勾。
+    全勾上时不记（和没设过一样：以后加了新模式也录）；一个都不勾存不上（要不录就关掉录像），页面重新打开、勾回存着的。"""
+    picked = request.form.getlist("modes")
+    if any(m not in recorder.CHOOSABLE_MODES for m in picked):
+        return _done("modes", "没保存：选项不对，刷新一下页面再试", error=True)
+    if not picked:
+        return _done("modes", "没保存：至少要勾一种模式", error=True, reload=True)
+    chosen = [m for m in recorder.CHOOSABLE_MODES if m in picked]  # 按页面上的顺序存
+    app_settings.set_value(recorder.MODES_KEY, None if len(chosen) == len(recorder.CHOOSABLE_MODES) else chosen)
+    return _done("modes", "已保存，从下一局开始生效")
 
 
 @bp.post("/settings/recording/obs/read")
@@ -1011,6 +1064,41 @@ def save_highlights():
     return _done("highlights", text)
 
 
+@bp.post("/settings/recording/keep")
+def save_keep():
+    """整局录像的保留条件（2026-12-04）：keep_mode=all（全部保留）/ filtered（只保留满足任一条件的局）。
+    filtered 时至少要勾一种条件（吃鸡 / 有击杀 / 有击倒 / 有助攻），min_kills 限在 KEEP_MIN_KILLS_RANGE。"""
+    is_fetch = request.headers.get("X-Evo-Fetch") == "1"
+
+    def fail(msg):
+        if is_fetch:
+            return jsonify({"ok": False, "error": msg}), 400
+        return _done("keep", msg, error=True)
+
+    form = request.form
+    keep_mode = form.get("keep_mode")
+    if keep_mode not in ("all", "filtered"):
+        return fail("没保存：选项不对，刷新一下页面再试")
+    lo, hi = highlights.KEEP_MIN_KILLS_RANGE
+    min_kills = form.get("min_kills", type=int)
+    if min_kills is None:
+        min_kills = highlights.keep_rules(app_settings.load())["min_kills"]
+    if not lo <= min_kills <= hi:
+        return fail(f"没保存：最少击杀数要在 {lo} 到 {hi} 之间")
+    picked = [k for k in highlights.KEEP_EVENTS if form.get(f"keep_{k}") == "1"]
+    if keep_mode == "filtered" and not picked:
+        return fail("没保存：按条件保留时至少要勾一项")
+    saved = {"enabled": keep_mode == "filtered",
+             "events": picked or list(highlights.KEEP_DEFAULT_EVENTS),
+             "min_kills": min_kills}
+    app_settings.set_value(highlights.KEEP_RULES_KEY, saved)
+    text = (f"已保存：从下一局开始只保留满足「{highlights.describe_keep(saved)}」的整局录像"
+            if saved["enabled"] else "已保存：整局录像恢复为全部保留")
+    if is_fetch:
+        return jsonify({"ok": True, "text": text, "rules": saved})
+    return _done("keep", text)
+
+
 @bp.post("/settings/recording/mic")
 def save_mic():
     """录不录麦克风（开关）。开关自己写着已开启 / 已关闭，下面不另写结果（2026-11-21 用户删了"打开了：从下一局开始录麦克风"）。"""
@@ -1033,10 +1121,27 @@ def save_mic_volume():
     return _done("mic", "保存了")
 
 
+@bp.post("/settings/recording/mic-device")
+def save_mic_device():
+    """录哪个麦克风（反馈版 #19，2026-12-05）：改了就存（data-autosave）。""= Windows 默认；只认下拉框里列出来的
+    （正在用的麦克风，或原来选的、现在没连着的）。"""
+    device = request.form.get("device", "")
+    if device not in {o["value"] for o in mic_options(app_settings.load())}:
+        return _done("mic", "没保存：这个麦克风现在没有了，刷新一下页面再选", error=True)
+    if device != recorder.device_choice(app_settings.load(), recorder.MIC_DEVICE_KEY)[0]:
+        found = {d["id"]: d["name"] for d in _microphones()}
+        app_settings.set_value(recorder.MIC_DEVICE_KEY, {"id": device, "name": found.get(device, "")} if device else None)
+    return _done("mic", "保存了：从下一局开始录这个麦克风")
+
+
 @bp.post("/settings/recording/mic-test")
 def start_mic_test():
-    """开始测试麦克风：录 MIC_TEST_SECONDS 秒。回答 {ok, seconds} 或 {ok: false, error}。"""
-    problem = mic_test.start()
+    """开始测试麦克风：录 MIC_TEST_SECONDS 秒。回答 {ok, seconds} 或 {ok: false, error}。
+    录下拉框里现在选的那个麦克风（页面带上 device；没带时录设置里存的）。"""
+    device = request.form.get("device")
+    if device is None or device not in {o["value"] for o in mic_options(app_settings.load())}:
+        device = recorder.device_choice(app_settings.load(), recorder.MIC_DEVICE_KEY)[0]
+    problem = mic_test.start(device)
     if problem:
         return jsonify({"ok": False, "error": problem})
     return jsonify({"ok": True, "seconds": MIC_TEST_SECONDS})

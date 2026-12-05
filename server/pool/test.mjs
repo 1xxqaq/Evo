@@ -3,6 +3,7 @@
 // 认人（Evo 的钥匙、网站的 Cookie、钥匙作废）、上传（格式、大小、SHA-256、重复、覆盖表、份数、截图时刻和局）、征集清单、贡献榜（只算网站上传的、默认匿名、
 // 自己选显示、邮箱前缀和词表不能显示、后台藏昵称、拉黑）、我的（列、下载、删、不能动别人的）、网站登录（钥匙马上作废、
 // Cookie、防跨站伪造、Turnstile）、注销时全删（能重复调、注销那一刻正好在传的不留）、后台（藏、删、征集清单）、
+// 导出（2026-12-04：批量下载去训练，只给没藏的、不带账户编号）、
 // 配额（2026-12-04：一共、24 小时的字节和份数，新账户每天少一些，超了回 429 quota）。
 
 import { readFileSync } from "node:fs";
@@ -304,6 +305,54 @@ check((await put(alice, jpeg(1100, 6), { environment: slow })).status === 429, "
   check((await quotaPut(veteran, 2000, 7)).status === 200, "删掉一些以后（一共没到）：照收");
 }
 
+// ---------- 收够了（2026-12-05）：一格满 ENOUGH 份以后不收 Evo 自动传的；网站上传的、改过的、待确认的照收 ----------
+{
+  const fenv = { DB: new FakeD1(), FILES: new FakeR2(), ACCOUNT, UPLOAD_LIMITER: new FakeLimiter(100000) };
+  ACCOUNT.add("full@example.com", "满了");
+  const full = ACCOUNT.token("full@example.com");
+  const setN = (aspect, lang, event, n) => fenv.DB.run(
+    "INSERT INTO coverage (kind, aspect, lang, event, n) VALUES ('image', ?, ?, ?, ?) "
+    + "ON CONFLICT (kind, aspect, lang, event) DO UPDATE SET n = excluded.n", aspect, lang, event, n);
+  const cellN = (aspect, lang, event) => fenv.DB.one(
+    "SELECT n FROM coverage WHERE kind = 'image' AND aspect = ? AND lang = ? AND event = ?", aspect, lang, event)?.n;
+  const count = () => fenv.DB.one("SELECT COUNT(*) AS n FROM items").n;
+  const fput = (token, seed, m, extra = {}) => put(token, jpeg(1500, seed), { m, extra, environment: fenv });
+  const kill = { screen: "in_match", reason: "kill_change", aspect: "16:9", lang: "zh-CN" };  // 算成击杀
+
+  setN("16:9", "zh-CN", "kill", pool.ENOUGH - 1);
+  const k1 = await fput(full, 41, kill);
+  check(k1.status === 200 && cellN("16:9", "zh-CN", "kill") === pool.ENOUGH, `差一份满 ${pool.ENOUGH}：照收（收下以后正好满）`);
+  const files = fenv.FILES.objects.size;
+  const items = count();
+  const k2 = await fput(full, 42, kill);
+  check(k2.status === 400 && k2.json.error === "enough" && fenv.FILES.objects.size === files && count() === items
+    && cellN("16:9", "zh-CN", "kill") === pool.ENOUGH,
+    "满了：400 enough（Evo 0.8.x 当成这一份不收、跳过），文件不存、份数不变");
+  const raw = new Request(BASE + "/v1/items", {
+    method: "POST", duplex: "half", body: jpeg(1500, 43),
+    headers: { "Content-Type": "image/jpeg", "Content-Length": "1500", "X-Content-SHA256": await hex(jpeg(1500, 43)),
+      "X-Pool-Meta": meta(kill), Authorization: `Bearer ${full}` },
+  });
+  const rawRes = await pool.handle(raw, fenv);
+  check(rawRes.status === 400 && raw.bodyUsed, "回 400 之前把文件读完了（Evo 不会因为连接被断当成连不上、一直重传这一份）");
+  check((await fput(full, 41, kill)).json.duplicate === true, "满了以后，传过的文件照样回\"传过了\"");
+  check((await fput(full, 44, { ...kill, lang: "en" })).status === 200, "同样是击杀、换一种语言（另一格）：照收");
+  check((await fput(full, 45, { ...kill, reason: "knock" })).status === 200, "同一个比例和语言、换一种事件（击倒）：照收");
+
+  setN("16:9", "zh-CN", "summary", pool.ENOUGH + 100);
+  const sum = { screen: "summary", aspect: "16:9", lang: "zh-CN" };
+  check((await fput(full, 46, { ...sum, reason: "match" })).json.error === "enough", "总结页满了：普通的局不收");
+  check((await fput(full, 47, { ...sum, reason: "corrected" })).status === 200, "总结页满了：玩家改过的局（Evo 认错了）照收");
+  check((await fput(full, 48, { ...sum, reason: "pending" })).status === 200, "总结页满了：待确认的局照收");
+
+  const login = await call("/v1/web/login", { method: "POST", body: JSON.stringify({ email: "full@example.com", code: "123456" }), environment: fenv });
+  const web = { Cookie: login.headers.get("Set-Cookie").split(";")[0], "X-Pool": "1" };
+  check((await fput(null, 49, kill, web)).status === 200, "网站上手动传的：满了也照收");
+
+  setN("16:9", "zh-CN", "kill", pool.ENOUGH - 1);
+  check((await fput(full, 42, kill)).status === 200, "藏、删以后降到不满：又收了");
+}
+
 // ---------- 贡献榜：只算网站上传的，默认匿名，自己选显示 ----------
 async function webLogin(email) {  // 网站登录，回 Cookie 和防跨站伪造的头
   const r = await call("/v1/web/login", { method: "POST", body: JSON.stringify({ email, code: "123456" }) });
@@ -409,6 +458,36 @@ check(file && file.contentType === "image/jpeg", "后台能下载");
 await pool.setBanned(env, bobId, false);
 check(DB.one("SELECT banned, items FROM contributors WHERE account_id = ?", bobId).items === 0, "取消拉黑：藏起来的不会自动放出来");
 check(await pool.deleteItem(env, bobItems[2]) && !(await pool.deleteItem(env, bobItems[2])), "后台删一份；删过的再删回 false");
+
+// ---------- 导出：批量下载去训练（后台的下载钥匙经 Admin 调，2026-12-04） ----------
+const visible = DB.db.prepare("SELECT id, sha256 FROM items WHERE hidden = 0 ORDER BY id").all().map((r) => [r.id, r.sha256]);
+const hiddenIds = DB.db.prepare("SELECT id FROM items WHERE hidden = 1").all().map((r) => r.id);
+const exported = await pool.exportIds(env);
+check(visible.length >= 2 && hiddenIds.length > 0 && JSON.stringify(exported.items) === JSON.stringify(visible) && exported.next === null,
+  "导出：列出全部没藏的（编号和 SHA-256，从旧到新），藏了的（含拉黑的人传的）不列");
+const paged = [];
+for (let after, guard = 0; guard < 100; guard++) {
+  const page = await pool.exportIds(env, { after, limit: 1 });
+  paged.push(...page.items);
+  if (!page.next) break;
+  after = page.next;
+}
+check(JSON.stringify(paged) === JSON.stringify(visible), "导出：一页一份也能一页页接着列完");
+check((await pool.exportIds(env, { after: "乱写", limit: 1 })).items[0]?.[0] === visible[0][0], "导出：编号乱写就从头列");
+const exRows = await pool.exportRows(env, [visible[0][0], hiddenIds[0], "bad", visible[0][0]]);
+check(exRows.length === 1 && exRows[0].id === visible[0][0] && exRows[0].sha256 === visible[0][1] && typeof exRows[0].meta === "object"
+  && exRows[0].content_type && exRows[0].bytes > 0, "导出详情：藏了的、编号不对的不回，重复的只回一份，meta 解开成对象");
+const exText = JSON.stringify(await pool.exportRows(env, visible.map((v) => v[0])));
+check(!exText.includes("account_id") && !exText.includes("r2_key") && !exText.includes("nickname") && !exText.includes(aliceId)
+  && !exText.includes(bobId) && !exText.includes("hidden"), "导出详情：没有账户编号、昵称、存储位置");
+const fakeIds = Array.from({ length: pool.EXPORT_ROWS_MAX }, (_, i) => "zzzzzzzzzzzzzz" + String(i).padStart(3, "0"));
+check((await pool.exportRows(env, [...fakeIds, visible[0][0]])).length === 0 && (await pool.exportRows(env, "x")).length === 0,
+  "导出详情：一次最多 100 份（多的不看），不是列表回空的");
+const exFile = await pool.exportFile(env, visible[0][0]);
+const exBytes = new Uint8Array(await new Response(exFile.body).arrayBuffer());
+check(exFile.sha256 === visible[0][1] && exFile.bytes === exBytes.length && (await hex(exBytes)) === visible[0][1] && exFile.contentType,
+  "导出下载：文件、大小、SHA-256 对得上");
+check((await pool.exportFile(env, hiddenIds[0])) === null && (await pool.exportFile(env, "bad")) === null, "导出下载：藏了的、编号不对的回 null");
 
 // ---------- 网站登录 ----------
 const ip = { "CF-Connecting-IP": "198.51.100.7" };

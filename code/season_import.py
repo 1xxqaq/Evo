@@ -6,6 +6,7 @@
 """
 
 from datetime import datetime, timedelta
+from math import ceil
 
 import app_settings
 
@@ -38,7 +39,7 @@ def remaining(now=None):
     end = until()
     if end is None:
         return 0
-    return max(0, int((end - (now or datetime.now())).total_seconds()))
+    return max(0, ceil((end - (now or datetime.now())).total_seconds()))
 
 
 def active(now=None):

@@ -247,6 +247,52 @@
 </div>
 
 {% if share %}{{ share_dialog(share) }}{% endif %}
+
+<script>
+  // 从战绩页点"看录像"过去，看完切回战绩页（点侧边栏"战绩"、后退）时回到原来的那一页、筛选条件和滚动位置（2026-12-04）
+  (function () {
+    var inApp = document.documentElement.classList.contains("in-app");
+    var scroller = inApp ? document.body : document.scrollingElement;
+    document.querySelectorAll("a.rec-link").forEach(function (a) {
+      a.addEventListener("click", function (e) {
+        if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+        try {
+          sessionStorage.setItem("evo-matches-back", JSON.stringify({
+            url: location.pathname + location.search,
+            top: scroller.scrollTop
+          }));
+        } catch (err) {}
+      });
+    });
+    var saved = null, fromWatch = false;
+    try {
+      var prev = JSON.parse(sessionStorage.getItem("evo-scroll") || "null");
+      fromWatch = !!(prev && typeof prev[0] === "string" && prev[0].indexOf("/recordings/watch?") === 0);
+      saved = JSON.parse(sessionStorage.getItem("evo-matches-back") || "null");
+    } catch (e) {}
+    window.addEventListener("pageshow", function (e) {  // 后退时整页从缓存里拿回来：位置本来就在，记号用掉
+      if (e.persisted) try { sessionStorage.removeItem("evo-matches-back"); } catch (err) {}
+    });
+    if (!saved || typeof saved.url !== "string" || !(saved.url === "/matches" || saved.url.indexOf("/matches?") === 0)) return;
+    var here = location.pathname + location.search;
+    if (saved.pending && here === saved.url) {
+      try {
+        sessionStorage.removeItem("evo-matches-back");
+        sessionStorage.removeItem("evo-scroll");
+      } catch (e) {}
+      if (!document.querySelector(".flash")) scroller.scrollTop = Number(saved.top) || 0;
+      return;
+    }
+    try { sessionStorage.removeItem("evo-matches-back"); } catch (e) {}
+    if (!fromWatch || document.querySelector(".flash")) return;
+    if (!location.search && saved.url !== here) {
+      try { sessionStorage.setItem("evo-matches-back", JSON.stringify({ url: saved.url, top: saved.top, pending: 1 })); } catch (e) {}
+      location.replace(saved.url);
+    } else if (saved.url === here) {
+      scroller.scrollTop = Number(saved.top) || 0;
+    }
+  })();
+</script>
 {% endblock %}
 
 {% block scripts %}
