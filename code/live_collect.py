@@ -995,7 +995,8 @@ def collect(db_path=storage.DB_PATH, interval=1.0, fast=0.3, summary_timeout=10.
                               keep_all=lambda: other.keep_all, before_hand_over=summary.catch_up)
     lobby = LobbyWatcher(LobbyReader(engine, load_config("lobby.json", lang)), post, conn, log)
     seasons = SeasonWatcher(engine, conn, post, log, lang=lang)  # 录入历史赛季数据（设置页的按钮）
-    recording = match_recording.MatchRecorder(log)  # 录像（设置里打开才录，默认关；见 match_recording.py）
+    # 录像（设置里打开才录，默认关；见 match_recording.py）。mode：开局横幅读到的模式（设置里"录哪些模式"用）
+    recording = match_recording.MatchRecorder(log, mode=lambda: post.info.get("mode"))
     # 素材池（侧边栏「帮 Evo 变得更准」开着、登录了 Evo 账户才存，默认关）：对局中每分钟随机一张、击杀数变了、"击倒"那一刻，
     # 存进 pool_queue/，托盘关了游戏以后传（见 pool_capture.py）
     pool = pool_capture.PoolCapture(log, conn, rules=load_config("recording.json")["kills"], lang=lambda: detector.lang)

@@ -1,0 +1,7 @@
+# 开发、打包用的（不进安装包）：运行要的全部，再加打包工具
+# 装：python -m pip install -r requirements-dev.txt
+# 不在这里的：服务器测试只要 Node.js 24（没有 npm 依赖）；做安装程序要 Inno Setup 7（tools/evo.iss）；
+# 训练小模型用单独的 PyTorch 环境 .venv-train（tools/train_digits.py 开头写了怎么装）
+-r requirements.txt
+
+pyinstaller==6.22.3               # 打包（tools/build.py、tools/evo.spec）

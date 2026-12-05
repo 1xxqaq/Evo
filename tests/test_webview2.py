@@ -21,6 +21,7 @@ import tempfile
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
+from urllib.request import ProxyHandler, build_opener
 
 import pythonnet
 
@@ -160,6 +161,40 @@ def tray_checks():
     }
 
 
+def panel_port_checks():
+    from werkzeug.serving import BaseWSGIServer
+
+    original_bind = BaseWSGIServer.server_bind
+
+    def bind(server):
+        if server.server_address[1] == 5000:
+            raise PermissionError(13, "测试：端口被 Windows 保留", None, 10013)
+        original_bind(server)
+
+    logs = []
+    panel = evo_app.PanelServer(logs.append)
+    try:
+        with mock.patch.object(evo_app, "port_free", return_value=True), \
+             mock.patch.object(BaseWSGIServer, "server_bind", bind):
+            with mock.patch.object(evo_app, "PANEL_PORTS", (5000,)):
+                unavailable = panel.open(window=False)
+            # 端口 0 由系统挑空闲端口，避免测试依赖本机的端口分配。
+            with mock.patch.object(evo_app, "PANEL_PORTS", (5000, 0)):
+                url = panel.open(window=False)
+                reopened = panel.open(window=False)
+        opener = build_opener(ProxyHandler({}))
+        with opener.open(url + "static/style.css", timeout=5) as response:
+            status = response.status
+    finally:
+        panel.close()
+
+    return {
+        "端口都无法绑定时返回失败，并在日志里写出 WinError 10013":
+        unavailable is None and any("10013" in line for line in logs),
+        "跳过被 Windows 保留的端口，同次运行可以重开并访问面板": status == 200 and url == reopened,
+    }
+
+
 def renderer_checks():
     from webview.platforms import winforms
 
@@ -251,8 +286,8 @@ def unblock_checks():
 def main():
     print("WebView2 检查：没有时问要不要装，不装就用浏览器，不用 IE 内核")
     checks = {}
-    for part in (detect_checks, install_checks, window_process_checks, tray_checks, renderer_checks, mime_checks,
-                 unblock_checks):
+    for part in (detect_checks, install_checks, window_process_checks, tray_checks, panel_port_checks,
+                 renderer_checks, mime_checks, unblock_checks):
         checks.update(part())
     return report(checks)
 

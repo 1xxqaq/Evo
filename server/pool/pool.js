@@ -3,7 +3,7 @@
 //
 // 用户定的：Evo 自动贡献为主、网站上传为辅，两边进同一个池子（同一个上传接口、同一套信息）；必须登录 Evo 账户才能贡献；
 // 不打码（截图里别的玩家的名字也拿来训练读名字），所以素材只给本人和开发者看，公开的只有张数；不设保留期、不自动清理；
-// 征集清单只显示"已有累计几份"、不设上限；贡献榜按份数排，玩家自己选显示昵称还是匿名（默认匿名），后台能删、能拉黑、能藏昵称；
+// 征集清单只显示"已有累计几份"、不设上限（2026-12-05 起 Evo 自动传的一格满 ENOUGH 份就不收了，见 ENOUGH）；贡献榜按份数排，玩家自己选显示昵称还是匿名（默认匿名），后台能删、能拉黑、能藏昵称；
 // 贡献榜只算网站上手动传的（2026-12-02 用户定的：Evo 自动传的全都不算，不然榜成了比谁玩得多；征集清单、我的份数照样都算）；
 // 每份都能溯源（用户定的）：哪个账户、什么时候传的、从哪传的、Evo 版本，Evo 传的还有截图是什么时候截的、属于哪一局；
 // 注销 Evo 账户时贡献的素材一起删（账户服务器经 service binding 调 worker.js 的 AccountHooks.deleteAccount）。
@@ -27,7 +27,8 @@
 //   算，见 eventOf）、width、height，
 //   captured_at 截图的时刻（毫秒）、match 这一局的编号（Evo 每局随便起的 16 位十六进制，同一局的串得起来），别的照原样存进 meta）。
 //   同一个账户传同一个文件回 {ok, id, duplicate: true}，不算两次。一个账户一分钟最多 30 份（UPLOAD_LIMITER，回 429 too_many），
-//   超了配额（QUOTA_TOTAL、QUOTA_DAY 等，见 overQuota）回 429 {error: "quota", which, max}
+//   超了配额（QUOTA_TOTAL、QUOTA_DAY 等，见 overQuota）回 429 {error: "quota", which, max}；
+//   Evo 自动传的、所在的格子已经满了 ENOUGH 份，回 400 {error: "enough"}（见 ENOUGH）
 // - GET  /v1/my/items?before=编号：我传的，新的在前，一次 PAGE_SIZE 份；GET /v1/my/items/编号/file：下载我传的一份；DELETE /v1/my/items/编号：删掉
 // - POST /v1/web/code {email, turnstile?}、POST /v1/web/login {email, code}、POST /v1/web/logout：网站登录（转给账户服务器）
 // 网站用 Cookie 登录时，会改东西的请求（POST、DELETE）要带 X-Pool: 1 头（别的网站的网页发不出带这个头的请求，防跨站伪造）。
@@ -81,7 +82,13 @@ export const EVENTS = ["summary", "xp", "lobby", "match_start", "hud_top", "knoc
 // 网站上分开显示的画面比例（2026-12-02 用户定的：4:3 分拉伸和带黑边；21:9、32:9 不算主流），别的算"其他"
 // （other；网站上让玩家填游戏的长和宽，存在 meta 里；Evo 传的 21:9 照原样存，网站上算进"其他"）
 export const ASPECTS = ["16:9", "16:10", "4:3-stretch", "4:3-bars"];
-export const LEVELS = [5, 30, 200];  // 少于 5 份急缺、少于 30 还要、少于 200 有一些、再多够多了（照样收）
+export const LEVELS = [5, 30, 200];  // 少于 5 份急缺、少于 30 还要、少于 200 有一些、再多够多了（网站上传的照样收）
+// 收够了就不收 Evo 自动传的（2026-12-05 用户定的：0.8.1 发布以后一天收七万份、三十几 GB，九成落在同几格的击杀、对局中、总结页截图）：
+// 一格（类型 × 比例 × 语言 × 事件，和覆盖表、网站上的格子一样）没藏的满 ENOUGH 份以后，Evo 自动传来的回 400 enough
+// （Evo 0.8.x 当成"这一份不收"：跳过、以后不再传这一份，接着传下一份）。照收：网站上手动传的、玩家在战绩页改过的局（reason corrected，
+// Evo 认错了）、待确认的局（pending）。已经收下的不删；藏、删、注销让一格降到 ENOUGH 以下，就又收了
+export const ENOUGH = 500;
+const ALWAYS_REASONS = ["corrected", "pending"];
 const FROM_REASON = { knock: "knock", assist_knock: "assist_knock", kill_change: "kill" };
 
 // 画面比例统一成网站上的写法：ASPECTS 里的、other 照收；只写了 4:3 的（老版本、别的写法）按有没有黑边分拉伸 / 带黑边；
@@ -404,6 +411,21 @@ async function overQuota(env, accountId, length, now) {
   return null;
 }
 
+// 这一份所在的格子收够了没有（只管 Evo 自动传的，见 ENOUGH）
+async function enough(env, who, kind, meta) {
+  if (who.source !== "evo" || ALWAYS_REASONS.includes(meta.reason)) return false;
+  const row = await env.DB.prepare("SELECT n FROM coverage WHERE kind = ? AND aspect = ? AND lang = ? AND event = ?")
+    .bind(kind, meta.aspect, meta.lang, meta.event).first();
+  return (row?.n ?? 0) >= ENOUGH;
+}
+
+// 把请求体读完扔掉（不存）
+async function drain(body) {
+  try {
+    await body.pipeTo(new WritableStream());
+  } catch { /* 玩家那边断了也没关系 */ }
+}
+
 async function upload(env, request, who) {
   const now = Date.now();
   if (await recentlyGone(env, who.id, now)) return fail("signed_out", 401);
@@ -430,6 +452,12 @@ async function upload(env, request, who) {
   if (dup) {
     await request.body.cancel().catch(() => {});
     return reply({ ok: true, id: dup.id, duplicate: true });
+  }
+  // 收够了的格子回 400 enough。先把文件读完再回：没读完就回，Evo 可能还没发完、连接被断，当成"连不上"，
+  // 过一会儿又传这一份、一直卡在它上面；读完了回 400，Evo 0.8.x 跳过这一份、以后不再传
+  if (await enough(env, who, spec.kind, meta)) {
+    await drain(request.body);
+    return fail("enough", 400);
   }
   // 超配额回 429：Evo 0.8.x 收到 429 是"这一轮先停、过一会儿再传"；400、413、415 是"这一份不收、以后不再传"，不能用那几个
   const over = await overQuota(env, who.id, length, now);
@@ -684,6 +712,45 @@ export async function itemFile(env, id) {
   if (!item) return null;
   const obj = await env.FILES.get(item.r2_key);
   return obj ? { contentType: item.content_type, body: obj.body } : null;
+}
+
+// ---------- 导出：批量下载去训练（2026-12-04 用户定的，经后台 server/team 的下载钥匙调） ----------
+// 同步脚本 tools/pool_sync.py 每次先列全部编号（exportIds），本机没有的再要详情（exportRows）、下载文件（exportFile）；
+// 服务器上没有了的（删了、藏了、拉黑、注销）本机也删。只给没藏的；不给账户编号、昵称、存储位置（训练用不上，少给）
+export const EXPORT_IDS_MAX = 5000;
+export const EXPORT_ROWS_MAX = 100;
+const EXPORT_COLUMNS = "id, kind, source, content_type, bytes, sha256, screen, aspect, lang, reason, event, width, height, "
+  + "evo_version, meta, created_at, captured_at, match_key";
+
+// 没藏的素材按编号从小到大（上传的先后）一页页列：{items: [[编号, SHA-256], ...], next: 下一页从哪个编号之后接着列，没有了是 null}
+export async function exportIds(env, { after, limit } = {}) {
+  const n = Number.isInteger(limit) ? Math.min(Math.max(limit, 1), EXPORT_IDS_MAX) : EXPORT_IDS_MAX;
+  const from = typeof after === "string" && ID.test(after) ? after : "";
+  const rows = (await env.DB.prepare("SELECT id, sha256 FROM items WHERE hidden = 0 AND id > ? ORDER BY id LIMIT ?")
+    .bind(from, n).all()).results;
+  return { items: rows.map((r) => [r.id, r.sha256]), next: rows.length === n ? rows.at(-1).id : null };
+}
+
+// 一次最多 100 份的详情（编号不对的、藏了的、删了的不回）；meta 解开成对象（里面有这一局的答案）
+export async function exportRows(env, ids) {
+  const want = [...new Set(Array.isArray(ids) ? ids.filter((id) => typeof id === "string" && ID.test(id)) : [])].slice(0, EXPORT_ROWS_MAX);
+  if (!want.length) return [];
+  const rows = (await env.DB.prepare(`SELECT ${EXPORT_COLUMNS} FROM items WHERE hidden = 0 AND id IN (${want.map(() => "?").join(",")}) ORDER BY id`)
+    .bind(...want).all()).results;
+  return rows.map((r) => {
+    let meta = {};
+    try { meta = JSON.parse(r.meta); } catch { /* 坏了就当空的 */ }
+    return { ...r, meta };
+  });
+}
+
+// 下载一份（藏了的、删了的回 null）
+export async function exportFile(env, id) {
+  if (typeof id !== "string" || !ID.test(id)) return null;
+  const item = await env.DB.prepare("SELECT r2_key, content_type, bytes, sha256 FROM items WHERE id = ? AND hidden = 0").bind(id).first();
+  if (!item) return null;
+  const obj = await env.FILES.get(item.r2_key);
+  return obj ? { contentType: item.content_type, bytes: item.bytes, sha256: item.sha256, body: obj.body } : null;
 }
 
 export async function saveCampaign(env, c) {

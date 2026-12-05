@@ -276,6 +276,19 @@ def query_matches(conn, mode=None, only_review=False, legend=None, limit=20, off
     return rows, total
 
 
+def match_index(conn, match_id, mode=None, only_review=False, legend=None, names=None, between=None):
+    """这一局在同条件列表（按 ended_at DESC, match_id DESC 排）里排第几（从 0 起）；不在结果里返回 None。"""
+    where, params = _where(mode, only_review, legend, names, between)
+    row = conn.execute(
+        f"SELECT pos FROM ("
+        f"  SELECT match_id, ROW_NUMBER() OVER (ORDER BY ended_at DESC, match_id DESC) - 1 AS pos"
+        f"  FROM matches{where}"
+        f") WHERE match_id = ?",
+        [*params, match_id],
+    ).fetchone()
+    return row[0] if row else None
+
+
 def all_matches(conn, names=None):
     """所有对局（names：只要这几个玩家名的），按时间从早到晚（总览页算统计、画走势图用）。"""
     where, params = _where(names=names)
