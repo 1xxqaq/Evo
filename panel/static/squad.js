@@ -780,7 +780,7 @@
     if (!show) return;
     var seat = seatFrom(form);
     var acct = CFG.accounts.filter(function (a) { return a.id === seat.account; })[0] || CFG.accounts[0];
-    box.appendChild(el("p", "sq-help", "别人看到的你（还会加上号位、身份、评分、鸽子率）："));
+    box.appendChild(el("p", "sq-help", "别人看到的你（还会加上位置、身份、评分、鸽子率）："));
     var card = acct ? acct.card : null;
     box.appendChild(seatNode({ name: (st.data && st.data.me && st.data.me.name) || null, anon: false, you: true, card: card }, { tag: "div", noCardText: true }));
     if (!card || !card.games) box.appendChild(el("p", "sq-help", "本赛季还没有 Evo 记录的排位局：卡片上只有段位（读到过的话）。"));
