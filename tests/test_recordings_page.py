@@ -541,10 +541,10 @@ def mic_device_checks(client, token):
         shown = row()
         names = re.findall(r'<option value="[^"]*"[^>]*>([^<]*)</option>', shown)
         desc = re.sub(r"<[^>]+>", "", " ".join(re.findall(r'<div class="setting-desc[^"]*"[^>]*>.*?</div>', shown, re.S))).strip()
-        out[f"录麦克风关着也显示'麦克风设备'（在开关和音量中间），默认 Windows 默认、写着现在的默认通信设备，"
+        out[f"录麦克风关着也显示'设备'（在开关和音量中间），默认 Windows 默认、写着现在的默认通信设备，"
             f"列出麦克风（{names}），没有说明（{desc or '空'}）"] = (
             app_settings.get("recording_mic") is False and bool(shown) and 'data-autosave' in shown
-            and '<label class="setting-name" for="rec-mic-device">麦克风设备</label>' in shown
+            and '<label class="setting-name" for="rec-mic-device">设备</label>' in shown
             and names == ["Windows 默认（现在是：NGENUITY - Microphone）", "麦克风 (HyperX Cloud III)", "NGENUITY - Microphone"]
             and '<option value="" selected>' in shown and desc == "")
         saved = client.post("/settings/recording/mic-device", data={"device": "{mic-headset}", "token": token}, headers=fetch)
@@ -877,9 +877,11 @@ def settings_checks(client, token, base):
             and 'id="rec-mic-volume" name="volume" min="0" max="200"' in box and 'value="100"' in box
             and 'id="rec-mic-test"' in box)
         mic_group = re.findall(r'<div class="rec-group" id="rec-mic"([^>]*)>\s*<h3 class="rec-subhead" id="(\w[\w-]*)">([^<]*)</h3>', box)
-        out[f"麦克风那一组上面有小标题'麦克风'（2026-12-05 用户要的），整组是一个 group、用小标题当名字（{mic_group}）"] = (
+        out[f"麦克风那一组上面有小标题'麦克风'（2026-12-05 用户要的），整组是一个 group、用小标题当名字（{mic_group}）；"
+            f"下面几行改短成'录制 / 音量'（设备那一行在后面查）"] = (
             len(mic_group) == 1 and mic_group[0][2] == "麦克风"
-            and f'role="group" aria-labelledby="{mic_group[0][1]}"' in mic_group[0][0])
+            and f'role="group" aria-labelledby="{mic_group[0][1]}"' in mic_group[0][0]
+            and 'id="rec-mic-name">录制</div>' in box and '<label class="setting-name" for="rec-mic-volume">音量</label>' in box)
         # 录哪个播放设备（2026-12-02 用户要的）：假装这台电脑上有三个（NGENUITY 把游戏、语音分开，最后混好的是耳机本身）
         devices = [{"id": "{dev-spatial}", "name": "NGENUITY - 8 Channel Spatial", "default": True},
                    {"id": "{dev-chat}", "name": "NGENUITY - Chat", "default": False},

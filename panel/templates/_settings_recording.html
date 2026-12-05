@@ -286,7 +286,7 @@
     <h3 class="rec-subhead" id="rec-mic-title">麦克风</h3>
     <div class="setting">
       <div class="setting-text">
-        <div class="setting-name" id="rec-mic-name">录麦克风</div>
+        <div class="setting-name" id="rec-mic-name">录制</div>{# 这三行原来叫"录麦克风 / 麦克风设备 / 麦克风音量"，有了小标题以后用户改短的（2026-12-05） #}
       </div>
       <form method="post" action="{{ url_for('recordings.save_mic') }}">
         <input type="hidden" name="token" value="{{ token }}">
@@ -303,7 +303,7 @@
     <form method="post" action="{{ url_for('recordings.save_mic_device') }}" class="setting" id="rec-mic-device-row" data-autosave>
       <input type="hidden" name="token" value="{{ token }}">
       <div class="setting-text">
-        <label class="setting-name" for="rec-mic-device">麦克风设备</label>
+        <label class="setting-name" for="rec-mic-device">设备</label>
         <div class="setting-desc autosave-status" id="rec-mic-device-status" data-autosave-status role="status" aria-live="polite"></div>
       </div>
       <select id="rec-mic-device" name="device">
@@ -317,7 +317,7 @@
           data-audio="{{ url_for('recordings.mic_test_audio') }}" data-seconds="{{ rec.mic_test_seconds }}">
       <input type="hidden" name="token" value="{{ token }}">
       <div class="setting-text">
-        <label class="setting-name" for="rec-mic-volume">麦克风音量</label>
+        <label class="setting-name" for="rec-mic-volume">音量</label>
         <div class="setting-desc" id="rec-mic-status" aria-live="polite"></div>
         <div class="rec-meter" aria-hidden="true"><span id="rec-mic-level"></span></div>
       </div>
