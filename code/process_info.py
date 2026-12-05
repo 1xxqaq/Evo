@@ -45,21 +45,6 @@ _kernel32.SetPriorityClass.argtypes = [wintypes.HANDLE, wintypes.DWORD]
 _kernel32.SetProcessInformation.argtypes = [wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD]
 _kernel32.SetProcessInformation.restype = wintypes.BOOL
 _psapi.GetProcessMemoryInfo.argtypes = [wintypes.HANDLE, ctypes.POINTER(PROCESS_MEMORY_COUNTERS), wintypes.DWORD]
-# alive() 的 OpenProcess 单独用一份 use_last_error=True 的 WinDLL：
-# ctypes 会在调用后立刻把 Windows 的 last error 存到自己的槽里（ctypes.get_last_error() 读），
-# 不会被中间的 Python 调用覆盖。直接调 kernel32.GetLastError() 可能读到已经被改过的旧值。
-_process_kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
-_process_kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
-_process_kernel32.OpenProcess.restype = wintypes.HANDLE
-_process_kernel32.WaitForSingleObject.argtypes = [wintypes.HANDLE, wintypes.DWORD]
-_process_kernel32.WaitForSingleObject.restype = wintypes.DWORD
-_process_kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
-_process_kernel32.CloseHandle.restype = wintypes.BOOL
-PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
-SYNCHRONIZE = 0x00100000
-WAIT_OBJECT_0 = 0
-WAIT_TIMEOUT = 258
-ERROR_INVALID_PARAMETER = 87
 
 
 def memory_mb():
@@ -130,24 +115,6 @@ def snapshot():
         if not info.NextEntryOffset:
             return procs
         offset += info.NextEntryOffset
-
-
-def alive(pid):
-    """只要知道这一个进程号还在不在（不用拉全量快照）。只读查询，不打开游戏内存。
-
-    OpenProcess 打不开时不能一律当成"已退出"：别人的进程（例如别的账号、权限更高的）会返回
-    ACCESS_DENIED，那样进程其实还活着；只有 INVALID_PARAMETER 才是这个 pid 不存在了。
-    判活用 WaitForSingleObject(h, 0) == WAIT_TIMEOUT（进程还在跑），
-    不用退出码 == 259：进程正常退出码恰好是 259 时会误判成还活着。
-    """
-    rights = PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE
-    handle = _process_kernel32.OpenProcess(rights, False, int(pid))
-    if not handle:
-        return ctypes.get_last_error() != ERROR_INVALID_PARAMETER
-    try:
-        return _process_kernel32.WaitForSingleObject(handle, 0) == WAIT_TIMEOUT
-    finally:
-        _process_kernel32.CloseHandle(handle)
 
 
 def descendants(procs, root):

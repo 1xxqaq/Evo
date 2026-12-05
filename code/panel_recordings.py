@@ -54,7 +54,6 @@ from flask import (Blueprint, abort, current_app, flash, g, jsonify, redirect, r
 import app_settings
 import data_move
 import highlights
-import manual_recording
 import modes
 import obs_control
 import obs_engine
@@ -114,7 +113,6 @@ AUDIO_SOURCE_NAMES = {
 # 电脑上所有的声音录哪个播放设备（2026-12-02 用户要的）：下面那句是用户改定的说法
 DEVICE_HINT = "建议选择和你的游戏、语音软件一样的输出设备"
 PLAYBACK_DEVICES = None  # 测试用：换掉列播放设备（默认 obs_engine.playback_devices）
-MANUAL_RECORDER = None  # 测试用：换掉手动录制控制器（默认 manual_recording.controller）
 AUDIO_APPS = None  # 测试用：换掉列正在发声的应用（默认 obs_engine.audio_apps）
 MIC_TEST_SECONDS = 5  # 测试麦克风录几秒（2026-11-21 用户要的，像 Zoom 那样：录一段、按滑块的音量放给自己听）
 MIC_TEST_DIR = Path(tempfile.gettempdir())  # 测试录音只放临时文件夹：每次一个新文件（上一段可能还被播放占着，Windows 删不掉），
@@ -204,9 +202,7 @@ def load(video):
     marks = group_marks(events, duration)
     outages = [{"left": a / duration * 100, "width": max(0.4, (b - a) / duration * 100), "seconds": b - a}
                for a, b in meta.get("outages", []) if duration and b > a]
-    match_meta = meta.get("match") or {}
-    legend = match_meta.get("legend")
-    manual = bool(match_meta.get("manual"))
+    legend = (meta.get("match") or {}).get("legend")
     # 高光片段：开始时刻、"哪一局"都按整局算（和战绩对上、和整局归成一组）
     hl = meta["highlight"] if highlights.is_clip(meta) else None
     span = (hl.get("of_duration") if hl else None) or duration
@@ -224,8 +220,7 @@ def load(video):
         "end": started + timedelta(seconds=(meta.get("first_frame") or 0) + span),
         "when": when_text(started), "duration": duration, "clock": clock(duration),
         "size": video.stat().st_size, "size_text": size_text(video.stat().st_size),
-        "legend": legend, "title": legend or ("手动录像" if manual else "录像"), "manual": manual,
-        "unfinished": "_未完成" in video.stem,
+        "legend": legend, "title": legend or "录像", "unfinished": "_未完成" in video.stem,
         "events": events, "marks": marks, "outages": outages, "match": None,
         "clip": clip, "group": group,
     }
@@ -374,51 +369,14 @@ def _decorate(r):
     return r
 
 
-def _manual():
-    return MANUAL_RECORDER or manual_recording.controller
-
-
 @bp.route("/recordings")
 def page():
     items = attach_matches(entries())
     cards = [_decorate(r) for r in groups(items)]
     total = sum(r["size"] for r in items)
     limit = float(app_settings.get("recording_limit_gb", DEFAULT_LIMIT_GB))
-    ctrl = _manual()
-    refresh = getattr(ctrl, "refresh_ready", None)
-    if refresh:
-        refresh(force=True)  # 打开录像页时主动探一次（一次性）：组件后来装上了也能马上用；轮询和托盘只读缓存
     return render_template("recordings.html", items=cards, total=size_text(total), limit=f"{limit:g} GB",
-                           enabled=bool(app_settings.get("recording_enabled")),
-                           manual=ctrl.status())
-
-
-@bp.get("/recordings/manual/status")
-def manual_status():
-    """手动录制状态（JSON，录像页轮询用）。"""
-    return jsonify(_manual().status())
-
-
-@bp.post("/recordings/manual/start")
-def manual_start():
-    """开始手动录制（2026-12-04）。"""
-    ok, err = _manual().start()
-    status = _manual().status()
-    if request.headers.get("X-Evo-Fetch") == "1":
-        return jsonify({"ok": ok, "error": err, **status}), (200 if ok else 400)
-    flash(err or "正在启动手动录制…", "ok" if ok else "error")
-    return redirect(url_for("recordings.page"))
-
-
-@bp.post("/recordings/manual/stop")
-def manual_stop():
-    """停止手动录制并在后台保存 MP4（2026-12-04）。"""
-    ok, err = _manual().stop()
-    status = _manual().status()
-    if request.headers.get("X-Evo-Fetch") == "1":
-        return jsonify({"ok": ok, "error": err, **status}), (200 if ok else 400)
-    flash(err or "正在保存手动录像…", "ok" if ok else "error")
-    return redirect(url_for("recordings.page"))
+                           enabled=bool(app_settings.get("recording_enabled")))
 
 
 def _full_path(item):

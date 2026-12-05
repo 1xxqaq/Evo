@@ -51,7 +51,6 @@ import numpy as np
 import app_settings
 import game_detect
 import highlights
-import manual_recording
 import modes
 import obs_control
 import obs_engine
@@ -318,14 +317,7 @@ class MatchRecorder:
             rec, self.rec = self.rec, None
             self.kp_snips, self.kp_last = [], {}
             self.legend_name, self.stop_at = None, None
-
-            def drop():  # 和靶场那段一样：abort 完要清掉"自动录制中"的登记，不然手动录制一直被拦住
-                try:
-                    rec.abort()
-                finally:
-                    manual_recording.clear_active("auto", self.data_dir)
-
-            self._background(drop, "录像删掉没勾的模式")
+            self._background(rec.abort, "录像删掉没勾的模式")
         return False
 
     def _warm_up(self, screen, tick):
@@ -384,24 +376,15 @@ class MatchRecorder:
                 if ready == "launched":
                     self.log("录像：OBS 刚打开，这一局来不及录，下一局开始用 OBS 录")
                 return
-        if not manual_recording.claim("auto", self.data_dir):  # 有别的录制在跑（手动抢先开了）：这一局不录
-            self.log("录像：正在手动录制中，这一局不重复自动开录")
-            return
-        # 占位以后无论哪一步没开成（工厂、rec.start 抛别的异常），都要放开，不能把手动录制一直锁在外面
+            rec = self.obs_factory(ffmpeg, options_from(settings), out_dir, log=self.log, rules=self.rules, settings=settings)
+        else:  # 录制策略"Evo"：内置 OBS 录
+            rec = self.factory(ffmpeg, options_from(settings), out_dir, log=self.log, rules=self.rules)
+        cutoff = time.time()  # 这以后还在写的是这一局：收拾上次没录完的时候不动它
         try:
-            if obs_control.strategy(settings) == "obs":
-                rec = self.obs_factory(ffmpeg, options_from(settings), out_dir, log=self.log, rules=self.rules, settings=settings)
-            else:  # 录制策略"Evo"：内置 OBS 录
-                rec = self.factory(ffmpeg, options_from(settings), out_dir, log=self.log, rules=self.rules)
-            cutoff = time.time()  # 这以后还在写的是这一局：收拾上次没录完的时候不动它
             rec.start(self.find_pid())
         except recorder.RecordingUnavailable as e:
-            manual_recording.clear_active("auto", self.data_dir)
             self._say_once(f"录像：录不了（{e}）")
             return
-        except BaseException:
-            manual_recording.clear_active("auto", self.data_dir)
-            raise
         self.rec, self.state, self.top, self.stop_at = rec, in_match.state, None, None
         self.genuine = bool(in_match.saw_start)  # 从开局画面开录的（看到自己的界面才开录的，要等开局画面、结算画面）
         self.knock_seen, self.knock_x, self.knock_event = None, None, None
@@ -622,14 +605,7 @@ class MatchRecorder:
         if not self.genuine:  # 没看到开局画面、也没看到结算画面：多半是靶场，不留（不拼 MP4，在后台停下、删掉）
             self.kp_snips, self.kp_last = [], {}
             self.log("录像：这一段没看到开局画面、也没看到结算画面（多半是靶场），不留")
-
-            def drop():
-                try:
-                    rec.abort()
-                finally:
-                    manual_recording.clear_active("auto", self.data_dir)
-
-            self._background(drop, "录像删掉靶场")
+            self._background(rec.abort, "录像删掉靶场")
             return
         job = {"snips": self.kp_snips, "next": 0, "values": [], "path": None, "finished": threading.Event(),
                "keep_only": self.keep_only, "keep_rules": self.keep_rules, "ffmpeg": getattr(rec, "ffmpeg", None),
@@ -648,7 +624,6 @@ class MatchRecorder:
                         highlights.prune_unmatched(path, job["keep_rules"], log=self.log)
                     recorder.enforce_limit(job["out_dir"], job["limit"], log=self.log)
             finally:
-                manual_recording.clear_active("auto", self.data_dir)
                 job["finished"].set()
 
         self._background(work, "录像拼 MP4")

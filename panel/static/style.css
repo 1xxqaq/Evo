@@ -2094,15 +2094,6 @@ button.watch-mate:focus-visible { outline: 2px solid var(--p3-bg); outline-offse
 .rec-no-events { margin: 16px 0 0; }
 /* 高光片段（2026-11-21，highlights.py）：列表上"高光 N 段"、只剩高光的标"只有高光"；播放页下面一排片段，正在放的那段描一圈 */
 .rec-tag-clips { background: var(--info-bg); border-color: color-mix(in srgb, var(--info-text) 30%, transparent); color: var(--info-text); }
-.rec-tag-manual { background: color-mix(in srgb, var(--accent) 16%, var(--card)); border-color: color-mix(in srgb, var(--accent) 40%, transparent); color: var(--bad); }
-.rec-manual-btn { display: inline-flex; align-items: center; gap: 7px; }
-.rec-manual-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); flex: none; }
-.rec-manual-btn.is-recording { border-color: var(--accent); color: var(--bad); background: color-mix(in srgb, var(--accent) 12%, var(--card)); }
-.rec-manual-btn.is-recording .rec-manual-dot { animation: cloud-pulse 1.2s ease-in-out infinite; }
-.rec-manual-note { margin: 0 0 12px; font-size: 13px; color: var(--muted); }
-.rec-manual-note.is-error { color: var(--bad); }
-.rec-manual-note[hidden] { display: none; }
-.rec-manual-hint { font-size: 12px; color: var(--muted); white-space: nowrap; }
 .rec-clip-count { color: var(--info-text); }
 .rec-watch-clip { font-weight: 500; }
 .rec-clips { margin-top: 20px; padding-top: 16px; border-top: 1px solid var(--row-border); }

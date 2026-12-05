@@ -665,28 +665,6 @@ def mode_filter_checks(tmp):
         len(FakeRecording.made) == 1 and FakeRecording.made[0].finished is not None)
     m.close()
 
-    # 没开成录像的几条路（模式不符、OBS 没在跑、开录抛异常）都要放开自动录制的占位，
-    # 不然 recording_active.json 一直写着记录进程的 pid，手动录制会被一直拦住
-    import manual_recording
-    data_dir = tmp / "mode-claim"
-    data_dir.mkdir(parents=True, exist_ok=True)
-    settings["recording_modes"] = ["ranked"]
-
-    def no_claim_left(fail=None, **kw):
-        manual_recording.clear_active("auto", data_dir)
-        FakeRecording.made, FakeRecording.fail = [], fail
-        mr = match_recording.MatchRecorder(logs.append, settings=lambda: dict({**settings, **kw}), data_dir=data_dir,
-                                           factory=FakeRecording, clock=lambda: clock[0], find_pid=lambda: 4321,
-                                           engine=QUIET_ENGINE, mode=lambda: "pubs")
-        im = FakeInMatch()
-        im.started, im.active, im.state = 30, True, "存活"
-        step(mr, None, im)
-        return not manual_recording.busy_by("auto", data_dir)
-
-    skipped = no_claim_left(recording_modes=["ranked"])  # 横幅读到匹配、没勾：模式检查就 return
-    failed = no_claim_left(fail="boom", recording_modes=["ranked", "pubs"])  # rec.start 抛 RecordingUnavailable
-    FakeRecording.fail = None
-    out["没开成录像时放开自动录制的占位：模式不符、开录失败"] = skipped and failed
     return out
 
 
@@ -1217,147 +1195,16 @@ time.sleep(60)
 """
 
 
-def alive_denied_checks():
-    """打不开别人的进程（ACCESS_DENIED）要当作还活着；只有 INVALID_PARAMETER 才算已退出。
-    判活看 WaitForSingleObject 是否超时，不看退出码（进程正常退出码 259 会被旧写法误判成活着）。"""
-    import ctypes
-    from unittest.mock import patch
-    k = process_info._process_kernel32
-
-    def open_fail(code):
-        def fake(*args):
-            ctypes.set_last_error(code)
-            return None
-        return fake
-
-    with patch.object(k, "OpenProcess", side_effect=open_fail(5)):  # ERROR_ACCESS_DENIED
-        denied = process_info.alive(4242)
-    with patch.object(k, "OpenProcess", side_effect=open_fail(87)):  # ERROR_INVALID_PARAMETER
-        gone = process_info.alive(4242)
-    with patch.object(k, "OpenProcess", return_value=1),          patch.object(k, "WaitForSingleObject", return_value=258),          patch.object(k, "CloseHandle", return_value=True):  # WAIT_TIMEOUT = 还活着
-        still = process_info.alive(4242)
-    with patch.object(k, "OpenProcess", return_value=1),          patch.object(k, "WaitForSingleObject", return_value=0),          patch.object(k, "CloseHandle", return_value=True):  # WAIT_OBJECT_0 = 已退出
-        exited = process_info.alive(4242)
-    # 错误码必须是这次 OpenProcess 留下的，不能被上一次调用的旧值带偏
-    ctypes.set_last_error(5)
-    with patch.object(k, "OpenProcess", side_effect=open_fail(87)):
-        fresh = not process_info.alive(4242)
-    return {
-        "判活：打不开别人的进程算活着、只有无效 pid 算退出；用等待状态而不是退出码": (
-            denied and not gone and still and not exited),
-        "判活：错误码取自本次 OpenProcess 的 ctypes 私有槽，不读上一次留下的旧值": fresh,
-    }
-
-
-
 def job_checks(ffmpeg):
     child = subprocess.Popen([sys.executable, "-c", JOB_CHILD, str(Path(recorder.__file__).parent), ffmpeg],
                              stdout=subprocess.PIPE, text=True)
     pid, ok = child.stdout.readline().split()
-    alive_before = int(pid) in process_info.snapshot() and process_info.alive(int(pid))
+    alive_before = int(pid) in process_info.snapshot()
     child.kill()
     child.wait()
     time.sleep(1.5)
     return {"作业对象：开 ffmpeg 的程序被强行结束，ffmpeg 也跟着退": ok == "True" and alive_before
-            and int(pid) not in process_info.snapshot(),
-            "查询单个进程号还活着没：自己的进程 True、不存在的进程号 False": (
-                process_info.alive(os.getpid()) and not process_info.alive(99999999)),
-            **alive_denied_checks()}
-
-
-def manual_recording_checks(tmp):
-    """手动录制开关（2026-12-04）：独立启停、保存标记 manual、跨进程互斥（手动录制中自动录制跳过、自动录制中手动录制被拦）、
-    僵尸锁文件自动清理、退出前 shutdown 收尾保存。"""
-    import os
-    import manual_recording
-    import match_recording
-    out, logs = {}, []
-    data_dir = tmp / "manual-data"
-    out_dir = tmp / "manual-out"
-    saved_file = out_dir / "2026-12" / "2026-12-04_180000_手动.mp4"
-
-    class FakeManualRec:
-        made = []
-
-        def __init__(self, ffmpeg, options, out_dir, log=print, rules=None, **kw):
-            self.ffmpeg, self.options, self.out_dir, self.log = ffmpeg, options, Path(out_dir), log
-            self.started_pid = None
-            self.finished_info = None
-            self.lost = False
-            FakeManualRec.made.append(self)
-
-        def start(self, pid=None):
-            self.started_pid = pid
-
-        def poll(self):
-            pass
-
-        def finish(self, info=None):
-            self.finished_info = info
-            saved_file.parent.mkdir(parents=True, exist_ok=True)
-            saved_file.write_bytes(b"mp4")
-            recorder.write_sidecar(saved_file, {"version": 1, "video": saved_file.name, "match": info or {}, "events": []})
-            return saved_file
-
-    settings = {"recording_enabled": False, "recording_dir": str(out_dir)}
-    changes = []
-    ctrl = manual_recording.ManualRecorder(
-        settings=lambda: dict(settings), data_dir=data_dir, factory=FakeManualRec,
-        find_pid=lambda: 1234, find_ffmpeg=lambda *a, **k: "ffmpeg.exe",
-        find_obs_dir=lambda: Path("C:/fake/obs"), logger=logs.append)
-    ctrl.set_on_change(lambda: changes.append(ctrl.status()["state"]))
-
-    ok_start, err_start = ctrl.start()
-    for _ in range(50):
-        if ctrl.status()["state"] == "recording":
-            break
-        time.sleep(0.02)
-    st_rec = ctrl.status()
-    busy_manual = manual_recording.busy_by("manual", data_dir)
-
-    # 手动录制期间：MatchRecorder 看到开局画面也不重复自动开录
-    FakeRecording.made, FakeRecording.fail = [], None
-    auto_logs = []
-    mr = match_recording.MatchRecorder(auto_logs.append,
-                                       settings=lambda: {"recording_enabled": True, "recording_start": "select",
-                                                         "recording_dir": str(out_dir)},
-                                       data_dir=data_dir, factory=FakeRecording, clock=lambda: 1.0,
-                                       find_pid=lambda: 1234, engine=QUIET_ENGINE)
-    im = FakeInMatch()
-    im.saw_start = True
-    mr.update("match_start", im)
-    auto_skipped = len(FakeRecording.made) == 0 and any("正在手动录制中" in line for line in auto_logs)
-
-    ok_stop, err_stop = ctrl.stop(wait=True)
-    st_done = ctrl.status()
-    out["手动录制：不要求开启自动录制即可启停，保存带 manual=True 的 MP4，期间自动录制跳过开录"] = (
-        ok_start and err_start is None and st_rec["state"] == "recording" and busy_manual
-        and auto_skipped and ok_stop and err_stop is None and st_done["state"] == "idle"
-        and st_done["last_saved"] == "2026-12/2026-12-04_180000_手动"
-        and FakeManualRec.made[-1].finished_info == {"manual": True}
-        and not manual_recording.busy_by("manual", data_dir) and len(changes) >= 2)
-
-    # 自动录制占用时：手动录制被拦截；进程已退出的残留锁文件自动清理
-    manual_recording.mark_active("auto", data_dir, pid=os.getpid())
-    blocked, blocked_err = ctrl.start()
-    manual_recording.mark_active("auto", data_dir, pid=99999999)
-    stale_cleared = manual_recording.active_session(data_dir, alive_pids={os.getpid()}) is None
-    out["跨进程互斥：自动录制对局中拦截手动录制；残留的死进程锁文件自动清理"] = (
-        not blocked and "自动录制" in (blocked_err or "") and stale_cleared)
-
-    # 开录前的原子占位（2026-12-04 复审）：谁先 claim 到谁开，另一路拿不到；崩掉的进程留下的占位能清掉
-    manual_recording.clear_active("auto", data_dir)
-    got_auto = manual_recording.claim("auto", data_dir)
-    lost_manual = manual_recording.claim("manual", data_dir)
-    manual_recording.clear_active("auto", data_dir)
-    got_manual = manual_recording.claim("manual", data_dir)
-    manual_recording.clear_active("manual", data_dir)
-    (data_dir / manual_recording.ACTIVE_FILE).with_suffix(".claim").write_text('{"pid": 99999999}', encoding="utf-8")
-    stale_reclaimed = manual_recording.claim("manual", data_dir)
-    manual_recording.clear_active("manual", data_dir)
-    out["开录前占位：自动录着时手动拿不到、反过来也一样；崩掉的进程留下的占位能清掉重抢"] = (
-        got_auto and not lost_manual and got_manual and stale_reclaimed)
-    return out
+            and int(pid) not in process_info.snapshot()}
 
 
 def keep_filter_checks(tmp):
@@ -1516,10 +1363,7 @@ def main():
         checks.update(match_checks(tmp))
         checks.update(mode_filter_checks(tmp))
         checks.update(match_highlight_checks(tmp))
-
-        checks.update(manual_recording_checks(tmp))
         checks.update(keep_filter_checks(tmp))
-
         checks.update(backlog_checks(tmp))
         checks.update(sidecar_checks(tmp))
         checks.update(knock_checks())

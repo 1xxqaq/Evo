@@ -331,58 +331,6 @@ def clip_checks(client, token, base, conn):
     return out
 
 
-def manual_page_checks(client, token, base):
-    """录像页手动录制开关（2026-12-04）：开始/停止按钮、无口令不让操作、JSON 启停状态与手动录像卡片标签。"""
-    out = {}
-
-    class FakeCtrl:
-        def __init__(self):
-            self.state = "idle"
-            self.elapsed = 0
-            self.auto = False
-
-        def status(self):
-            return {"state": self.state, "elapsed": self.elapsed, "auto_recording": self.auto,
-                    "available": True, "reason": "", "error": None, "last_saved": None}
-
-        def start(self):
-            if self.auto:
-                return False, "正在自动录制当前对局，结束后再手动录制"
-            self.state, self.elapsed = "recording", 5
-            return True, None
-
-        def stop(self):
-            self.state, self.elapsed = "idle", 0
-            return True, None
-
-    fake = FakeCtrl()
-    real = panel_recordings.MANUAL_RECORDER
-    panel_recordings.MANUAL_RECORDER = fake
-    manual_vid = make_recording(base, NOW - timedelta(minutes=10), "手动", 45, legend=None)
-    meta = json.loads(manual_vid.with_suffix(".json").read_text(encoding="utf-8"))
-    meta["match"] = {"manual": True}
-    recorder.write_sidecar(manual_vid, meta)
-    try:
-        raw = client.get("/recordings").get_data(as_text=True)
-        no_tok = client.post("/recordings/manual/start", headers={"X-Evo-Fetch": "1"})
-        r_start = client.post("/recordings/manual/start", data={"token": token}, headers={"X-Evo-Fetch": "1"})
-        raw_rec = client.get("/recordings").get_data(as_text=True)
-        st = client.get("/recordings/manual/status").get_json() or {}
-        r_stop = client.post("/recordings/manual/stop", data={"token": token}, headers={"X-Evo-Fetch": "1"})
-        out["录像页手动录制开关：显示开始/停止录制按钮与手动标签、没口令不让操作、接口启停更新状态"] = (
-            'id="rec-manual-btn"' in raw and "开始录制" in raw and "手动录像" in raw and "rec-tag-manual" in raw
-            and no_tok.status_code == 403
-            and r_start.status_code == 200 and (r_start.get_json() or {}).get("state") == "recording"
-            and "is-recording" in raw_rec and "停止录制" in raw_rec
-            and st.get("state") == "recording" and st.get("elapsed") == 5
-            and r_stop.status_code == 200 and (r_stop.get_json() or {}).get("state") == "idle")
-    finally:
-        panel_recordings.MANUAL_RECORDER = real
-        for p in (manual_vid, manual_vid.with_suffix(".json"), manual_vid.with_suffix(".jpg")):
-            p.unlink(missing_ok=True)
-    return out
-
-
 def bulk_delete_checks(client, token, base):
     """列表页的"批量删除"（2026-11-29）：每张卡片一个勾选框（值是这一局的 id，带上多大、几段高光、几个剪辑），
     勾的每一局连同高光片段、快速剪辑一起删；没勾的不动；id 不对的不理；有文件删不掉时那一局留着、说出来。"""
@@ -462,7 +410,6 @@ def main():
                     "recording_audio_device", "recording_audio_apps"):
             app_settings.set_value(key, None)
         panel_recordings.PLAYBACK_DEVICES = None
-        panel_recordings.MANUAL_RECORDER = None
         panel_recordings.AUDIO_APPS = None
 
 
@@ -1274,7 +1221,6 @@ def checks(extra=None):
     out.update(edit_page_checks(client, token, base))
     out.update(show_checks(client, token, base))
     out.update(bulk_delete_checks(client, token, base))
-    out.update(manual_page_checks(client, token, base))
 
     r = client.post("/recordings/delete", data={"v": rid})
     still = new.exists()
