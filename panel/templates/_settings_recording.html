@@ -281,7 +281,9 @@
 
   {# 麦克风（2026-11-21 用户要的，像 Zoom 那样）：开关；音量滑块（松手自动保存，录像时按它混进第一条音轨）；"测试"录 5 秒、
      录的时候音量条跟着跳，录完按滑块的音量放给自己听（Web Audio 的增益，能放大到 200%），"再听一遍"不用重录 #}
-  <div class="rec-group" id="rec-mic">
+  {# 上面一个小标题"麦克风"把开关、设备、音量归成一组（2026-12-05 用户要的）；整组 role="group"，读屏念"麦克风 组" #}
+  <div class="rec-group" id="rec-mic" role="group" aria-labelledby="rec-mic-title">
+    <h3 class="rec-subhead" id="rec-mic-title">麦克风</h3>
     <div class="setting">
       <div class="setting-text">
         <div class="setting-name" id="rec-mic-name">录麦克风</div>

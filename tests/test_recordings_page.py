@@ -526,7 +526,7 @@ def mic_device_checks(client, token):
 
     def row():
         box = section(client.get("/settings").get_data(as_text=True))
-        group = (re.findall(r'<div class="rec-group" id="rec-mic">.*?id="rec-mic-form"', box, re.S) or [""])[0]
+        group = (re.findall(r'<div class="rec-group" id="rec-mic"[^>]*>.*?id="rec-mic-form"', box, re.S) or [""])[0]
         return (re.findall(r'<form[^>]*id="rec-mic-device-row".*?</form>', group, re.S) or [""])[0]
 
     def test_mic(data):  # 点"测试"、等它录完，返回录的是哪个麦克风
@@ -876,6 +876,10 @@ def settings_checks(client, token, base):
             and len(mic_switch) == 1 and 'aria-checked="false"' in mic_switch[0]
             and 'id="rec-mic-volume" name="volume" min="0" max="200"' in box and 'value="100"' in box
             and 'id="rec-mic-test"' in box)
+        mic_group = re.findall(r'<div class="rec-group" id="rec-mic"([^>]*)>\s*<h3 class="rec-subhead" id="(\w[\w-]*)">([^<]*)</h3>', box)
+        out[f"麦克风那一组上面有小标题'麦克风'（2026-12-05 用户要的），整组是一个 group、用小标题当名字（{mic_group}）"] = (
+            len(mic_group) == 1 and mic_group[0][2] == "麦克风"
+            and f'role="group" aria-labelledby="{mic_group[0][1]}"' in mic_group[0][0])
         # 录哪个播放设备（2026-12-02 用户要的）：假装这台电脑上有三个（NGENUITY 把游戏、语音分开，最后混好的是耳机本身）
         devices = [{"id": "{dev-spatial}", "name": "NGENUITY - 8 Channel Spatial", "default": True},
                    {"id": "{dev-chat}", "name": "NGENUITY - Chat", "default": False},

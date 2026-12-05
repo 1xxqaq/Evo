@@ -2275,6 +2275,9 @@ button.watch-mate:focus-visible { outline: 2px solid var(--p3-bg); outline-offse
 .tag-beta { margin-left: 6px; padding: 2px 8px; border-radius: 999px; font-size: 12px; font-weight: 400; vertical-align: middle;
   background: var(--info-bg); border: 1px solid color-mix(in srgb, var(--info-text) 30%, transparent); color: var(--info-text); }
 .rec-group { border-top: 1px solid var(--row-border); }  /* 表单把几行包在一起，.setting + .setting 的分隔线接不上，补一条 */
+/* 一组设置上面的小标题（麦克风那一组，2026-12-05 用户要的）：比每一行的名字小一号、次要文字色，和下面第一行挨近一点 */
+.rec-subhead { margin: 0; padding: 16px 0 0; font-size: 13px; font-weight: 600; color: var(--muted); }
+.rec-subhead + .setting { padding-top: 10px; }
 .rec-note-line { margin-top: 4px; }
 .rec-saved { color: var(--good); }
 .rec-recheck { margin-top: 8px; }  /* 检测不过时"重新检测"（2026-11-28） */
