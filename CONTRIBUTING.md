@@ -33,6 +33,7 @@
 
 1. **只看不动（防反作弊红线）**：
    - Evo 只使用 Windows 被动截屏（`dxcam` / `mss` / Windows Graphics Capture）与只读 `videoconfig.txt`。
+   - 唯一会写的游戏文件：工具页「游戏设置方案」在玩家预览并确认、且 Apex 没有运行时，改 Apex 自己的设置文件（`videoconfig.txt`、`settings.cfg`、`profile.cfg`），写之前先备份。Steam 的文件只读。新功能要写游戏或 Steam 的文件，请先开 Issue 讨论。
    - **严禁**注入游戏进程、读写游戏内存（如 `ReadProcessMemory`、`WriteProcessMemory`）、Hook 渲染、在游戏画面上绘制浮层、模拟键盘鼠标输入（如 `SendInput`、`keybd_event`、`mouse_event`、`pynput`、`keyboard`、`pyautogui`）或注册全局钩子（`SetWindowsHookEx`）。
 2. **轻量运行**：
    - 尽量不引入重型第三方依赖；若必须新增依赖，请在 PR 中说明理由及其对打包体积和后台内存的影响，并把它和版本号写进 `requirements.txt`（只在开发时用的写进 `requirements-dev.txt`）。

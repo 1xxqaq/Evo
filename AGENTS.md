@@ -42,7 +42,8 @@ Evo：一个轻量、开源的 Apex Legends 战绩记录器，面向 PC 玩家�
 ## 项目原则（不可违背）
 
 1. **只看不动**：只做被动截屏：DXGI 桌面复制（`dxcam`），或 Windows Graphics Capture 只抓游戏窗口（`code/wgc_capture.py`）；识别默认截整个主显示器，设置页可以改成只抓窗口。绝不注入游戏、不读写游戏内存、不 hook 渲染、不在游戏画面上绘制浮层、不模拟任何键盘鼠标输入、不注册全局键盘钩子。Apex PC 版用 EA Javelin 反作弊，比之前的 EAC 更敏感
-   - 唯一的例外：读 Apex 自己的视频设置文件 `videoconfig.txt` 里的分辨率和是不是全屏，判断游戏画面是 16:9、16:10 还是 4:3 等（`code/game_aspect.py`；只读不改，设置页可以改成手动选）
+   - 例外一：读 Apex 自己的视频设置文件 `videoconfig.txt` 里的分辨率和是不是全屏，判断游戏画面是 16:9、16:10 还是 4:3 等（`code/game_aspect.py`；识别只读不改，设置页可以改成手动选）
+   - 例外二（2026-12-05 维护者定的，随 PR #28）：工具页「游戏设置方案」可以改 Apex 自己的设置文件（`videoconfig.txt`、`settings.cfg`、`profile.cfg`）。只在玩家看过改动预览、点了确认以后写；Apex 开着时不写；写之前先备份到数据文件夹（只留最近 20 份），写完读回来核对，不对就还原（`code/apex_config_edit.py`、`code/apex_config_files.py`）。这些是游戏放在磁盘上的配置文件，不碰游戏进程。Steam 的启动选项只读取、给玩家复制，Evo 不改 Steam 的文件。别的功能要写游戏或 Steam 的文件，先问维护者
    - 录像也只用 Windows 的被动接口：桌面复制或 Windows Graphics Capture 抓画面；声音用 Windows 的录音接口（按进程只录 Apex、录电脑上所有的声音或录麦克风）；不碰游戏进程（见 `docs/录像.md`）
    - 录制策略"OBS"由玩家自己的 OBS 录：Evo 只通过 OBS 自带的控制接口（本机）让它开始、停止，帮玩家打开 OBS。OBS 怎么抓画面（包括会注入游戏的"游戏捕获"）是玩家自己在 OBS 里设的，Evo 不替他设置
    - 录制策略"Evo"用 Evo 带的精简版 OBS 录（`docs/录像.md`「内置 OBS」）：Evo 替它设置时只用窗口采集（Windows Graphics Capture）和显示器采集（桌面复制），不用"游戏捕获"；内置 OBS 不联网、不监听网络
