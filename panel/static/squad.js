@@ -885,7 +885,8 @@
       if (!res.ok) { formError(createForm, res.error || "没建成"); return; }
       rememberSeat(body.seat, mode);
       $("sq-create").close();
-      say("车建好了，等人上车。" + (later ? "开打前 15 分钟会提醒你。" : "Evo 别关：车主的 Evo 关了 5 分钟车会自动取消。"), "good");
+      say(later ? "车建好了，等人上车。开打前 15 分钟会提醒你。"
+        : "准备发车，Lets gooooooooo! 注意：请不要关闭 Evo，车主的 Evo 关了 5 分钟车会自动取消。", "good");  // 现在就打的这句是用户 12-05 写的
       load(true);
     });
   });
