@@ -174,7 +174,8 @@ def make_test_video(ffmpeg, folder, codec="h264", seconds=9.0, beep_at=5.0):
 
 
 # 记录程序一开始会在后台探内置 OBS 的编码器、开录后收拾上次没录完的（obs_engine）：测试里换成什么都不做的
-QUIET_ENGINE = type("QuietEngine", (), {"warm_up": staticmethod(lambda log=print: None),
+QUIET_ENGINE = type("QuietEngine", (), {"warm_up": staticmethod(lambda log=print, **k: None),
+                                        "look_at_gpus": staticmethod(lambda log=print, **k: False),
                                         "recover_leftovers": staticmethod(lambda *a, **k: [])})()
 
 

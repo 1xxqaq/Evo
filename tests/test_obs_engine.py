@@ -450,13 +450,14 @@ def adapter_checks(tmp):
         obs_engine.wanted_preference(LOW, LOW, HIGH) == "1" and obs_engine.wanted_preference(HIGH, LOW, HIGH) == "2"
         and obs_engine.wanted_preference(LOW, LOW, LOW) is None and obs_engine.wanted_preference(7, LOW, HIGH) is None
         and obs_engine.wanted_preference(None, LOW, HIGH) is None and obs_engine.wanted_preference(LOW, None, None) is None)
+    used_wrong, used_right = obs_engine.loaded_adapter(wrong), obs_engine.loaded_adapter(right)
     verdicts = {
-        "对得上": obs_engine.adapter_check(right, screen, LOW, HIGH, None),
-        "OBS 在 N 卡上": obs_engine.adapter_check(wrong, screen, LOW, HIGH, None),
-        "选过节能还不对": obs_engine.adapter_check(wrong, screen, LOW, HIGH, "1"),
-        "只有一块能选": obs_engine.adapter_check(wrong, screen, LOW, LOW, None),
-        "日志里没写": obs_engine.adapter_check(SAMPLE_LOG, screen, LOW, HIGH, None),
-        "查不出屏幕": obs_engine.adapter_check(wrong, None, LOW, HIGH, None),
+        "对得上": obs_engine.adapter_check(used_right, screen, LOW, HIGH, None),
+        "OBS 在 N 卡上": obs_engine.adapter_check(used_wrong, screen, LOW, HIGH, None),
+        "选过节能还不对": obs_engine.adapter_check(used_wrong, screen, LOW, HIGH, "1"),
+        "只有一块能选": obs_engine.adapter_check(used_wrong, screen, LOW, LOW, None),
+        "日志里没写": obs_engine.adapter_check(obs_engine.loaded_adapter(SAMPLE_LOG), screen, LOW, HIGH, None),
+        "查不出屏幕": obs_engine.adapter_check(used_wrong, None, LOW, HIGH, None),
     }
     out[f"开录前的检查：对得上、看不出来什么都不做；OBS 在没接屏幕的 N 卡上 → 选「节能」再启动；选过了还不对、"
         f"只有一块能选 → 换不了（{verdicts}）"] = (
@@ -473,7 +474,7 @@ def adapter_checks(tmp):
 
     real = {name: getattr(obs_engine, name) for name in (
         "probe", "adapters", "gpu_luids", "screen_luid", "monitor_of", "primary_monitor", "launch", "quit_obs",
-        "calm_obs_windows", "window_info")}
+        "calm_obs_windows", "window_info", "find_dir")}
     real_rec = (recorder.find_window, recorder.window_capture_has_border)
     real_key = capture.GPU_PREFS_KEY
     capture.GPU_PREFS_KEY = TEST_GPU_KEY
@@ -565,6 +566,76 @@ def adapter_checks(tmp):
         out[f"兜底：查图形设置选的哪块显卡出错时，照以前的做法找接屏幕的那块（{fallback}）"] = (
             fallback == {"adapter": 0, "gpu": "amf", "prefer": None})
 
+        # 查显卡分三步、不堆在一起（2026-12-05 用户定的）。①：看到 Apex 启动时只问 Windows，不开 OBS
+        obs_engine.find_dir = lambda: tmp / "obs_look"
+        obs_engine.screen_luid = lambda monitor: LOW
+        remove_gpu_key()
+        said, before_look = [], len(launched)
+        looks = {"两块、录整个屏幕": obs_engine.look_at_gpus(said.append, whole_screen=True),
+                 "两块、只抓窗口": obs_engine.look_at_gpus(said.append, whole_screen=False)}
+        obs_engine.gpu_luids = lambda: (LOW, LOW)
+        looks["只有一块"] = obs_engine.look_at_gpus(said.append, whole_screen=True)
+        obs_engine.gpu_luids = lambda: (None, None)
+        looks["Windows 太旧"] = obs_engine.look_at_gpus(said.append, whole_screen=True)
+        obs_engine.gpu_luids = lambda: (LOW, HIGH)
+        obs_engine.adapters = lambda: (_ for _ in ()).throw(ctypes.ArgumentError("想不到的错"))
+        looks["出错"] = obs_engine.look_at_gpus(said.append, whole_screen=True)
+        obs_engine.adapters = lambda: ADAPTERS
+        obs_engine.find_dir = lambda: None
+        looks["没有内置 OBS"] = obs_engine.look_at_gpus(said.append, whole_screen=True)
+        out[f"① 看到 Apex 启动时只问 Windows、不开 OBS（启动了 {len(launched) - before_look} 次）：两块显卡、录整个屏幕 → "
+            f"探编码器时顺便看；只抓窗口、只有一块、没有内置 OBS 不看；查不出几块照录不录整个屏幕；出错只说一句（{looks}）；"
+            f"日志写一行（{said[:1]}）"] = (
+            looks == {"两块、录整个屏幕": True, "两块、只抓窗口": False, "只有一块": False, "Windows 太旧": True, "出错": True,
+                      "没有内置 OBS": False}
+            and len(launched) == before_look and len(said) == 5 and f"屏幕接在 {IGPU[0]} 上" in said[0]
+            and f"「节能」是 {IGPU[0]}、「高性能」是 {DGPU[0]}" in said[0] and "obs64.exe 的图形设置：没设过" in said[0]
+            and "顺便看" in said[0] and "录的是游戏窗口" in said[1] and f"只有一块（{IGPU[0]}）" in said[2]
+            and "节能" not in said[3] and "看显卡时出错" in said[4])
+
+        # ②：在后台探编码器那次启动顺便看（不多开一次 OBS），对不上就改图形设置、不重启；下一局开录时 OBS 一启动就对
+        probes = []
+
+        def fake_probe(obs_dir, log=print, adapter=None, **k):
+            """假的探编码器：记下写的 AdapterIdx；图形设置是「节能」时 OBS 用核显，不然用 N 卡（和 record 的假 OBS 一样）。"""
+            probes.append(adapter)
+            on_igpu = obs_engine.obs_preference(obs_dir) == "1"
+            return {**found, "loaded": obs_engine.loaded_adapter(adapter_log(IGPU, DGPU) if on_igpu else adapter_log(DGPU, IGPU))}
+
+        obs_engine.probe = fake_probe
+        lobby_dir = tmp / "obs_lobby"
+        obs_engine.find_dir = lambda: lobby_dir
+        remove_gpu_key()
+        said = []
+        obs_engine.warm_up(said.append, check_gpu=True)
+        lobby_probes, lobby_pref = list(probes), obs_engine.obs_preference(lobby_dir)
+        rec, lines, n = record("after_lobby", lobby_dir)
+        out[f"② 在后台探编码器时顺便看（写和开录时一样的 AdapterIdx：{lobby_probes}）：OBS 在没接屏幕的 N 卡上 → 设成「节能」、"
+            f"不重启（{[l for l in said if '显卡' in l][:1]}）；下一局开录只启动一次、不写 AdapterIdx、用核显的编码器（启动 {n} 次）"] = (
+            lobby_probes == [0] and lobby_pref == "1" and n == 1 and launched[-1]["started"]
+            and any("设成「节能」（原来是没设过" in l and "下一局开录时它就用这块显卡" in l for l in said)
+            and not launched[-1]["adapter_idx"] and launched[-1]["encoder"] == "h264_texture_amf"
+            and not any("不是接着屏幕" in l for l in lines))
+
+        probes.clear()
+        said = []
+        obs_engine.find_dir = lambda: tmp / "obs_lobby_ok"
+        obs_engine.screen_luid = lambda monitor: HIGH  # 屏幕接在 N 卡上，OBS 也在 N 卡上：对得上
+        obs_engine.warm_up(said.append, check_gpu=True)
+        obs_engine.screen_luid = lambda monitor: LOW
+        obs_engine.find_dir = lambda: tmp / "obs_lobby_skip"
+        obs_engine.warm_up(said.append, check_gpu=False)  # ① 说不用看（只有一块显卡、只抓窗口）：OBS 在 N 卡上也不管
+        obs_engine.screen_luid = boom
+        obs_engine.find_dir = lambda: tmp / "obs_lobby_boom"
+        obs_engine.warm_up(said.append, check_gpu=True)
+        obs_engine.screen_luid = lambda monitor: LOW
+        prefs = [obs_engine.obs_preference(tmp / name) for name in ("obs_lobby_ok", "obs_lobby_skip", "obs_lobby_boom")]
+        out[f"② 对得上什么都不改；① 说不用看时不写 AdapterIdx、不看；看显卡出错只说一句，编码器照探（写的 AdapterIdx：{probes}，"
+            f"图形设置：{prefs}，{[l for l in said if '出错' in l]}）"] = (
+            probes == [0, None, 0] and prefs == [None, None, None] and not any("设成" in l for l in said)
+            and len(said) == 1 and "在后台看内置 OBS 用的显卡时出错" in said[0] and "不影响录像" in said[0])
+        obs_engine.probe = lambda *a, **k: found
+
         remove_gpu_key()
         recorder.find_window = lambda pid: 999
         recorder.window_capture_has_border = lambda: False
@@ -592,13 +663,16 @@ def adapter_checks(tmp):
 
 def match_checks(tmp):
     out = {}
-    warmed, recovered = [], []
-    engine = SimpleNamespace(warm_up=lambda log=print: warmed.append(True),
+    warmed, recovered, looked = [], [], []
+    # look_at_gpus（看到 Apex 启动时只问 Windows）说要看显卡：在后台探编码器时带上 check_gpu
+    engine = SimpleNamespace(warm_up=lambda log=print, check_gpu=False: warmed.append(check_gpu),
+                             look_at_gpus=lambda log=print, whole_screen=True: looked.append(whole_screen) or True,
                              recover_leftovers=lambda ffmpeg, out_dir, log=print, before=None: recovered.append(before))
     FakeEngineRec.made = []
     settings = {"recording_enabled": True}
-    real_find = recorder.find_ffmpeg
+    real_find, real_border = recorder.find_ffmpeg, recorder.window_capture_has_border
     recorder.find_ffmpeg = lambda *a, **k: "ffmpeg.exe"
+    recorder.window_capture_has_border = lambda: False  # Windows 11：只抓游戏窗口
     now = [1000.0]
     clock = lambda: now[0]  # noqa: E731
     try:
@@ -617,7 +691,8 @@ def match_checks(tmp):
             w.join(5)
         late_warmed = []
         late = match_recording.MatchRecorder(lambda s: None, settings=lambda: settings, data_dir=tmp, factory=FakeEngineRec,
-                                             engine=SimpleNamespace(warm_up=lambda log=print: late_warmed.append(now[0])),
+                                             engine=SimpleNamespace(warm_up=lambda log=print, **k: late_warmed.append(now[0]),
+                                                                    look_at_gpus=lambda **k: False),
                                              find_pid=lambda: 1, clock=clock)
         start_at = now[0]
         now[0] = start_at + match_recording.WARM_UP_SECONDS - 1
@@ -627,7 +702,8 @@ def match_checks(tmp):
         time.sleep(0.2)
         first_warmed = []
         first = match_recording.MatchRecorder(lambda s: None, settings=lambda: settings, data_dir=tmp, factory=FakeEngineRec,
-                                              engine=SimpleNamespace(warm_up=lambda log=print: first_warmed.append("不该探"),
+                                              engine=SimpleNamespace(warm_up=lambda log=print, **k: first_warmed.append("不该探"),
+                                                                     look_at_gpus=lambda **k: False,
                                                                      recover_leftovers=lambda *a, **k: []),
                                               find_pid=lambda: 1, clock=clock)
         first._start(SimpleNamespace(started=3, state="alive", saw_start=True))  # 先开录了（开录时自己会探）：后台不再探
@@ -656,8 +732,21 @@ def match_checks(tmp):
         mr3._start(SimpleNamespace(started=1, state="alive", saw_start=True))
         mr3._warm_up("lobby", time.monotonic() + 999)
         time.sleep(0.1)
+        whole = {}
+        for name, extra, border in (("录整个屏幕", {"recording_source": "desktop"}, False), ("Windows 10", {}, True)):
+            seen, probed = [], []
+            recorder.window_capture_has_border = lambda b=border: b
+            one = match_recording.MatchRecorder(
+                lambda s: None, settings=lambda e=extra: {"recording_enabled": True, **e}, data_dir=tmp, factory=FakeEngineRec,
+                engine=SimpleNamespace(warm_up=lambda log=print, check_gpu=False, p=probed: p.append(check_gpu),
+                                       look_at_gpus=lambda log=print, whole_screen=True, s=seen: s.append(whole_screen) or False),
+                find_pid=lambda: 1, clock=clock)
+            time.sleep(0.1)
+            one._warm_up("lobby", now[0])
+            time.sleep(0.1)
+            whole[name] = (seen, probed)
     finally:
-        recorder.find_ffmpeg = real_find
+        recorder.find_ffmpeg, recorder.window_capture_has_border = real_find, real_border
     out[f"记录程序：录制策略'Evo'用内置 OBS 录；录像开着时第一次认出大厅才在后台先探编码器、只探一次（{early} → {warmed}），"
         f"关着不探；第一次开录后收拾上次没录完的、只收拾这一局开录前的（{len(recovered)} 次）；录制策略 OBS 照旧用玩家的 OBS"] = (
         early == [] and warmed == [True] and len(FakeEngineRec.made) == 4 and picked == ["obs"] and off.rec is None
@@ -665,6 +754,11 @@ def match_checks(tmp):
     out[f"记录程序：一直没认出大厅时，开始记录 {match_recording.WARM_UP_SECONDS} 秒以后才在后台探（{late_warmed}）；"
         f"先开录了就不再在后台探（{first_warmed}）（反馈版 #71：不在 Apex 刚启动、显卡正忙时探）"] = (
         late_warmed == [start_at + match_recording.WARM_UP_SECONDS + 1] and first_warmed == [])
+    out[f"记录程序：看到 Apex 启动时在后台看一眼显卡（只问 Windows），告诉它开录时录不录整个屏幕（Windows 11 只抓窗口 {looked}；"
+        f"{ {k: v[0] for k, v in whole.items()} }）；它说要看，在后台探编码器时顺便看内置 OBS 用的显卡（{warmed}），"
+        f"说不用看（只有一块显卡）就不看（{ {k: v[1] for k, v in whole.items()} }）"] = (
+        looked == [False] and warmed == [True]
+        and whole == {"录整个屏幕": ([True], [False]), "Windows 10": ([True], [False])})
     return out
 
 

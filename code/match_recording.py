@@ -185,6 +185,7 @@ class MatchRecorder:
         self.banner_at = None  # 录制起点是"跳伞时"：这一局看到开局画面的时刻（等认出左下角再开录，到时候没认出就兜底开录）
         self.fallback = False  # 这一次开录是兜底的（开局画面以后很久没认出左下角）
         self.warm_at = None  # 内置 OBS：到这个时刻（或第一次认出大厅）在后台先探编码器（_warm_up）；None = 不用探了
+        self.check_gpu = False  # 内置 OBS：在后台探编码器时顺便看它用的显卡对不对（录整个屏幕、几块显卡能选，_look_at_gpus）
         self.wanted = set(modes.MODES)  # 这一局开录时设置里勾了哪些模式（recorder.wanted_modes）
         self.mode_ok = False  # 正在录的这一局已经认出是勾了的模式（不再看模式）
         self.mode_said = False  # 这一局"没勾这种模式、不录"已经在日志里说过了（看到新的开局画面、回到大厅时清掉）
@@ -194,6 +195,10 @@ class MatchRecorder:
             self._ensure_obs(settings)  # 记录程序是看到 Apex 启动才开的：这时打开 OBS，开局时就准备好了
         elif settings.get(SETTING, False):  # 内置 OBS：先探编码器（约 1–6 秒），开局时就不用等；等到大厅再探（_warm_up）
             self.warm_at = self.clock() + WARM_UP_SECONDS
+            # 查内置 OBS 用的显卡分三步、不堆在一起（obs_engine「内置 OBS 跑在哪块显卡上」）：现在只问 Windows（不开 OBS）
+            whole = options_from(settings).source != "window" or recorder.window_capture_has_border()
+            self.check_gpu = whole  # 看完显卡再定（只有一块显卡就不用看）；还没看完就到了大厅，照录不录整个屏幕
+            threading.Thread(target=self._look_at_gpus, args=(whole,), name="内置 OBS 看显卡", daemon=True).start()
 
     # ---------- 记录程序调用的 ----------
 
@@ -320,15 +325,21 @@ class MatchRecorder:
     def _warm_up(self, screen, tick):
         """内置 OBS：在后台先探编码器（约 1–6 秒），开局时就不用等。等第一次认出大厅、或开始记录 WARM_UP_SECONDS 秒以后才探，
         不在看到 Apex 启动那一刻探（2026-12-02 反馈版 #71：那几秒显卡正忙，N 卡插件的检测程序超时，只探出 x264）。
-        只探一次；已经试过开录（开录时自己会探）、或者录像关了、换成了录制策略 OBS，就不探了。"""
+        只探一次；已经试过开录（开录时自己会探）、或者录像关了、换成了录制策略 OBS，就不探了。
+        check_gpu 时同一次启动顺便看内置 OBS 用的显卡对不对，对不上就改 Windows 图形设置（不多开一次 OBS，见 obs_engine.warm_up）。"""
         if self.warm_at is None or (screen != "lobby" and tick < self.warm_at):
             return
         self.warm_at = None
         settings = self.settings()
         if not settings.get(SETTING, False) or obs_control.strategy(settings) == "obs":
             return
-        threading.Thread(target=self.engine.warm_up, kwargs={"log": self.log}, name="内置 OBS 探编码器",
-                         daemon=True).start()
+        threading.Thread(target=self.engine.warm_up, kwargs={"log": self.log, "check_gpu": self.check_gpu},
+                         name="内置 OBS 探编码器", daemon=True).start()
+
+    def _look_at_gpus(self, whole_screen):
+        """看到 Apex 启动时在后台看一眼显卡（只问 Windows，几十毫秒，obs_engine.look_at_gpus）：只有一块显卡、只抓游戏窗口时，
+        探编码器时就不用顺便看内置 OBS 用的哪块了。"""
+        self.check_gpu = self.engine.look_at_gpus(log=self.log, whole_screen=whole_screen)
 
     def _say_once(self, text):
         if text not in self.said:

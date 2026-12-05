@@ -665,7 +665,8 @@ def match_checks(tmp):
         and tools.asked and all(a is settings for a in tools.asked) and used is not None and used.kind == "obs" and used.extra.get("settings") is settings)
     tools2 = FakeObsTools(running=False)
     FakeRec.made = []
-    quiet = SimpleNamespace(warm_up=lambda log=print: None, recover_leftovers=lambda *a, **k: [])  # 不真的去探内置 OBS
+    quiet = SimpleNamespace(warm_up=lambda log=print, **k: None, look_at_gpus=lambda log=print, **k: False,
+                            recover_leftovers=lambda *a, **k: [])  # 不真的去探内置 OBS、看显卡
     mr2 = match_recording.MatchRecorder(lambda s: None, settings=lambda: {"recording_enabled": True}, data_dir=tmp,
                                         factory=FakeRec, obs_factory=obs_rec, obs=tools2, find_pid=lambda: None, engine=quiet)
     mr2._start(SimpleNamespace(started=1, state="alive", saw_start=True))

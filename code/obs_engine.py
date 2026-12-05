@@ -261,11 +261,12 @@ _probed = {}  # OBS 的文件夹 → 探的结果（每次运行记录程序探�
 _probe_tries = {}  # OBS 的文件夹 → 这次运行已经探了几次（结果靠不住时要用再探，最多 PROBE_TRIES 次）
 
 
-def probe(obs_dir, log=print, timeout=PROBE_SECONDS, fresh=False):
+def probe(obs_dir, log=print, timeout=PROBE_SECONDS, fresh=False, adapter=None):
     """这台电脑上的内置 OBS 能用哪些视频编码器：用一份只有 x264（一定有）的设置隐藏启动一次，读它日志里列的，关掉。
     返回 {"encoders": [...], "driver": N 卡驱动太旧时要的版本或 None, "started": OBS 启动好了没有,
     "nvenc": N 卡插件探显卡失败的原因或 None（nvenc_failure，写进 evo.log 帮着排查）,
-    "retry": 结果靠不住、没记住，下次要用时会再探}。
+    "retry": 结果靠不住、没记住，下次要用时会再探, "loaded": 这次 OBS 实际用的显卡（loaded_adapter，日志里没写是 None）}。
+    adapter：写进 AdapterIdx 的编号（warm_up 顺便看显卡时给，和开录时写的一样；编码器列表和它无关）。
     记录程序在后台先探（warm_up，第一次认出大厅时），开局时就不用等。每次运行只探一次、结果记住；但结果靠不住时
     （unsure：N 卡插件的检测程序超时……，2026-12-02 反馈版 #71）不记住，开录时再探，一次运行最多探 PROBE_TRIES 次。"""
     key = str(Path(obs_dir).resolve())
@@ -274,14 +275,14 @@ def probe(obs_dir, log=print, timeout=PROBE_SECONDS, fresh=False):
             return _probed[key]
         found, text = [], ""
         with config_lock(obs_dir):
-            write_config(obs_dir, probe_plan())
+            write_config(obs_dir, probe_plan(adapter))
             logs = config_dir(obs_dir) / "logs"
             before = set(logs.glob("*.txt")) if logs.exists() else set()
             try:
                 proc = launch(obs_dir)
             except OSError as e:
                 log(f"录像：内置 OBS 打不开（{e.strerror or e}）")
-                return {"encoders": [], "driver": None, "started": False, "nvenc": None}
+                return {"encoders": [], "driver": None, "started": False, "nvenc": None, "loaded": None}
             try:
                 deadline = time.monotonic() + timeout
                 while time.monotonic() < deadline and proc.poll() is None:
@@ -295,7 +296,7 @@ def probe(obs_dir, log=print, timeout=PROBE_SECONDS, fresh=False):
             finally:
                 quit_obs(proc)
         result = {"encoders": found, "driver": nvenc_driver_needed(text), "started": "Startup complete" in text,
-                  "nvenc": nvenc_failure(text), "retry": False}
+                  "nvenc": nvenc_failure(text), "retry": False, "loaded": loaded_adapter(text)}
         if not found:
             log("录像：没探出内置 OBS 能用的编码器" + ("（OBS 没启动好）" if not result["started"] else ""))
         if fresh:  # 设置页"重新检测"：每次都重新探，结果它自己写日志（panel_recordings.check_log_text）
@@ -321,11 +322,28 @@ def available_encoders(obs_dir, log=print, timeout=PROBE_SECONDS, fresh=False):
     return probe(obs_dir, log=log, timeout=timeout, fresh=fresh)["encoders"]
 
 
-def warm_up(log=print):
-    """记录程序在后台先探编码器（第一次认出大厅、或开始记录一阵以后，见 match_recording；找不到内置 OBS 就什么都不做）。"""
+def warm_up(log=print, check_gpu=False):
+    """记录程序在后台先探编码器（第一次认出大厅、或开始记录一阵以后，见 match_recording；找不到内置 OBS 就什么都不做）。
+    check_gpu（look_at_gpus 说要看：几块显卡能选、录整个屏幕）：同一次启动顺便看内置 OBS 用的显卡对不对，不多开一次 OBS。
+    这次启动写上和开录时一样的 AdapterIdx（obs_gpu），对不上就在 Windows 图形设置里给 obs64.exe 选接屏幕的那块（fix_obs_gpu），
+    不重启它：下一局开录时 OBS 一启动就在那块上，开局时不用再关了重开。查显卡出了想不到的错只说一句，开录前还会再看一次。"""
     obs_dir = find_dir()
-    if obs_dir is not None:
-        probe(obs_dir, log=log)
+    if obs_dir is None:
+        return
+    monitor = adapter = None
+    if check_gpu:
+        try:
+            monitor = monitor_of(None)
+            adapter = obs_gpu(obs_dir, monitor)["adapter"]
+        except Exception as e:
+            check_gpu = False
+            log(f"录像：在后台看内置 OBS 用的显卡时出错（{type(e).__name__}: {e}），不影响录像")
+    result = probe(obs_dir, log=log, adapter=adapter)
+    if check_gpu:
+        try:
+            fix_obs_gpu(obs_dir, result.get("loaded"), monitor, log, "下一局开录时它就用这块显卡（现在不用重启它）")
+        except Exception as e:
+            log(f"录像：在后台看内置 OBS 用的显卡时出错（{type(e).__name__}: {e}），不影响录像")
 
 
 # ---------- 抓画面 ----------
@@ -585,10 +603,12 @@ def gpu_for(monitor, found=None):
 # ---------- 内置 OBS 跑在哪块显卡上（反馈版 #117、#137，2026-12-05 用户定的方案 A） ----------
 # 录整个屏幕用的是桌面复制（DXGI），它只能在接着屏幕的那块显卡上做：双显卡笔记本上 OBS 跑在没接屏幕的显卡上时，
 # 桌面复制建不起来（DXGI_ERROR_UNSUPPORTED，微软 KB3019314），OBS 只在调试日志里说一句，录出来整局全黑、声音正常。
-# Evo 照自己进程里 DXGI 的顺序写 AdapterIdx 靠不住（adapters 的说明），所以等 OBS 启动好、开始录之前看它日志里
-# 实际用的哪块（loaded_adapter），和真正接屏幕的那块（screen_gpu）对不上时，在 Windows 图形设置里给 Evo 带的
-# obs64.exe 选接屏幕的那块（节能 / 高性能），再启动一次；之后每次都照这个设置，不再写 AdapterIdx（obs_gpu）。
-# 对得上的电脑（现在录得好好的）什么都不改。
+# Evo 照自己进程里 DXGI 的顺序写 AdapterIdx 靠不住（adapters 的说明），所以看 OBS 日志里实际用的哪块（loaded_adapter），
+# 和真正接屏幕的那块（screen_gpu）对不上时，在 Windows 图形设置里给 Evo 带的 obs64.exe 选接屏幕的那块（节能 / 高性能，
+# fix_obs_gpu）；之后每次都照这个设置，不再写 AdapterIdx（obs_gpu）。对得上的电脑（现在录得好好的）什么都不改。
+# 分三步、不堆在一起（2026-12-05 用户定的）：① 看到 Apex 启动时只问 Windows（look_at_gpus）；② 在后台探编码器那次启动
+# 顺便看、对不上就改设置，不重启（warm_up，第一次认出大厅时）；③ 开录前再看一次（_adapter_check），没经过 ② 就开局时
+# 在这里改、再启动一次。
 
 POWER_SAVING, HIGH_PERFORMANCE = "1", "2"  # Windows 图形设置里的「节能」「高性能」（capture.GPU_PREF_NAMES）
 QDC_ONLY_ACTIVE_PATHS = 2
@@ -737,13 +757,12 @@ def wanted_preference(screen_luid_, low, high):
     return POWER_SAVING if screen_luid_ == low else HIGH_PERFORMANCE if screen_luid_ == high else None
 
 
-def adapter_check(log_text, screen, low, high, current):
-    """内置 OBS 用的显卡对不对（录整个屏幕时，开始录之前看一次）。log_text：这次启动的 OBS 日志；screen：接屏幕的显卡
-    （screen_gpu，查不出来是 None）；low、high：gpu_luids；current：obs64.exe 现在的 Windows 图形设置（"1" / "2" / None…）。
-    返回 (结论, 要选的图形设置, OBS 用的显卡名)：结论是
-    "ok"（对得上，或者看不出来：什么都不做）、"switch"（对不上：图形设置选 pref 再启动一次）、
+def adapter_check(obs, screen, low, high, current):
+    """内置 OBS 用的显卡对不对（录整个屏幕时看）。obs：这次启动的 OBS 用的显卡（loaded_adapter，日志里没写是 None）；
+    screen：接屏幕的显卡（screen_gpu，查不出来是 None）；low、high：gpu_luids；current：obs64.exe 现在的 Windows 图形设置
+    （"1" / "2" / None…）。返回 (结论, 要选的图形设置, OBS 用的显卡名)：结论是
+    "ok"（对得上，或者看不出来：什么都不做）、"switch"（对不上：图形设置选 pref）、
     "stuck"（对不上、又换不了：只有一块显卡能选，或者已经选过了还是不对）。"""
-    obs = loaded_adapter(log_text)
     if obs is None or screen is None or same_gpu(obs, screen):
         return "ok", None, obs and obs["name"]
     pref = wanted_preference(screen["luid"], low, high)
@@ -776,6 +795,70 @@ def pref_name(pref):
     return capture.GPU_PREF_NAMES.get(pref, "没设过")
 
 
+def fix_obs_gpu(obs_dir, obs, monitor, log, then):
+    """内置 OBS 用的显卡（obs：loaded_adapter）不是接着这块显示器（monitor）的那块时（adapter_check），在 Windows 图形设置里
+    给 Evo 带的 obs64.exe 选接屏幕的那块，日志里说为什么、改了什么，最后接上 then（接下来怎么办）。返回接屏幕的显卡
+    （screen_gpu 的样子，已经改好了）；对得上、看不出来、换不了返回 None（换不了时日志里说一句）。
+    在后台先探编码器时（warm_up）和开录前（EmbeddedRecording._adapter_check）都用它。"""
+    screen = screen_gpu(monitor)
+    low, high = gpu_luids() if screen else (None, None)
+    current = obs_preference(obs_dir)
+    verdict, pref, name = adapter_check(obs, screen, low, high, current)
+    if verdict == "ok":
+        return None
+    where = f"录像：内置 OBS 用的显卡（{name}）不是接着屏幕的那块（{screen['name']}），录整个屏幕会是黑的"
+    if verdict == "stuck":
+        why = (f"已经在 Windows 图形设置里给它选过「{pref_name(pref)}」了还是这样" if pref
+               else "这台电脑没法在 Windows 图形设置里换")
+        log(f"{where}（{why}）")
+        return None
+    try:
+        set_obs_preference(obs_dir, pref)
+    except OSError as e:
+        log(f"{where}；想在 Windows 图形设置里给 obs64.exe 选「{pref_name(pref)}」，写不进去（{e}）")
+        return None
+    if obs_preference(obs_dir) != pref:
+        log(f"{where}；想在 Windows 图形设置里给 obs64.exe 选「{pref_name(pref)}」，写了没生效")
+        return None
+    log(f"{where}（双显卡的电脑上桌面复制只能在接屏幕的显卡上做）。已在 Windows 的图形设置里把 Evo 带的 "
+        f"obs64.exe 设成「{pref_name(pref)}」（原来是{pref_name(current)}；只改了这一项，不碰游戏和别的程序），{then}")
+    return screen
+
+
+def look_at_gpus(log=print, whole_screen=True):
+    """记录程序一开始（看到 Apex 启动）在后台看一眼显卡，日志里写一行，以后排查用。2026-12-05 用户定的：查显卡拆成三步、
+    不堆在一起，这是第一步，只问 Windows（有几块显卡、屏幕接在哪块上、obs64.exe 在图形设置里选过没有），不开 OBS、不占显卡，
+    几十毫秒；第二步在后台探编码器时顺便看（warm_up），第三步开录前看（_adapter_check）。
+    whole_screen：开录时会录整个屏幕（显示器采集：Windows 10、设置里选了录整个屏幕）。
+    返回第二步要不要看（warm_up 的 check_gpu）：几块显卡能选、录整个屏幕时 True；只有一块显卡、只抓游戏窗口（窗口采集
+    跨显卡也抓得到）、找不到内置 OBS 时 False；查不出几块（Windows 太旧）照 whole_screen。出了想不到的错只说一句，照 whole_screen。"""
+    try:
+        obs_dir = find_dir()
+        if obs_dir is None:
+            return False
+        found = adapters()
+        screen = screen_gpu(monitor_of(None), found)
+        low, high = gpu_luids()
+
+        def name(luid):
+            return (gpu_by_luid(luid, found) or {}).get("name", "查不出名字")
+
+        if low is not None and low == high:
+            log(f"录像：看了一下显卡：这台电脑只有一块（{name(low)}），不用看内置 OBS 用的哪块")
+            return False
+        parts = [f"屏幕接在 {screen['name']} 上" if screen else "查不出屏幕接在哪块显卡上"]
+        if low is not None:
+            parts.append(f"Windows 图形设置里「节能」是 {name(low)}、「高性能」是 {name(high)}")
+        parts.append(f"Evo 带的 obs64.exe 的图形设置：{pref_name(obs_preference(obs_dir))}")
+        then = ("在后台探编码器时顺便看内置 OBS 用的是哪块" if whole_screen
+                else "录的是游戏窗口（窗口采集不挑显卡），不用看内置 OBS 用的哪块")
+        log("录像：看了一下显卡：" + "；".join(parts) + "。" + then)
+        return whole_screen
+    except Exception as e:
+        log(f"录像：看显卡时出错（{type(e).__name__}: {e}），不影响录像")
+        return whole_screen
+
+
 def obs_gpu(obs_dir, monitor, found=None):
     """内置 OBS 这次用哪块显卡：{"adapter": 写进 AdapterIdx 的编号（None 不写）, "gpu": 那块显卡的厂家（fits 用）,
     "prefer": 先用哪家的编码器（pick_encoder；None 照 config 的顺序）}。
@@ -798,10 +881,10 @@ def obs_gpu(obs_dir, monitor, found=None):
 
 # ---------- 写 OBS 的设置 ----------
 
-def probe_plan():
-    """探编码器用的设置：空场景、x264（obs-x264 一定在，不会弹"缺少编码器"）。"""
+def probe_plan(adapter=None):
+    """探编码器用的设置：空场景、x264（obs-x264 一定在，不会弹"缺少编码器"）。adapter：写进 AdapterIdx 的编号（None 不写）。"""
     return {"canvas": (1280, 720), "output": (1280, 720), "fps": 30, "encoder": "obs_x264", "encoder_settings": {},
-            "rec_dir": None, "tracks": 1, "track_names": {}, "sources": []}
+            "rec_dir": None, "tracks": 1, "track_names": {}, "sources": [], "adapter": adapter}
 
 
 def even(n):
@@ -1215,34 +1298,12 @@ class EmbeddedRecording(obs_control.ObsRecording):
         return status, before
 
     def _adapter_check(self, capture):
-        """录整个屏幕时给 _begin 的检查（OBS 启动好、开始录之前做一次）：OBS 用的显卡不是接屏幕的那块时（adapter_check），
+        """录整个屏幕时给 _begin 的检查（OBS 启动好、开始录之前做一次）：OBS 用的显卡不是接屏幕的那块时（fix_obs_gpu），
         在 Windows 图形设置里给 obs64.exe 选接屏幕的那块，返回 {"switch": True, "expect": 接屏幕的显卡}（start 再启动一次）；
         对得上、看不出来、换不了返回 None（照常开始录；换不了时日志里说一句）。"""
         def check(log_text):
-            screen = screen_gpu(capture.get("hmonitor"))
-            low, high = gpu_luids() if screen else (None, None)
-            current = obs_preference(self.obs_dir)
-            verdict, pref, name = adapter_check(log_text, screen, low, high, current)
-            if verdict == "ok":
-                return None
-            where = f"录像：内置 OBS 用的显卡（{name}）不是接着屏幕的那块（{screen['name']}），录整个屏幕会是黑的"
-            if verdict == "stuck":
-                why = (f"已经在 Windows 图形设置里给它选过「{pref_name(pref)}」了还是这样" if pref
-                       else "这台电脑没法在 Windows 图形设置里换")
-                self.log(f"{where}（{why}）")
-                return None
-            try:
-                set_obs_preference(self.obs_dir, pref)
-            except OSError as e:
-                self.log(f"{where}；想在 Windows 图形设置里给 obs64.exe 选「{pref_name(pref)}」，写不进去（{e}）")
-                return None
-            if obs_preference(self.obs_dir) != pref:
-                self.log(f"{where}；想在 Windows 图形设置里给 obs64.exe 选「{pref_name(pref)}」，写了没生效")
-                return None
-            self.log(f"{where}（双显卡的电脑上桌面复制只能在接屏幕的显卡上做）。已在 Windows 的图形设置里把 Evo 带的 "
-                     f"obs64.exe 设成「{pref_name(pref)}」（原来是{pref_name(current)}；只改了这一项，不碰游戏和别的程序），"
-                     "重新启动它")
-            return {"switch": True, "expect": screen}
+            screen = fix_obs_gpu(self.obs_dir, loaded_adapter(log_text), capture.get("hmonitor"), self.log, "重新启动它")
+            return {"switch": True, "expect": screen} if screen else None
         return check
 
     def _log_text(self, logs, before):
