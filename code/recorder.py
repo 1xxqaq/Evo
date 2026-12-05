@@ -84,6 +84,10 @@ class Options:
     audio_device_name: str = ""
     mic: bool = False  # 同时录麦克风（默认关）：开了以后第 1 条音轨是混好的，原声各自另存一条
     mic_volume: int = 100  # 麦克风的音量（%，设置页的滑块，0–200）
+    # 录哪个麦克风（反馈版 #19，2026-12-05：电脑上有几个麦克风时，Windows 默认的不一定是玩家说话用的那个）：
+    # 设备 ID（obs_engine.microphones），"" = Windows 默认；名字写日志用
+    mic_device: str = ""
+    mic_device_name: str = ""
 
 
 AUDIO_SOURCES = ("game", "system")
@@ -128,11 +132,12 @@ def track_title_args(tracks):
 
 
 AUDIO_DEVICE_KEY = "recording_audio_device"  # {"id": 设备 ID, "name": 名字}；没有 = Windows 默认（2026-12-02）
+MIC_DEVICE_KEY = "recording_mic_device"  # 录哪个麦克风，写法同上（反馈版 #19，2026-12-05）
 
 
-def device_choice(settings):
-    """设置里选的播放设备 (ID, 名字)，没选（Windows 默认）、不对的是 ("", "")。"""
-    value = settings.get(AUDIO_DEVICE_KEY)
+def device_choice(settings, key=AUDIO_DEVICE_KEY):
+    """设置里选的播放设备（key 换成 MIC_DEVICE_KEY 是麦克风）(ID, 名字)，没选（Windows 默认）、不对的是 ("", "")。"""
+    value = settings.get(key)
     if isinstance(value, dict) and isinstance(value.get("id"), str) and value["id"]:
         return value["id"], str(value.get("name") or "")
     return "", ""
@@ -142,6 +147,7 @@ def options_from(settings, rules=None):
     """设置（settings.json 的内容）→ Options。没设过的、配置里已经没有的那一档（比如以前的 "low"）用默认。"""
     rules = rules or load_rules()
     default = Options()
+    mic_device, mic_device_name = device_choice(settings, MIC_DEVICE_KEY)
 
     def pick(key, allowed, fallback, cast=str):
         try:
@@ -159,7 +165,8 @@ def options_from(settings, rules=None):
                    audio_source=pick("recording_audio_source", AUDIO_SOURCES, default.audio_source),
                    audio_device=device_choice(settings)[0], audio_device_name=device_choice(settings)[1],
                    mic=settings.get("recording_mic") is True,
-                   mic_volume=pick("recording_mic_volume", range(MIC_VOLUME[0], MIC_VOLUME[1] + 1), default.mic_volume, int))
+                   mic_volume=pick("recording_mic_volume", range(MIC_VOLUME[0], MIC_VOLUME[1] + 1), default.mic_volume, int),
+                   mic_device=mic_device, mic_device_name=mic_device_name)
 
 
 _user32 = ctypes.WinDLL("user32")

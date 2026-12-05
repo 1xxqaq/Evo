@@ -503,6 +503,18 @@ def playback_devices():
     """正在用的播放设备 [{"id": 设备 ID（OBS 的 wasapi_output_capture 的 device_id 就是它）, "name": 名字,
     "default": 是不是 Windows 默认的}]，按 Windows 列的顺序。只读 Windows 的音频设备列表（MMDevice 接口），不录、不改；
     设置页列给玩家选、开录时核对选的还在不在（2026-12-02）。只在本机用，不进匿名统计。出错返回 []（或读到的那几个）。"""
+    return _audio_devices(0, 0)  # eRender；OBS 录默认播放设备用 eConsole（Windows 声音设置里的"默认设备"）
+
+
+def microphones():
+    """正在用的麦克风，和 playback_devices 一样（id 就是 OBS 的 wasapi_input_capture 的 device_id；反馈版 #19，2026-12-05）。
+    "default" 是 Windows 的"默认通信设备"：OBS 的 device_id "default" 录麦克风时用的是它（OBS 33.0.1 源码
+    plugins/win-wasapi/win-wasapi.cpp：输入用 eCommunications、输出用 eConsole），设置页写"现在是：…"要和 OBS 真录的对上。"""
+    return _audio_devices(1, 2)  # eCapture、eCommunications
+
+
+def _audio_devices(flow, role):
+    """读 Windows 的音频设备列表：flow 0 = 播放（eRender）、1 = 录音（eCapture）；role 是认哪一个为默认（0 eConsole、2 eCommunications）。"""
     ole32 = ctypes.WinDLL("ole32")
     hr = ole32.CoInitializeEx(None, 2)  # COINIT_APARTMENTTHREADED；已经初始化过（别的模式）也照样往下做
     out, enum = [], ctypes.c_void_p()
@@ -512,15 +524,15 @@ def playback_devices():
             return out
         default_id = None
         device = ctypes.c_void_p()
-        try:  # IMMDeviceEnumerator::GetDefaultAudioEndpoint(eRender, eConsole)
-            _com(enum, 4, 0, 0, ctypes.byref(device), argtypes=(ctypes.c_int, ctypes.c_int, ctypes.POINTER(ctypes.c_void_p)))
+        try:  # IMMDeviceEnumerator::GetDefaultAudioEndpoint(flow, role)
+            _com(enum, 4, flow, role, ctypes.byref(device), argtypes=(ctypes.c_int, ctypes.c_int, ctypes.POINTER(ctypes.c_void_p)))
             default_id = _device_id(ole32, device)
         except OSError:
             pass
         finally:
             _release(device)
-        found = ctypes.c_void_p()  # EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE)
-        _com(enum, 3, 0, 1, ctypes.byref(found), argtypes=(ctypes.c_int, wt.DWORD, ctypes.POINTER(ctypes.c_void_p)))
+        found = ctypes.c_void_p()  # EnumAudioEndpoints(flow, DEVICE_STATE_ACTIVE)
+        _com(enum, 3, flow, 1, ctypes.byref(found), argtypes=(ctypes.c_int, wt.DWORD, ctypes.POINTER(ctypes.c_void_p)))
         try:
             count = wt.UINT()
             _com(found, 3, ctypes.byref(count), argtypes=(ctypes.POINTER(wt.UINT),))
@@ -1000,7 +1012,7 @@ def make_plan(rules, options, encoder, capture, rec_dir):
         elif capture.get("spec"):
             sound = ("game", {"kind": "wasapi_process_output_capture", "name": GAME_AUDIO,
                               "settings": {"window": capture["spec"], "priority": 2}})
-    mic = {"kind": "wasapi_input_capture", "name": MIC, "settings": {"device_id": "default"},
+    mic = {"kind": "wasapi_input_capture", "name": MIC, "settings": {"device_id": options.mic_device or "default"},  # 选的麦克风（反馈版 #19）
            "volume": options.mic_volume / 100} if options.audio and options.mic else None
     tracks, names = [], {}
     if sound and mic:  # 第 1 条混好的，后面原声各一条（和 Evo 自己录一样）
@@ -1325,14 +1337,19 @@ class EmbeddedRecording(obs_control.ObsRecording):
 
     def _check_device(self, opts):
         """录电脑上所有的声音、设置里选了播放设备：现在没连着（耳机拔了）就这一局录 Windows 默认的，日志里说一句。
-        读不出设备列表（[]）时照设置的录。"""
-        if not (opts.audio and opts.audio_source == "system" and opts.audio_device):
-            return
-        ids = {d["id"] for d in playback_devices()}
-        if ids and opts.audio_device not in ids:
-            self.log(f"录像：设置里选的播放设备（{opts.audio_device_name or opts.audio_device}）现在没连着，"
-                     "这一局录 Windows 默认的播放设备")
-            opts.audio_device = opts.audio_device_name = ""
+        录麦克风、设置里选了麦克风也一样（反馈版 #19）。读不出设备列表（[]）时照设置的录。"""
+        if opts.audio and opts.audio_source == "system" and opts.audio_device:
+            ids = {d["id"] for d in playback_devices()}
+            if ids and opts.audio_device not in ids:
+                self.log(f"录像：设置里选的播放设备（{opts.audio_device_name or opts.audio_device}）现在没连着，"
+                         "这一局录 Windows 默认的播放设备")
+                opts.audio_device = opts.audio_device_name = ""
+        if opts.audio and opts.mic and opts.mic_device:
+            ids = {d["id"] for d in microphones()}
+            if ids and opts.mic_device not in ids:
+                self.log(f"录像：设置里选的麦克风（{opts.mic_device_name or opts.mic_device}）现在没连着，"
+                         "这一局录 Windows 默认的麦克风")
+                opts.mic_device = opts.mic_device_name = ""
 
     def _ask(self, command, timeout=2.0):
         return pipe_request(self.pipe, command, timeout)
@@ -1415,8 +1432,10 @@ class EmbeddedRecording(obs_control.ObsRecording):
     def start_text(self, fps):
         where = "只抓游戏窗口" if self.capture_mode == "window" else "整个主显示器"
         bf = self.plan["encoder_settings"].get("bf")
-        device = f"（{self.options.audio_device_name or self.options.audio_device}）" if self.options.audio_device else ""
-        sounds = "和".join(TRACK_NAMES.get(t, t) + (device if t == "system" else "") for t in self.plan["audio_tracks"] if t != "mix")
+        o = self.options
+        device = {"system": f"（{o.audio_device_name or o.audio_device}）" if o.audio_device else "",
+                  "mic": f"（{o.mic_device_name or o.mic_device}）" if o.mic_device else ""}  # 选了设备时写上是哪个
+        sounds = "和".join(TRACK_NAMES.get(t, t) + device.get(t, "") for t in self.plan["audio_tracks"] if t != "mix")
         gpu = f"显卡 {self.gpu}，" if self.gpu else ""
         return (f"录像：开始（内置 OBS {self.version}，{where}，{self.size[0]}×{self.size[1]} {fps:g} 帧，{self.encoder}，{gpu}"
                 f"{self.plan['bitrate'] / 1e6:.0f} Mbps，{f'B 帧 {bf}' if bf else '不开 B 帧'}{'，录' + sounds if sounds else ''}）")
@@ -1512,22 +1531,24 @@ class EmbeddedRecording(obs_control.ObsRecording):
 MIC_PLAN_SIZE = (320, 180)  # 测试麦克风时 OBS 也要录画面：画布小、空场景，x264 编（一定有，这么小几乎不占 CPU）
 
 
-def mic_plan(rec_dir):
-    """测试麦克风用的设置：只有麦克风一个源（音量 100%：页面按滑块的音量放），一条音轨。"""
+def mic_plan(rec_dir, device=""):
+    """测试麦克风用的设置：只有麦克风一个源（音量 100%：页面按滑块的音量放），一条音轨。device：麦克风的 ID，"" = Windows 默认。"""
     return {"canvas": MIC_PLAN_SIZE, "output": MIC_PLAN_SIZE, "fps": 30, "encoder": "obs_x264",
             "encoder_settings": {"rate_control": "CBR", "bitrate": 200, "keyint_sec": 2},
             "rec_dir": rec_dir, "tracks": 1, "track_names": {1: TRACK_NAMES["mic"]},
-            "sources": [{"kind": "wasapi_input_capture", "name": MIC, "settings": {"device_id": "default"},
+            "sources": [{"kind": "wasapi_input_capture", "name": MIC, "settings": {"device_id": device or "default"},
                          "volume": 1.0, "mixers": 1}]}
 
 
 class MicCheck(threading.Thread):
-    """用内置 OBS 录 seconds 秒默认麦克风（2026-11-30 用户定的：测试麦克风也用内置 OBS 录，和对局里录的一样）。
+    """用内置 OBS 录 seconds 秒麦克风（2026-11-30 用户定的：测试麦克风也用内置 OBS 录，和对局里录的一样）。
+    device：录哪个麦克风（设置页下拉框里选的，反馈版 #19），"" = Windows 默认。
     state：starting（OBS 在启动，约 1–2 秒）→ recording（left 还剩几秒、level 实时音量峰值 0–1）→ done（path 录好的文件）/ error。"""
 
-    def __init__(self, obs_dir, folder, seconds, poll=0.1):
+    def __init__(self, obs_dir, folder, seconds, poll=0.1, device=""):
         super().__init__(name="内置 OBS 测试麦克风", daemon=True)
         self.obs_dir, self.folder, self.seconds, self.poll = Path(obs_dir), Path(folder), seconds, poll
+        self.device = device
         self.state, self.error, self.path, self.level, self.until = "starting", None, None, 0.0, None
         self.pipe = f"evo-obs-mic-{os.getpid()}-{secrets.token_hex(6)}"
 
@@ -1543,7 +1564,7 @@ class MicCheck(threading.Thread):
         try:
             self.folder.mkdir(parents=True, exist_ok=True)
             with config_lock(self.obs_dir):
-                write_config(self.obs_dir, mic_plan(self.folder))
+                write_config(self.obs_dir, mic_plan(self.folder, self.device))
                 proc = launch(self.obs_dir, self.pipe)
                 started = self._start(proc)
             self.until = time.monotonic() + self.seconds

@@ -109,6 +109,7 @@ AUDIO_SOURCE_NAMES = {"game": "只录 Apex 的声音", "system": "电脑上所�
 # 电脑上所有的声音录哪个播放设备（2026-12-02 用户要的）：下面那句是用户改定的说法
 DEVICE_HINT = "建议选择和你的游戏、语音软件一样的输出设备"
 PLAYBACK_DEVICES = None  # 测试用：换掉列播放设备（默认 obs_engine.playback_devices）
+MICROPHONES = None  # 测试用：换掉列麦克风（默认 obs_engine.microphones）
 MIC_TEST_SECONDS = 5  # 测试麦克风录几秒（2026-11-21 用户要的，像 Zoom 那样：录一段、按滑块的音量放给自己听）
 MIC_TEST_DIR = Path(tempfile.gettempdir())  # 测试录音只放临时文件夹：每次一个新文件（上一段可能还被播放占着，Windows 删不掉），
 # 旧的能删就删，面板关掉时再删一遍
@@ -796,6 +797,7 @@ def settings_view():
                    for k in rules["encoders"]],
         "audio_sources": [{"value": k, "name": AUDIO_SOURCE_NAMES.get(k, k)} for k in recorder.AUDIO_SOURCES],
         "devices": device_options(settings) if enabled and strategy == "evo" else [], "device_hint": DEVICE_HINT,
+        "mics": mic_options(settings) if enabled and strategy == "evo" else [],  # 录哪个麦克风（反馈版 #19）
         "mic_volume_range": recorder.MIC_VOLUME, "mic_test_seconds": MIC_TEST_SECONDS,
         "current": opts, "estimates": estimates,
         "estimate": estimates.get(f"{recorder.CUSTOM}|{opts['kbps']}" if custom
@@ -811,11 +813,25 @@ def _playback_devices():
     return (PLAYBACK_DEVICES or obs_engine.playback_devices)()
 
 
+def _microphones():
+    return (MICROPHONES or obs_engine.microphones)()
+
+
 def device_options(settings, found=None):
     """设置页"录哪个播放设备"的下拉框：第一项 Windows 默认（写着现在默认的是哪个），后面是正在用的播放设备；
     选过的设备现在没连着时也列出来（写"没连着"），免得玩家以为设置丢了。[{"value": 设备 ID 或 "", "name", "selected"}]。"""
     found = _playback_devices() if found is None else found
-    chosen, chosen_name = recorder.device_choice(settings)
+    return _device_list(found, *recorder.device_choice(settings))
+
+
+def mic_options(settings, found=None):
+    """设置页"录哪个麦克风"的下拉框（反馈版 #19），写法和 device_options 一样："Windows 默认（现在是：…）"写的是
+    Windows 的默认通信设备，OBS 录默认麦克风用的就是它（obs_engine.microphones）。"""
+    found = _microphones() if found is None else found
+    return _device_list(found, *recorder.device_choice(settings, recorder.MIC_DEVICE_KEY))
+
+
+def _device_list(found, chosen, chosen_name):
     default = next((d["name"] for d in found if d.get("default")), None)
     out = [{"value": "", "name": f"Windows 默认（现在是：{default}）" if default else "Windows 默认", "selected": not chosen}]
     out += [{"value": d["id"], "name": d["name"], "selected": d["id"] == chosen} for d in found]
@@ -839,17 +855,21 @@ class MicTest:
             if old != keep:
                 shutil.rmtree(old, ignore_errors=True) if old.is_dir() else old.unlink(missing_ok=True)
 
-    def start(self):
+    def start(self, device=""):
+        """device：录哪个麦克风（""= Windows 默认）；现在没连着的录 Windows 默认，和对局里一样（obs_engine._check_device）。"""
         with self.lock:
             if self.check is not None and self.check.state in ("starting", "recording"):
                 return "正在录，等这一段录完"
             obs_dir = _obs_dir()
             if obs_dir is None:
                 return NO_OBS
+            if device:
+                ids = {d["id"] for d in _microphones()}
+                device = device if not ids or device in ids else ""
             self.count += 1
             folder = MIC_TEST_DIR / f"evo_mic_test_{os.getpid()}_{self.count}"
             self.clean()
-            self.check = (MIC_CHECK or obs_engine.MicCheck)(obs_dir, folder, MIC_TEST_SECONDS)
+            self.check = (MIC_CHECK or obs_engine.MicCheck)(obs_dir, folder, MIC_TEST_SECONDS, device=device)
             self.check.start()
             return None
 
@@ -1101,10 +1121,27 @@ def save_mic_volume():
     return _done("mic", "保存了")
 
 
+@bp.post("/settings/recording/mic-device")
+def save_mic_device():
+    """录哪个麦克风（反馈版 #19，2026-12-05）：改了就存（data-autosave）。""= Windows 默认；只认下拉框里列出来的
+    （正在用的麦克风，或原来选的、现在没连着的）。"""
+    device = request.form.get("device", "")
+    if device not in {o["value"] for o in mic_options(app_settings.load())}:
+        return _done("mic", "没保存：这个麦克风现在没有了，刷新一下页面再选", error=True)
+    if device != recorder.device_choice(app_settings.load(), recorder.MIC_DEVICE_KEY)[0]:
+        found = {d["id"]: d["name"] for d in _microphones()}
+        app_settings.set_value(recorder.MIC_DEVICE_KEY, {"id": device, "name": found.get(device, "")} if device else None)
+    return _done("mic", "保存了：从下一局开始录这个麦克风")
+
+
 @bp.post("/settings/recording/mic-test")
 def start_mic_test():
-    """开始测试麦克风：录 MIC_TEST_SECONDS 秒。回答 {ok, seconds} 或 {ok: false, error}。"""
-    problem = mic_test.start()
+    """开始测试麦克风：录 MIC_TEST_SECONDS 秒。回答 {ok, seconds} 或 {ok: false, error}。
+    录下拉框里现在选的那个麦克风（页面带上 device；没带时录设置里存的）。"""
+    device = request.form.get("device")
+    if device is None or device not in {o["value"] for o in mic_options(app_settings.load())}:
+        device = recorder.device_choice(app_settings.load(), recorder.MIC_DEVICE_KEY)[0]
+    problem = mic_test.start(device)
     if problem:
         return jsonify({"ok": False, "error": problem})
     return jsonify({"ok": True, "seconds": MIC_TEST_SECONDS})

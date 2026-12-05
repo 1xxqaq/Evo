@@ -177,6 +177,46 @@ def unit_checks(tmp):
     out[f"开录时选的播放设备还在：照它录；读不出列表：照设置；没连着（耳机拔了）：这一局录默认，日志说一句（{logs}）"] = (
         kept == "{dev-headset}" and unknown == "{dev-headset}" and rec.options.audio_device == ""
         and len(logs) == 1 and "耳机 (HyperX Cloud III)" in logs[0] and "没连着" in logs[0])
+    # 录哪个麦克风（反馈版 #19，2026-12-05：有几个麦克风时，Windows 默认的不一定是玩家说话用的那个）
+    mic_of = lambda plan: [s["settings"]["device_id"] for s in plan["sources"] if s["kind"] == "wasapi_input_capture"]
+    with_mic = obs_engine.make_plan(rules, recorder.Options(audio=True, mic=True, mic_device="{mic-headset}"),
+                                    "obs_nvenc_h264_tex", window, tmp / "rec")
+    default_mic = obs_engine.make_plan(rules, recorder.Options(audio=True, mic=True), "obs_nvenc_h264_tex", window, tmp / "rec")
+    no_mic = obs_engine.make_plan(rules, recorder.Options(audio=True, mic=False, mic_device="{mic-headset}"),
+                                  "obs_nvenc_h264_tex", window, tmp / "rec")
+    chosen = recorder.options_from({"recording_mic_device": {"id": "{mic-headset}", "name": "麦克风 (HyperX Cloud III)"}}, rules)
+    junk = [recorder.options_from({"recording_mic_device": v}, rules).mic_device for v in ("麦克风", {"id": 3}, {"name": "x"}, None)]
+    out[f"麦克风：录设置里选的（{mic_of(with_mic)}），没选录默认（{mic_of(default_mic)}），不录麦克风时没有（{mic_of(no_mic)}）；"
+        f"设置读得对、和播放设备分开，乱的当没选（{junk}）"] = (
+        mic_of(with_mic) == ["{mic-headset}"] and mic_of(default_mic) == ["default"] and mic_of(no_mic) == []
+        and (chosen.mic_device, chosen.mic_device_name) == ("{mic-headset}", "麦克风 (HyperX Cloud III)")
+        and chosen.audio_device == "" and junk == ["", "", "", ""])
+    out[f"测试麦克风：录选的那个（{mic_of(obs_engine.mic_plan(tmp, '{mic-headset}'))}），没选录默认（{mic_of(obs_engine.mic_plan(tmp))}）"] = (
+        mic_of(obs_engine.mic_plan(tmp, "{mic-headset}")) == ["{mic-headset}"] and mic_of(obs_engine.mic_plan(tmp)) == ["default"])
+    logs = []
+    rec = obs_engine.EmbeddedRecording("ffmpeg.exe", recorder.Options(audio=True, mic=True, mic_device="{mic-headset}",
+                                                                    mic_device_name="麦克风 (HyperX Cloud III)"),
+                                       tmp / "rec", log=logs.append, rules=rules, obs_dir=fake)
+    real_mics, real_devices = obs_engine.microphones, obs_engine.playback_devices
+    try:
+        obs_engine.playback_devices = lambda: (_ for _ in ()).throw(AssertionError("没选播放设备，不该去读"))
+        obs_engine.microphones = lambda: [{"id": "{mic-headset}", "name": "麦克风 (HyperX Cloud III)", "default": False}]
+        rec._check_device(rec.options)
+        kept = rec.options.mic_device
+        obs_engine.microphones = lambda: []  # 读不出设备列表：照设置的录
+        rec._check_device(rec.options)
+        unknown = rec.options.mic_device
+        obs_engine.microphones = lambda: [{"id": "{mic-ngenuity}", "name": "NGENUITY - Microphone", "default": True}]
+        rec._check_device(rec.options)  # 耳机拔了
+    finally:
+        obs_engine.microphones, obs_engine.playback_devices = real_mics, real_devices
+    out[f"开录时选的麦克风还在：照它录；读不出列表：照设置；没连着（耳机拔了）：这一局录默认，日志说一句（{logs}）"] = (
+        kept == "{mic-headset}" and unknown == "{mic-headset}" and rec.options.mic_device == ""
+        and len(logs) == 1 and "麦克风 (HyperX Cloud III)" in logs[0] and "没连着" in logs[0])
+    found = obs_engine.microphones()
+    out[f"读得出这台电脑的麦克风列表（{len(found)} 个，最多一个是默认，每个都有 ID 和名字）"] = (
+        isinstance(found, list) and sum(1 for d in found if d["default"]) <= 1
+        and all(d["id"] and d["name"] for d in found))
     silent = obs_engine.make_plan(rules, recorder.Options(audio=False), "obs_nvenc_h264_tex",
                                   {"mode": "monitor", "spec": None, "size": (1920, 1200), "monitor_id": "MON"}, tmp / "rec")
     out["不录声音、录整个屏幕：只有显示器采集（亮着），没有声音源"] = (

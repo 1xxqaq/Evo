@@ -1985,9 +1985,10 @@ button.watch-mate:focus-visible { outline: 2px solid var(--p3-bg); outline-offse
 .rec-head-side { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
 .rec-empty p { margin: 0; }
 /* 录哪个播放设备（设置页，2026-12-02）：设备名字很长，下拉框会把左边的说明挤成一窄条——这一行上下排，说明占满一行，下拉框放下面、跟着内容区宽 */
-#rec-device-row { flex-wrap: wrap; gap: 8px 20px; }
-#rec-device-row > .setting-text { flex: 1 1 100%; }
-#rec-device-row > select { flex: 1 1 auto; width: 100%; max-width: 560px; min-width: 0; }
+/* 录哪个麦克风（2026-12-05，反馈版 #19）一样 */
+#rec-device-row, #rec-mic-device-row { flex-wrap: wrap; gap: 8px 20px; }
+#rec-device-row > .setting-text, #rec-mic-device-row > .setting-text { flex: 1 1 100%; }
+#rec-device-row > select, #rec-mic-device-row > select { flex: 1 1 auto; width: 100%; max-width: 560px; min-width: 0; }
 /* 没开过录像时的试验阶段提示（2026-12-01 用户要的）：标题、一段说明（正文颜色，不用灰字，读得清）、主按钮，居中 */
 .rec-intro { display: flex; flex-direction: column; align-items: center; gap: 12px; }
 .rec-intro-title { color: var(--text); font-size: 16px; font-weight: 600; }

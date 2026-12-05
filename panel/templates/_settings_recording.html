@@ -295,6 +295,21 @@
         </button>
       </form>
     </div>
+    {# 录哪个麦克风（反馈版 #19，2026-12-05 用户定的：一直显示，开关关着也能选、能测；不写说明）：改了就存，
+       下面的"测试"录这里选的那个。设备名字很长，和"录哪个播放设备"一样上下排 #}
+    {% if rec.mics %}
+    <form method="post" action="{{ url_for('recordings.save_mic_device') }}" class="setting" id="rec-mic-device-row" data-autosave>
+      <input type="hidden" name="token" value="{{ token }}">
+      <div class="setting-text">
+        <label class="setting-name" for="rec-mic-device">录哪个麦克风</label>
+        <div class="setting-desc autosave-status" id="rec-mic-device-status" data-autosave-status role="status" aria-live="polite"></div>
+      </div>
+      <select id="rec-mic-device" name="device">
+        {% for one in rec.mics %}<option value="{{ one.value }}" {{ 'selected' if one.selected }}>{{ one.name }}</option>{% endfor %}
+      </select>
+      <noscript><button type="submit" class="btn">保存</button></noscript>
+    </form>
+    {% endif %}
     <form method="post" action="{{ url_for('recordings.save_mic_volume') }}" class="setting" id="rec-mic-form"
           data-test="{{ url_for('recordings.start_mic_test') }}" data-status="{{ url_for('recordings.mic_test_status') }}"
           data-audio="{{ url_for('recordings.mic_test_audio') }}" data-seconds="{{ rec.mic_test_seconds }}">
@@ -607,8 +622,9 @@
         replayBtn.hidden = true;
         delete status.dataset.left;
         say("准备录音……");
-        var body = new FormData();
+        var body = new FormData(), pick = document.getElementById("rec-mic-device");
         body.append("token", form.elements.token.value);
+        if (pick) body.append("device", pick.value);  // 录下拉框里现在选的那个麦克风（反馈版 #19）
         fetch(form.dataset.test, { method: "POST", body: body, headers: headers }).then(function (r) { return r.json(); })
           .then(function (r) {
             if (!r.ok) { testBtn.disabled = false; say(r.error || "测试不了"); return; }
