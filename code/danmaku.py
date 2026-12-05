@@ -26,6 +26,7 @@ import urllib.parse
 
 import bili_login
 import live_status
+import watch_proxy
 
 KEEP_SECONDS = 6 * 3600  # B站签名用的 key、游客的设备号记这么久
 # B站 WBI 签名：把两个 key 接起来，照这张表挑字符，取前 32 个
@@ -53,7 +54,8 @@ def douyu(room, get=None):
     url = cfg.get("danmaku_url")
     if not isinstance(url, str) or not url.startswith("wss://"):
         return None
-    body = (get or live_status.fetch)(cfg["info_url"].format(room=room), live_status._headers("douyu", room))
+    with watch_proxy.scope("douyu"):
+        body = (get or live_status.fetch)(cfg["info_url"].format(room=room), live_status._headers("douyu", room))
     rid = douyu_room(body)
     if rid is None:
         raise live_status.StatusError("斗鱼回的数据里没有房间号")

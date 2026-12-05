@@ -450,7 +450,10 @@
     </section>
 
     {# 电竞页的关注（2026-11-20 用户要的）：关注的主播开播时用 Windows 通知提醒。第一次关注时电竞页问过一次，这里随时能改；
-       开着时托盘里的 Evo 每 5 分钟向直播平台问一次，只问关注的主播（panel_esports.py 的 /esports/follow-notify） #}
+       开着时托盘里的 Evo 每 5 分钟向直播平台问一次，只问关注的主播（panel_esports.py 的 /esports/follow-notify）。
+       直播独立代理（Issue #17、PR #33）：默认关闭；开启后仅 Twitch 等境外平台走这里填的 HTTP 代理，B站/斗鱼/抖音/虎牙直连，不改系统代理。
+       名字下面不写说明（2026-12-05"文字说明越少越好"）；代理地址改了就存（按回车、粘贴、点别处），开着却没填地址时写一句；
+       "测试代理"的结果另起一行（和"已保存"分开：点按钮时框失去焦点会先存一次，两个结果不互相盖掉） #}
     <section class="card settings-card" aria-labelledby="h-follow">
       <h2 id="h-follow">电竞</h2>
       <div class="setting">
@@ -468,6 +471,38 @@
             <span class="switch-state" aria-hidden="true">{{ '已开启' if esports_follow.notify else '已关闭' }}</span>
           </button>
         </form>
+      </div>
+      <div class="setting">
+        <div class="setting-text">
+          <div class="setting-name" id="esports-proxy-name">直播独立代理</div>
+        </div>
+        <form method="post" action="{{ url_for('esports.proxy_setting') }}">
+          <input type="hidden" name="token" value="{{ token }}">
+          <input type="hidden" name="on" value="{{ '0' if esports_proxy.enabled else '1' }}">
+          <button type="submit" class="switch" role="switch" aria-checked="{{ 'true' if esports_proxy.enabled else 'false' }}"
+                  aria-labelledby="esports-proxy-name">
+            <span class="switch-track" aria-hidden="true"><span class="switch-knob"></span></span>
+            <span class="switch-state" aria-hidden="true">{{ '已开启' if esports_proxy.enabled else '已关闭' }}</span>
+          </button>
+        </form>
+      </div>
+      <div class="setting setting-block">
+        <div class="setting-text">
+          <label class="setting-name" for="esports-proxy-url">代理地址</label>
+          <form method="post" action="{{ url_for('esports.proxy_setting') }}" class="proxy-form" id="esports-proxy-form" data-autosave>
+            <input type="hidden" name="token" value="{{ token }}">
+            <div class="proxy-row">
+              <input type="text" id="esports-proxy-url" name="url" value="{{ esports_proxy.url }}" autocomplete="off" spellcheck="false"
+                     maxlength="256" placeholder="http://127.0.0.1:7890" aria-describedby="esports-proxy-status esports-proxy-test-status">
+              <button type="button" class="btn" id="esports-proxy-test">测试代理</button>
+              <noscript><button type="submit" class="btn">保存</button></noscript>
+            </div>
+            {% set proxy_missing = esports_proxy.enabled and not esports_proxy.valid %}
+            <div class="setting-desc autosave-status{{ ' update-error' if proxy_missing }}" id="esports-proxy-status" data-autosave-status
+                 role="{{ 'alert' if proxy_missing else 'status' }}" aria-live="polite">{{ '还没填代理地址，Twitch 连不上' if proxy_missing }}</div>
+            <div class="setting-desc autosave-status" id="esports-proxy-test-status" role="status" aria-live="polite"></div>
+          </form>
+        </div>
       </div>
     </section>
 
@@ -1036,6 +1071,47 @@
     });
     load(false);
   })();
+  // 直播独立代理：测试代理连通性（不修改设置，也不改系统代理）。结果写在自己那一行（esports-proxy-test-status），
+  // 不和改了就存的"已保存"共用：点按钮时框失去焦点会先存一次，共用一行的话两个结果会互相盖掉
+  (function () {
+    var form = document.getElementById("esports-proxy-form");
+    var btn = document.getElementById("esports-proxy-test");
+    var input = document.getElementById("esports-proxy-url");
+    var status = document.getElementById("esports-proxy-test-status");
+    if (!form || !btn || !input || !status) return;
+    input.addEventListener("input", function () {  // 地址改了：上一次的测试结果说的是旧地址，清掉
+      status.classList.remove("rec-saved", "update-error");
+      status.textContent = "";
+    });
+    btn.addEventListener("click", function () {
+      btn.disabled = true;
+      btn.setAttribute("aria-busy", "true");
+      btn.textContent = "正在测试…";
+      status.classList.remove("rec-saved", "update-error");
+      status.textContent = "";
+      var body = new FormData();
+      body.append("token", form.elements.token.value);
+      body.append("url", input.value);
+      fetch("{{ url_for('esports.proxy_test') }}", { method: "POST", body: body })
+        .then(function (r) { return r.json(); })
+        .then(function (res) {
+          status.classList.toggle("rec-saved", !!res.ok);
+          status.classList.toggle("update-error", !res.ok);
+          status.textContent = res.ok ? (res.message || "代理可用") : (res.error || "代理不可用");
+        })
+        .catch(function () {
+          status.classList.remove("rec-saved");
+          status.classList.add("update-error");
+          status.textContent = "测试失败：Evo 窗口和后台断开了";
+        })
+        .finally(function () {
+          btn.disabled = false;
+          btn.removeAttribute("aria-busy");
+          btn.textContent = "测试代理";
+        });
+    });
+  })();
+
   // 删截图：确认后按钮变成"正在删除…"（截图多时要一两秒）
   document.getElementById("clean-form").addEventListener("submit", function (e) {
     if (e.defaultPrevented) return;  // 确认框里点了"取消"

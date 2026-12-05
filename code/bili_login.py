@@ -28,6 +28,7 @@ import urllib.request
 
 import live_status
 import secret_store
+import watch_proxy
 from paths import DB_PATH
 
 CONFIG = live_status.PLATFORMS["bilibili"]
@@ -49,13 +50,13 @@ class BiliError(Exception):
 def request(url, cookie="", form=None):
     """问 B站的一个接口：返回 (解析好的 JSON, 回包里给的 Cookie {名字: 值})。测试时整个换掉。"""
     jar = http.cookiejar.CookieJar()
-    opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(jar))
     headers = {"User-Agent": CONFIG["user_agent"], "Referer": "https://www.bilibili.com/", "Origin": "https://www.bilibili.com"}
     if cookie:
         headers["Cookie"] = cookie
     data = urllib.parse.urlencode(form).encode("ascii") if form is not None else None
     try:
-        with opener.open(urllib.request.Request(url, data=data, headers=headers), timeout=TIMEOUT) as response:
+        with watch_proxy.urlopen("bilibili", urllib.request.Request(url, data=data, headers=headers),
+                                 timeout=TIMEOUT, cookies=jar) as response:
             body = json.loads(response.read(1_000_000).decode("utf-8"))
     except urllib.error.HTTPError as e:
         raise BiliError(f"B站回了 HTTP {e.code}") from e

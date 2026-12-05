@@ -34,6 +34,7 @@ import bili_login
 import flv_relay
 import hls_relay
 import live_status
+import watch_proxy
 
 CONFIG = bili_login.CONFIG
 TIMEOUT = live_status.CONFIG["timeout"]
@@ -142,14 +143,14 @@ def _request(url):
 
 def fetch(url):
     """取 HLS 的播放列表或一段视频，返回字节；连不上、不是 200 抛 OSError（hls_relay 用）。"""
-    with urllib.request.urlopen(_request(url), timeout=TIMEOUT) as response:
+    with watch_proxy.urlopen("bilibili", _request(url), timeout=TIMEOUT) as response:
         return response.read(MAX_SEGMENT)
 
 
 def open_stream(url, wait=TIMEOUT):
     """连上 FLV 的视频服务器，返回可以 read() 的东西。连不上抛 BiliPlayError。"""
     try:
-        return urllib.request.urlopen(_request(url), timeout=wait)
+        return watch_proxy.urlopen("bilibili", _request(url), timeout=wait)
     except urllib.error.HTTPError as e:
         raise BiliPlayError(f"B站的视频服务器回了 HTTP {e.code}") from e
     except OSError as e:

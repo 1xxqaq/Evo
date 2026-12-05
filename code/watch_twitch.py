@@ -14,9 +14,10 @@ TS 流给页面里的 mpegts.js），**不用** Twitch 官方的嵌入播放器�
   一律经本机中转（hls_relay.py），不让页面直连：取流只在玩家自己的电脑上、不存盘、不转推
 - **广告照放，不过滤**：Twitch 有时把广告插进视频（播放列表里的 #EXT-X-DATERANGE CLASS="twitch-stitched-ad"、
   #EXT-X-DISCONTINUITY）。Evo 原样转，不识别、不跳过、不去掉（PureLive 也不去）
-- **中国大陆上不去 Twitch**：玩家要自己开着能访问国外网站的工具（系统代理或 TUN），Evo 不加任何代理设置
-  （Python 的 urllib 和 WebView2 在 Windows 上本来就跟着系统代理走）。连不上时抛的 TwitchPlayError 带着
-  unreachable=True，面板据此告诉玩家"连不上 Twitch：在国内要能访问国外网站"
+- **中国大陆上不去 Twitch**：玩家要自己开着能访问国外网站的工具（系统代理或 TUN）；默认跟着系统代理走
+  （Python 的 urllib 和 WebView2 在 Windows 上本来就这样），设置页开了"直播独立代理"时走玩家填的 HTTP 代理
+  （watch_proxy.py，2026-12-05 起）。连不上时抛的 TwitchPlayError 带着 unreachable=True，面板据此告诉玩家
+  "连不上 Twitch：在国内要能访问国外网站"（开了直播独立代理时说是代理不可用）
 - 令牌、签名、段地址都不写进日志（日志里只有平台、房间号、清晰度和"接不接得上"）
 
 用法：python code/watch_twitch.py 登录名 [清晰度]   → 打印清晰度和实际给的那一档（地址只打印主机和路径开头）
@@ -34,6 +35,7 @@ import urllib.request
 
 import hls_relay
 import live_status
+import watch_proxy
 
 CONFIG = live_status.PLATFORMS["twitch"]
 TIMEOUT = CONFIG.get("timeout") or live_status.CONFIG["timeout"]  # Twitch 单独用 5 秒：国内连不上时少等
@@ -145,10 +147,13 @@ def _problem(error):
     """联网出的错 → 给玩家看的 TwitchPlayError。网络层失败（没有 HTTP 状态码）带着 unreachable。"""
     if isinstance(error, live_status.StatusError):
         if error.status is None:
+            if watch_proxy.uses_proxy("twitch"):
+                text = str(error)
+                return TwitchPlayError(text if "代理" in text else watch_proxy.describe_error(error, "twitch"), unreachable=True)
             return TwitchPlayError("连不上 Twitch（在国内要能访问国外网站）", unreachable=True)
         return TwitchPlayError(f"Twitch 回了 HTTP {error.status}")
     if isinstance(error, OSError):
-        return TwitchPlayError("连不上 Twitch（在国内要能访问国外网站）", unreachable=True)
+        return TwitchPlayError(watch_proxy.describe_error(error, "twitch"), unreachable=True)
     return TwitchPlayError(str(error))
 
 
@@ -165,7 +170,8 @@ def access_token(login, ask=None):
     """要播放令牌 → {"value", "signature"}。没有这个频道、Twitch 改了接口、连不上都抛 TwitchPlayError。"""
     ask = ask or live_status.fetch
     try:
-        body = ask(CONFIG["gql_url"], _gql_headers(), data=token_body(login), timeout=TIMEOUT)
+        with watch_proxy.scope("twitch"):
+            body = ask(CONFIG["gql_url"], _gql_headers(), data=token_body(login), timeout=TIMEOUT)
     except (live_status.StatusError, OSError) as e:
         raise _problem(e) from e
     try:
@@ -218,7 +224,8 @@ def master(login, token, ask=None):
     ask = ask or live_status.fetch
     url = usher_url(login, token)
     try:
-        body = ask(url, _media_headers(), limit=MAX_PLAYLIST, timeout=TIMEOUT)
+        with watch_proxy.scope("twitch"):
+            body = ask(url, _media_headers(), limit=MAX_PLAYLIST, timeout=TIMEOUT)
     except live_status.StatusError as e:
         if e.status is None:
             raise _problem(e) from e
@@ -262,7 +269,7 @@ def remember(room, rate, found, now=None):
 def fetch(url):
     """取播放列表或一段 TS，返回字节；连不上、不是 200 抛 OSError（hls_relay 用）。"""
     request = urllib.request.Request(url, headers=_media_headers())
-    with urllib.request.urlopen(request, timeout=TIMEOUT) as response:
+    with watch_proxy.urlopen("twitch", request, timeout=TIMEOUT) as response:
         return response.read(MAX_SEGMENT)
 
 
