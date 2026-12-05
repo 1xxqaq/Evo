@@ -16,6 +16,7 @@
 运行：python tests/test_recorder.py
 """
 
+import os
 import json
 import math
 import re
@@ -68,15 +69,18 @@ def pure_checks(tmp):
     old = recorder.options_from({"recording_quality": "low", "recording_size": "4k", "recording_fps": "144",
                                  "recording_codec": "h265"}, rules)
     kept = recorder.options_from({"recording_quality": "small", "recording_size": "720p", "recording_fps": "30"}, rules)
+    high_fps = recorder.options_from({"recording_fps": "120"}, rules)
     sound = recorder.options_from({"recording_audio_source": "system", "recording_mic": True}, rules)
     bad_sound = recorder.options_from({"recording_audio_source": "everything", "recording_mic": "yes"}, rules)
     out["声音设置：默认只录 Apex、不录麦克风；选了电脑上所有的声音、麦克风照用；乱填的用默认"] = (
         (default.audio_source, default.mic) == ("game", False) and (sound.audio_source, sound.mic) == ("system", True)
         and (bad_sound.audio_source, bad_sound.mic) == ("game", False))
-    out["画质设置：默认 1080p 60 帧标准；以前的、乱填的那一档用默认；设过的照用（帧数存成字符串也认）"] = (
+    out["画质设置：默认 1080p 60 帧标准；以前的、乱填的那一档用默认；设过的照用（支持 120 帧，帧数存成字符串也认）"] = (
         (default.size, default.fps, default.quality, default.codec) == ("1080p", 60, "standard", "h264")
         and (old.size, old.fps, old.quality, old.codec) == ("1080p", 60, "standard", "h264")
-        and (kept.size, kept.fps, kept.quality) == ("720p", 30, "small"))
+        and (kept.size, kept.fps, kept.quality) == ("720p", 30, "small")
+        and high_fps.fps == 120 and recorder.bitrate(rules, 1920, 1080, 120, "h264", "standard")
+        == recorder.bitrate(rules, 1920, 1080, 60, "h264", "standard") * 2)
     custom = recorder.options_from({"recording_quality": "custom", "recording_kbps": "100000"}, rules)
     odd = recorder.options_from({"recording_quality": "custom", "recording_kbps": 12345}, rules)
     out["自定义码率（2026-11-28）：选了几 kbps 就按几录，不管分辨率、帧数、编码格式；能选 2000 到 100000；"
@@ -500,6 +504,157 @@ def match_checks(tmp):
     step(m, None, im)
     out["跳伞时、录像关着：开局画面、2 分钟兜底、认出左下角都不开录"] = FakeRecording.made == []
     settings["recording_enabled"] = True
+    return out
+
+
+def mode_filter_checks(tmp):
+    """录哪些模式（2026-12-04 网友 PR #39 加的，比如只录排位）：开局横幅读到没勾的模式不开录；选传奇时开录的、录的途中才认出来的
+    停下删掉；认不出模式的（横幅没读出来、混战等、中途才打开没看到横幅）照常录（2026-12-05 维护者定的）；没设过全录。"""
+    import match_recording
+    out = {}
+    clock = [0.0]
+    settings = {"recording_enabled": True}
+    logs = []
+    banner = [None]  # 开局横幅读到的模式（PostMatch.info 的 mode）
+
+    def make(with_mode=True):
+        FakeRecording.made, FakeRecording.fail = [], None
+        return match_recording.MatchRecorder(logs.append, settings=lambda: dict(settings), data_dir=tmp,
+                                             factory=FakeRecording, clock=lambda: clock[0], find_pid=lambda: 4321,
+                                             engine=QUIET_ENGINE, mode=(lambda: banner[0]) if with_mode else None)
+
+    def step(m, screen, im, seconds=0.3):
+        clock[0] += seconds
+        if screen == "match_start":
+            im.saw_start = True
+        m.update(screen, im)
+
+    def play(m, im, mode, legend_at=21):
+        """一局：开局画面（第二张起横幅读出了模式）、认出左下角、打到结算画面。"""
+        banner[0] = None
+        step(m, "match_start", im)
+        banner[0] = mode
+        for _ in range(3):
+            step(m, "match_start", im)
+        step(m, None, im)
+        im.started, im.active, im.state = legend_at, True, "存活"
+        for _ in range(3):
+            step(m, None, im)
+        im.done, im.active = True, False
+        step(m, "summary", im)
+        step(m, "summary", im, seconds=3.5)
+        for w in m.workers:
+            w.join(5)
+
+    out["没设过：全都勾上（和以前一样全录）；不认得的值不算；认不出的（其他）总算勾上"] = (
+        recorder.wanted_modes({}) == {"ranked", "pubs", "wildcard", "other"}
+        and recorder.wanted_modes({"recording_modes": ["ranked", "外星"]}) == {"ranked", "other"}
+        and recorder.wanted_modes({"recording_modes": ["ranked", "other"]}) == {"ranked", "other"}
+        and recorder.wanted_modes({"recording_modes": None}) == {"ranked", "pubs", "wildcard", "other"})
+
+    # 没设过：匹配也录
+    m, im = make(), FakeInMatch()
+    play(m, im, "pubs")
+    out["没设过：匹配局照样录"] = len(FakeRecording.made) == 1 and FakeRecording.made[0].finished is not None
+    m.close()
+
+    # 只录排位、跳伞时（默认）开录：匹配局不开录，日志说一次；排位局照常录
+    settings["recording_modes"] = ["ranked"]
+    logs.clear()
+    m, im = make(), FakeInMatch()
+    play(m, im, "pubs")
+    said = [line for line in logs if "设置里没勾" in line]
+    skipped = FakeRecording.made == []
+    im = FakeInMatch()
+    play(m, im, "ranked", legend_at=22)
+    out[f"只录排位、跳伞时开录：匹配局不开录、日志说一次（{said}）；下一局排位照常录"] = (
+        skipped and len(said) == 1 and "匹配" in said[0] and "不录" in said[0]
+        and len(FakeRecording.made) == 1 and FakeRecording.made[0].finished is not None)
+    m.close()
+
+    # 只录排位、选传奇时开录：开局画面那一张就开录（横幅还没读），下一张读出是匹配：停下、删掉；认出左下角也不再开录
+    settings["recording_start"] = "select"
+    logs.clear()
+    m, im = make(), FakeInMatch()
+    banner[0] = "ranked"  # 手上还是上一局（排位）的模式：开局画面那一张不看
+    step(m, "match_start", im)
+    began = len(FakeRecording.made) == 1
+    banner[0] = "pubs"
+    step(m, "match_start", im)
+    first = FakeRecording.made[0] if began else None
+    for _ in range(2):
+        step(m, "match_start", im)
+    im.started, im.active, im.state = 23, True, "存活"
+    for _ in range(3):
+        step(m, None, im)
+    for w in m.workers:
+        w.join(5)
+    said = [line for line in logs if "设置里没勾" in line]
+    out[f"选传奇时开录：开局画面那一张先录着，读出是匹配就停下删掉（不拼 MP4），认出左下角也不再开录，日志说一次（{said}）"] = (
+        began and first.aborted and first.finished is None and len(FakeRecording.made) == 1 and m.rec is None
+        and len(said) == 1 and "删掉" in said[0])
+    m.close()
+
+    # 选传奇时、排位：读出是勾了的模式以后不再看（下一局的横幅不算到这一局头上）
+    m, im = make(), FakeInMatch()
+    banner[0] = None
+    step(m, "match_start", im)
+    banner[0] = "ranked"
+    step(m, "match_start", im)
+    im.started, im.active, im.state = 24, True, "存活"
+    step(m, None, im)
+    banner[0] = "pubs"
+    step(m, None, im)
+    kept = FakeRecording.made[0] if FakeRecording.made else None
+    out["选传奇时、排位：认出是勾了的模式以后不再看，后来变了也不删"] = (
+        kept is not None and not kept.aborted and m.rec is kept and m.mode_ok)
+    m.close()
+    settings.pop("recording_start")
+
+    # 看到了横幅、读不出是哪种（横幅没读出来、混战等）：不知道，只勾排位也照常录完、拼 MP4（2026-12-05 维护者定的：读不出来的正常录）
+    logs.clear()
+    m, im = make(), FakeInMatch()
+    play(m, im, None)
+    said = [line for line in logs if "设置里没勾" in line]
+    unread = FakeRecording.made[0] if FakeRecording.made else None
+    out[f"看到横幅、读不出模式（混战等）：只勾排位也照常录完，不当作其他删掉（{said or '日志没说不录'}）"] = (
+        unread is not None and unread.finished is not None and not unread.aborted and not said)
+    m.close()
+
+    # Evo 中途才打开（没看到横幅）：不知道是什么模式，照样录；后来认出外卡圆标（没勾外卡）：停下、删掉
+    m, im = make(), FakeInMatch()
+    im.started, im.active, im.state = 25, True, "存活"
+    step(m, None, im)
+    step(m, None, im)
+    unknown_kept = len(FakeRecording.made) == 1 and m.rec is FakeRecording.made[0]
+    im.VOTES, im.badge_votes, im.badge_mode = 3, 3, "wildcard"
+    step(m, None, im)
+    for w in m.workers:
+        w.join(5)
+    gone = FakeRecording.made[0] if FakeRecording.made else None
+    out["中途才打开（没看到横幅）：不知道模式，照样录；后来认出外卡圆标（没勾外卡）：停下删掉"] = (
+        unknown_kept and gone.aborted and m.rec is None)
+    m.close()
+
+    # 中途才打开、没有圆标：一直不知道，照常录完、拼 MP4
+    m, im = make(), FakeInMatch()
+    im.started, im.active, im.state = 26, True, "存活"
+    step(m, None, im)
+    im.done, im.active = True, False
+    step(m, "squad_out", im)
+    step(m, "squad_out", im, seconds=3.5)
+    joined = FakeRecording.made[0] if FakeRecording.made else None
+    out["中途才打开、一直认不出模式：照常录完、拼 MP4（宁可多录）"] = (
+        joined is not None and joined.finished is not None and not joined.aborted)
+    m.close()
+
+    # 没给横幅读数（mode=None，不知道横幅读到什么）：不算其他，照样录
+    m, im = make(with_mode=False), FakeInMatch()
+    play(m, im, None)
+    out["没给横幅读数（mode=None）：看到横幅也不算其他，照样录"] = (
+        len(FakeRecording.made) == 1 and FakeRecording.made[0].finished is not None)
+    m.close()
+
     return out
 
 
@@ -1042,6 +1197,153 @@ def job_checks(ffmpeg):
             and int(pid) not in process_info.snapshot()}
 
 
+def keep_filter_checks(tmp):
+    """整局录像按条件保留（2026-12-04）：默认全部保留；开启后满足任一勾选条件（吃鸡 / 击杀≥N / 击倒 / 助攻）留，
+    落地成盒（0 杀未吃鸡）在读完击杀事件后自动删掉整局 MP4、.json、.jpg；无 .json 时不删；跨局 pending .npz 保留规则。"""
+    import highlights
+    import match_recording
+    out = {}
+    default = highlights.keep_rules({})
+    bad = highlights.keep_rules({"recording_keep_rules": {"enabled": True, "events": [], "min_kills": 99}})
+    custom = highlights.keep_rules({"recording_keep_rules": {"enabled": True, "events": ["champion", "kill", "nope"], "min_kills": 3}})
+    out["整局保留条件解析：默认关闭（全部保留）；损坏或未勾任何一项自动关闭；min_kills 限在 1–20"] = (
+        default == {"enabled": False, "events": ["champion", "kill"], "min_kills": 1}
+        and bad["enabled"] is False and bad["min_kills"] == 1
+        and custom == {"enabled": True, "events": ["champion", "kill"], "min_kills": 3})
+
+    out["事件匹配：吃鸡 / 击杀（按 count 累加达到 min_kills）/ 击倒 / 助攻，满足任一项即保留，落地成盒不留"] = (
+        highlights.matches_keep([], default) is True
+        and highlights.matches_keep([{"kind": "dead"}], custom) is False
+        and highlights.matches_keep([{"kind": "champion"}], custom) is True
+        and highlights.matches_keep([{"kind": "kill", "count": 2}], custom) is False
+        and highlights.matches_keep([{"kind": "kill", "count": 1}, {"kind": "kill", "count": 2}], custom) is True
+        and highlights.matches_keep([{"kind": "knock"}], {"enabled": True, "events": ["knock"], "min_kills": 1}) is True
+        and highlights.matches_keep([{"kind": "assist"}], {"enabled": True, "events": ["assist"], "min_kills": 1}) is True)
+
+    logs = []
+    v_drop = tmp / "keep-drop" / "match.mp4"
+    v_drop.parent.mkdir(parents=True, exist_ok=True)
+    v_drop.write_bytes(b"mp4")
+    v_drop.with_suffix(".jpg").write_bytes(b"jpg")
+    recorder.write_sidecar(v_drop, {"events": [{"t": 30, "kind": "dead"}]})
+    v_win = tmp / "keep-win" / "match.mp4"
+    v_win.parent.mkdir(parents=True, exist_ok=True)
+    v_win.write_bytes(b"mp4")
+    recorder.write_sidecar(v_win, {"events": [{"t": 600, "kind": "champion"}]})
+    v_unfinished = tmp / "keep-unfinished" / "match_未完成.mp4"
+    v_unfinished.parent.mkdir(parents=True, exist_ok=True)
+    v_unfinished.write_bytes(b"mp4")
+    r_drop = highlights.prune_unmatched(v_drop, custom, log=logs.append)
+    r_win = highlights.prune_unmatched(v_win, custom, log=logs.append)
+    r_unfin = highlights.prune_unmatched(v_unfinished, custom, log=logs.append)
+    out["prune_unmatched：落地成盒删 MP4/.json/.jpg 并记日志；吃鸡的保留；没 .json 的未完成录像不删"] = (
+        r_drop is False and not v_drop.exists() and not v_drop.with_suffix(".json").exists()
+        and not v_drop.with_suffix(".jpg").exists() and any("没满足保留条件" in x and "整局删了" in x for x in logs)
+        and r_win is True and v_win.exists() and r_unfin is True and v_unfinished.exists())
+
+    # 接进 MatchRecorder：整局模式 + 只留吃鸡或击杀≥2；一局 0 杀没 snips 拼好就删，一局 2 杀读完 snips 后保留
+    clock = [0.0]
+    settings = {"recording_enabled": True, "recording_mode": "full", "recording_start": "select",
+                "recording_keep_rules": {"enabled": True, "events": ["champion", "kill"], "min_kills": 2}}
+
+    def run_one(kills_seq):
+        FakeRecording.made, FakeRecording.fail = [], None
+        m = match_recording.MatchRecorder(logs.append, settings=lambda: dict(settings), data_dir=tmp / "keep-mr",
+                                          factory=FakeRecording, clock=lambda: clock[0], find_pid=lambda: 1, engine=QUIET_ENGINE)
+        im = FakeInMatch()
+        cells = {0: np.zeros((28, 26), np.uint8), 1: np.full((28, 26), 255, np.uint8)}
+        current = [None]
+        im.hud.kp_snip = lambda frame: current[0]
+        im.hud.kp_cells = lambda snip: {"kills": cells[snip[0]], "assists": None}
+        im.hud.read_kp = lambda snip: {"kills": snip[1], "assists": None}
+        im.hud.knock, im.hud.cfg = (lambda frame: None), {}
+        clock[0] += 0.3
+        im.saw_start = True
+        m.update("match_start", im)
+        im.started, im.active, im.state = 3, True, "存活"
+        rec = FakeRecording.made[-1]
+        video = tmp / "keep-mr" / f"m-{clock[0]:.0f}" / "match.mp4"
+        video.parent.mkdir(parents=True, exist_ok=True)
+        video.write_bytes(b"mp4")
+        recorder.write_sidecar(video, {"first_frame": 0.0, "events": []})
+        rec.finish = lambda info: video
+        for i, k in enumerate(kills_seq):
+            current[0] = (i, k)
+            im.tops = list(im.tops) + [current[0]]
+            clock[0] += 0.3
+            m.update(None, im, frame="截图")
+        im.done, im.active = True, False
+        for seconds in (0.3, 3.5):
+            clock[0] += seconds
+            m.update("summary", im)
+        for w in m.workers:
+            w.join(5)
+        for _ in range(4):
+            clock[0] += 0.3
+            m.update("lobby", im)
+        m.close()
+        return video
+
+    hot_drop = run_one([])  # 落地成盒，无击杀变化
+    one_kill = run_one([0, 1])  # 1 杀 < min_kills=2，读完后删
+    two_kills = run_one([0, 2])  # 2 杀 >= min_kills=2，保留
+    out["接进记录程序：整局按条件保留时，落地成盒拼好即删、1 杀不够门槛读完击杀后删、达到 2 杀保留整局"] = (
+        not hot_drop.exists() and not one_kill.exists() and two_kills.exists())
+
+    # 读一块出错（read_kp 抛异常）不能当作 0 杀：属于"读不出来"，整局留着（原则 4）
+    def run_unreadable():
+        orig_read = im_hud_read = None
+        FakeRecording.made, FakeRecording.fail = [], None
+        m = match_recording.MatchRecorder(logs.append, settings=lambda: dict(settings), data_dir=tmp / "keep-mr",
+                                          factory=FakeRecording, clock=lambda: clock[0], find_pid=lambda: 1, engine=QUIET_ENGINE)
+        im = FakeInMatch()
+        cells = {0: np.zeros((28, 26), np.uint8), 1: np.full((28, 26), 255, np.uint8)}
+        current = [None]
+        im.hud.kp_snip = lambda frame: current[0]
+        im.hud.kp_cells = lambda snip: {"kills": cells[snip[0]], "assists": None}
+
+        def boom(snip):
+            raise RuntimeError("识别引擎出错")
+        im.hud.read_kp = boom
+        im.hud.knock, im.hud.cfg = (lambda frame: None), {}
+        clock[0] += 0.3
+        im.saw_start = True
+        m.update("match_start", im)
+        im.started, im.active, im.state = 3, True, "存活"
+        rec = FakeRecording.made[-1]
+        video = tmp / "keep-mr" / f"m-boom" / "match.mp4"
+        video.parent.mkdir(parents=True, exist_ok=True)
+        video.write_bytes(b"mp4")
+        recorder.write_sidecar(video, {"first_frame": 0.0, "events": []})
+        rec.finish = lambda info: video
+        for i, k in enumerate([0, 1]):  # 有击杀变化（会截 snips），但每次读都出错
+            current[0] = (i, k)
+            im.tops = list(im.tops) + [current[0]]
+            clock[0] += 0.3
+            m.update(None, im, frame="截图")
+        im.done, im.active = True, False
+        for seconds in (0.3, 3.5):
+            clock[0] += seconds
+            m.update("summary", im)
+        for w in m.workers:
+            w.join(5)
+        for _ in range(4):
+            clock[0] += 0.3
+            m.update("lobby", im)
+        m.close()
+        return video
+
+    unreadable = run_unreadable()
+    out["读击杀出错时不当作 0 杀：判断不了保留条件，整局留着"] = unreadable.exists()
+
+    # 已经读到满足条件的击杀（2 杀 >= min_kills=2）时，个别块读不出来不影响判断，照常保留
+    out["已读到满足条件的击杀时，个别块读不出来也不用整局白留"] = (
+        highlights.matches_keep([{"kind": "kill", "count": 2}],
+                                {"enabled": True, "events": ["champion", "kill"], "min_kills": 2}) is True)
+
+    return out
+
+
 def main():
     print("录像共用的部分、剪高光、接进记录程序")
     with tempfile.TemporaryDirectory() as folder:
@@ -1049,7 +1351,9 @@ def main():
         checks = pure_checks(tmp)
         checks.update(highlight_checks())
         checks.update(match_checks(tmp))
+        checks.update(mode_filter_checks(tmp))
         checks.update(match_highlight_checks(tmp))
+        checks.update(keep_filter_checks(tmp))
         checks.update(backlog_checks(tmp))
         checks.update(sidecar_checks(tmp))
         checks.update(knock_checks())

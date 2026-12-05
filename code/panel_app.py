@@ -658,10 +658,13 @@ def page_switch():
 def url_with(**changes):
     """在当前网址的筛选条件基础上，改动其中几项（值为 None 表示去掉这一项）。
     改了展开哪一局（open）时，"详情与修改"（detail）也收起，除非同时指定了 detail。
-    网址里没写赛季、是推断出来的（点开上赛季的一局、只看待确认，见 match_range）：写上，翻页、换筛选时不跳回本赛季。"""
+    网址里没写赛季或页码、是推断出来的（点开上赛季或后面页的一局、只看待确认，见 match_range / match_page）：
+    写上，翻页、展开收起或换筛选时不跳回本赛季或第一页。"""
     args = request.args.to_dict()
     if "range" not in args and g.get("match_range") not in (None, DEFAULT_RANGE):
         args["range"] = g.match_range
+    if "page" not in args and g.get("match_page", 1) > 1:
+        args["page"] = g.match_page
     if "open" in changes and "detail" not in changes:
         args.pop("detail", None)
     for key, value in changes.items():
@@ -1481,12 +1484,18 @@ def matches():
     mode = choose_mode(request.args)  # 和数据页同一套（排位 / 匹配 / 外卡 / 其他），storage 的 SQL 也认这些键
     only_review = request.args.get("review") == "1"
     legend = request.args.get("legend") or None
+    explicit_page = "page" in request.args
     page = max(1, request.args.get("page", 1, type=int))
     open_id = request.args.get("open", type=int)
     names = account_view()["names"]
     range_key = g.match_range = match_range(request.args, open_id, only_review)
     number = range_season(range_key)
     between = seasons.bounds(number) if number is not None else None
+    if open_id is not None and not explicit_page:
+        idx = storage.match_index(db(), open_id, mode, only_review, legend, names, between)
+        if idx is not None:
+            page = idx // PER_PAGE + 1
+    g.match_page = page
 
     raw, total = storage.query_matches(db(), mode, only_review, legend, PER_PAGE, (page - 1) * PER_PAGE, names,
                                        between)
