@@ -2279,6 +2279,7 @@ button.watch-mate:focus-visible { outline: 2px solid var(--p3-bg); outline-offse
 /* 剪高光（2026-11-21）：高光包括哪些事件（带录像页那套图标的复选框，勾上的染上事件的颜色）、高级选项里每种事件前后录几秒
    （两个滑块夹着事件的图标：左边那个从右往左填，往外拖是录得多，和 Outplayed 一样） */
 .rec-hl-pick { display: block; }
+.rec-hl-pick[hidden] { display: none; }  /* 上面一行会盖过 hidden（整局保留条件的勾选区）：藏着时照样藏 */
 .rec-hl-chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
 .rec-hl-chip { display: inline-flex; align-items: center; gap: 6px; min-height: 36px; padding: 6px 12px 6px 10px; border: 1px solid var(--border);
   border-radius: 999px; background: var(--card); color: var(--muted); font-size: 13px; cursor: pointer; transition: border-color 0.12s, background-color 0.12s; }
@@ -2289,6 +2290,8 @@ button.watch-mate:focus-visible { outline: 2px solid var(--p3-bg); outline-offse
   background: color-mix(in srgb, var(--ev) 10%, var(--card)); }
 .rec-hl-chip:has(input:focus-visible) { outline: 2px solid var(--p3-bg); outline-offset: 2px; }
 [data-theme="light"] .rec-hl-chip, [data-theme="light"] .rec-hl-row { --ev-ink: color-mix(in srgb, var(--ev) 72%, #000); }
+/* 录哪些模式（2026-12-04）：和"高光包括"一样的复选框，没有事件的颜色，勾上的用主色 */
+.rec-mode-chip { --ev: var(--p3-bg); }
 .rec-hl-lang { margin: 10px 0 0; }
 .rec-hl-lang a { color: var(--info-text); }
 .rec-hl-more { border-top: 1px solid var(--row-border); padding: 12px 0; }
@@ -2302,6 +2305,11 @@ button.watch-mate:focus-visible { outline: 2px solid var(--p3-bg); outline-offse
 .rec-hl-chevron { flex: none; color: var(--muted); transition: transform 0.18s ease; }
 .rec-hl-more[open] .rec-hl-chevron { transform: rotate(180deg); }
 .rec-hl-foot { padding-bottom: 4px; }
+.rec-keep-kills { display: inline-flex; align-items: center; gap: 6px; min-height: 36px; padding: 4px 10px; border: 1px solid var(--border);
+  border-radius: 999px; font-size: 13px; color: var(--muted); background: var(--inset); }
+.rec-keep-kills input { width: 54px; padding: 3px 6px; border: 1px solid var(--border); border-radius: 6px; background: var(--card);
+  color: var(--text); font: inherit; text-align: center; }
+.rec-keep-kills[hidden] { display: none; }
 .rec-hl-foot:has(#rec-hl-status:empty):not(:has(#rec-note-highlights)) { padding-bottom: 0; }
 #rec-hl-status:empty { display: none; }
 .rec-hl-more + .setting { border-top: 1px solid var(--row-border); }
@@ -2932,3 +2940,4 @@ button.watch-mate:focus-visible { outline: 2px solid var(--p3-bg); outline-offse
 .range-pick input[type="date"]:focus-visible { outline: 2px solid var(--p3-bg); outline-offset: 1px; }
 .range-pick-note { margin: 0; color: var(--muted); font-size: 12px; }
 .range-pick-pop .btn { align-self: flex-end; }
+

@@ -40,8 +40,8 @@
   "sizes": {"native": null, "1080p": [1920, 1080], "720p": [1280, 720]},
   "_说明_sizes": "设置页的分辨率：native = 和游戏窗口一样大；别的是 Windows Graphics Capture 抓的时候就缩成这么大",
 
-  "fps": [60, 30],
-  "_说明_fps": "设置页能选的帧数",
+  "fps": [120, 60, 30],
+  "_说明_fps": "设置页能选的帧数（默认仍为 Options.fps = 60；内置 OBS 的 basic.ini 用 FPSType=1 + FPSInt 支持 120 帧）",
 
   "bits_per_pixel": {"best": 0.1, "high": 0.07, "standard": 0.045, "small": 0.028},
   "codec_factor": {"h264": 1.0, "av1": 0.6},
