@@ -42,7 +42,8 @@
   对局中的数据看的是开始的时间：读数要等回到大厅、下一局开局时才交来（先读结算画面，见 in_match.py），总结页存下以后才到也照样补进这一局
 - 经验值页和总结页对不上（名次不同、计分击杀比总结页多、时间相差太久），说明不是同一局：单独记一局并标记待确认
 - 开局画面读到的模式和地图、对局中认出的传奇，属于接下来这一局：存这一局时一起写进去。
-  开局画面没读出模式、但有 RP 的局，记为排位（只有排位赛才有排位点数）
+  开局画面没读出模式、但有 RP 的局，记为排位（只有排位赛才有排位点数）。
+  开局画面没读出地图的排位、匹配局，收尾时按这局排队到开局那段时间的地图轮换补上（2026-12-05 用户定的，_fill_map）
 - 队友：名字和传奇以对局中左下角为准，总结页（ID 和这一局的数据）按名字对上（_merge_mates）。
   总结页上的队友、自己的名字、顶部"捍卫者"先留着，回到大厅、下一局开局时再读（2026-11-01，on_summary_later），
   在对局中的数据交来之前
@@ -51,6 +52,7 @@
 - 一局彻底结束（finish）时调用 on_round_end：记录程序在这里删掉不需要的截图（见 screenshots.py）
 """
 
+import threading
 from datetime import datetime, timedelta
 
 import modes
@@ -64,6 +66,9 @@ SOURCE_CHAMPION, SOURCE_HUD, SOURCE_LOBBY = "冠军横幅", "对局中", "大厅
 # 段位核对过（2026-12-02，见 rank_anchor、calibration.fix_misread_ranks）：这一局的段位和前一个可信的总分加各局 RP 对得上，
 # 或者段数读错、已经改过来了；记的是这一局最后的段。核对过的局可以当下一局的参照点
 SOURCE_RANK_CHECK = "段位核对"
+# 开局画面没认出地图、按当时的地图轮换补上的（2026-12-05，见 PostMatch._fill_map）：只记 map 一项，不是画面上读的，
+# settle 不看它；战绩页详情里写"地图按当时的轮换补上"
+SOURCE_ROTATION = "地图轮换"
 RANK_CHECK_GAP = timedelta(hours=2)  # 参照点离这一局超过这么久不用（中间可能有没记下的局）
 XP_REOPEN_WINDOW = timedelta(hours=6)  # 大厅里打开的经验值页，只对这么久以内的上一局（见 PostMatch._xp_of_last_match）
 STAMP = "%Y-%m-%d %H:%M:%S"
@@ -275,6 +280,8 @@ def settle(conn, match_id, log=print):
     备注里其他来源写的问题（经验值页明细对不上……）保留。"""
     got, sources = {}, set()  # 项 → {来源: 值}；这一局有哪些来源（没读到的也算，比如总结页上名次没读到）
     for r in storage.readings_of(conn, match_id):
+        if r["source"] == SOURCE_ROTATION:  # 不是画面上读的，不算这一局的来源
+            continue
         sources.add(r["source"])
         if r["value"] is not None:
             got.setdefault(r["field"], {})[r["source"]] = r["value"]
@@ -392,6 +399,47 @@ def settle(conn, match_id, log=print):
     for note in notes:
         if note.startswith("对局中读到的"):
             log(f"           ⚠ {note}（编号 {match_id}）")
+
+
+def save_rotation_map(conn, match_id, name, label, log):
+    """把按地图轮换查到的地图写进这一局：还空着、玩家没在战绩页改过地图才写（另一个线程晚点写时，玩家可能已经手动选了），
+    readings 记一行来源"地图轮换"。label：模式的名字（排位、匹配），写日志用。"""
+    cur = conn.execute("UPDATE matches SET map = ? WHERE match_id = ? AND map IS NULL "
+                       "AND ',' || COALESCE(edited, '') || ',' NOT LIKE '%,map,%'", (name, match_id))
+    conn.commit()
+    if cur.rowcount:
+        storage.save_readings(conn, match_id, SOURCE_ROTATION, {"map": name}, f"{datetime.now():{STAMP}}")
+        log(f"           开局画面没认出地图，按当时的{label}轮换补上：{name}（编号 {match_id}）")
+
+
+def fill_map_later(db_path, match_id, mode, window, log):
+    """PostMatch._fill_map 的后半：存着的轮换没覆盖到这一局，下载一次再查（在另一个线程里跑，用自己的数据库连接）。
+    出了错只写日志，不影响记录。"""
+    import map_rotation
+
+    label = MODE_LABELS.get(mode, mode)
+    try:
+        result = map_rotation.fetch()
+        if not result["ok"]:
+            log(f"           开局画面没认出地图；下载地图轮换没成功（{result['error']}），地图空着（编号 {match_id}）")
+            return
+        name, covered = map_rotation.map_between(mode, *window)
+        if not name:
+            why = f"排队到开局之间{label}换过图（或者不是大逃杀的图）" if covered else "下载的轮换也没覆盖到这局的时间"
+            log(f"           开局画面没认出地图；{why}，不按轮换补（编号 {match_id}）")
+            return
+        conn = storage.connect(db_path)
+        try:
+            save_rotation_map(conn, match_id, name, label, log)
+        finally:
+            conn.close()
+    except Exception as e:  # noqa: BLE001  补不上就空着，记录程序照常
+        log(f"           按地图轮换补地图出错：{e!r}（编号 {match_id}）")
+
+
+def _db_file(conn):
+    """数据库文件的路径；内存里的数据库是 None。"""
+    return conn.execute("PRAGMA database_list").fetchone()[2] or None
 
 
 class PostMatch:
@@ -680,6 +728,8 @@ class PostMatch:
             self._merge_reconnect(match_id)
         if self.hud and self.hud.get("modes"):
             self._check_hud_mode(self.hud["modes"], match_id)
+        if match_id is not None:  # 模式定下来以后（上面可能刚补成排位）
+            self._fill_map(match_id)
         if had_match and "map" not in self.info and self.unknown_maps:
             self.log(f"           开局画面没认出地图（读到：{'、'.join(sorted(self.unknown_maps))}）。"
                      "如果是新地图，可以加进 config/match_start.json")
@@ -693,6 +743,35 @@ class PostMatch:
 
     def _settle(self, match_id):
         settle(self.conn, match_id, self.log)
+
+    def _fill_map(self, match_id):
+        """开局画面没认出地图（2026-12-05 用户定的）：排位、匹配局按这局排队到开局那段时间的地图轮换补上，规则见
+        map_rotation.map_between。存着的轮换没覆盖到、"当前地图"又开着时，另开一个线程下载一次再补（fill_map_later），
+        不耽误记录程序看下一局的大厅、开局画面。玩家在战绩页改过地图的局不动。"""
+        import map_rotation  # 用的时候才 import：map_rotation → telemetry → post_match 会绕回来
+
+        row = storage.get_match(self.conn, match_id)
+        if (row is None or row["map"] or row["mode"] not in map_rotation.FILL["modes"] or not row["ended_at"]
+                or "map" in (row["edited"] or "").split(",")):
+            return
+        started = (self.hud or {}).get("started")  # 这一局第一次看到自己界面的时间
+        if started is not None:  # 往前算排队、选传奇、跳伞
+            end = started.timestamp()
+            window = (end - map_rotation.FILL["queue_minutes"] * 60, end)
+        else:  # 不知道什么时候开的：从结束往前算排队加最长的一局
+            end = datetime.strptime(row["ended_at"], STAMP).timestamp()
+            window = (end - map_rotation.FILL["longest_minutes"] * 60, end)
+        name, covered = map_rotation.map_between(row["mode"], *window)
+        label = MODE_LABELS.get(row["mode"], row["mode"])
+        if name:
+            save_rotation_map(self.conn, match_id, name, label, self.log)
+        elif covered:
+            self.log(f"           开局画面没认出地图；排队到开局之间{label}换过图（或者不是大逃杀的图），不按轮换补（编号 {match_id}）")
+        elif map_rotation.enabled():
+            path = _db_file(self.conn)
+            if path:
+                threading.Thread(target=fill_map_later, args=(path, match_id, row["mode"], window, self.log),
+                                 name="fill-map").start()
 
     def _hud_counts(self):
         """对局中的数据能不能单独记一局：看到了开局画面，或者看到了结算画面（靶场里的不算）。"""

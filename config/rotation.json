@@ -42,5 +42,11 @@
     "Team Deathmatch": "团队死斗",
     "Control": "控制"
   },
-  "_说明_events": "轮换模式的玩法（上游的 eventName）。三种玩法按 子弹时间 → 团队死斗 → 控制 轮流，每场 15 分钟"
+  "_说明_events": "轮换模式的玩法（上游的 eventName）。三种玩法按 子弹时间 → 团队死斗 → 控制 轮流，每场 15 分钟",
+  "fill": {
+    "modes": ["ranked", "pubs"],
+    "queue_minutes": 15,
+    "longest_minutes": 45
+  },
+  "_说明_fill": "开局画面没认出地图时按地图轮换补上（2026-12-05 用户定的，code/map_rotation.py 的 map_between、post_match.PostMatch._fill_map）。modes：只补这几种模式（战绩里的模式名，和统计服务器的一样；外卡、轮换模式不补）。排队到开局的这段时间里轮换只有一张图才补：知道这局第一次看到自己界面的时间时，往前算 queue_minutes 分钟（排队、选传奇、跳伞）；不知道时从结束往前算 longest_minutes 分钟（排队加最长的一局）"
 }

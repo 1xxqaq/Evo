@@ -5,8 +5,11 @@
 - 先问再联网（2026-10-28 用户决定）：隐私说明承诺过新的联网功能先问、默认不开，代码签名（SignPath）也要求
   不经用户要求不联网。所以还没问过时，总览页的地图卡片里只问一句"显示各模式现在的地图？"，点了"显示"才下载；
   点"不用了"就不再显示。设置页"常规"里随时能开关（settings.json 的 show_maps：没问过是 None）
-- 只有面板进程下载（Evo 窗口开着、打开总览页时），托盘和记录程序不下载。存在数据文件夹的 map_rotation.json：
+- 面板进程下载（Evo 窗口开着、打开总览页时），托盘不下载。存在数据文件夹的 map_rotation.json：
   现在这张到点了就当作下一张在打；有一个模式的"现在这张"到点了就重新下载（页面上的倒计时到点时也会叫一次）
+- 补战绩里没认出的地图（2026-12-05 用户定的，map_between）：开局画面没认出地图的排位、匹配局，按这局开始时的轮换补上。
+  只用上游给的"现在""下一张"（时间表是推出来的，不用）；存着的没覆盖到这局的时间、"当前地图"又开着时，
+  记录程序打完这局下载一次（post_match.fill_map_later，每局最多一次，不在面板里）
 - 时间：服务器回答里带着它现在的时间，下载时和电脑的时间比，记下差多少，电脑时钟不准时倒计时也对
 - 统计服务器连不上时（有的国内网络按域名拦了 evotracker.cn）经国内备用线路取同一份回答（net_route，2026-11-19 用户决定；
   cloud_relay.py 只在开发者电脑上）。备用线路给的可能是几分钟前存的，回答里的"现在"要加上它旧了的那几秒
@@ -41,6 +44,9 @@ MAX_SCHEDULE = 400  # 一个模式的时间表最多收这么多张（服务器�
 RULES = json.loads((CONFIG_DIR / "rotation.json").read_text(encoding="utf-8"))
 _MAPS = {k.lower(): v for k, v in RULES["maps"].items()}
 _EVENTS = {k.lower(): v for k, v in RULES["events"].items()}
+FILL = RULES["fill"]  # 补战绩里没认出的地图：哪些模式、往前算多久（见 config/rotation.json 的 _说明_fill）
+# 能补进战绩的地图名：和开局画面读出来的是同一份（config/match_start.json），轮换里的小地图、查不到译名的不补
+MATCH_MAPS = frozenset(json.loads((CONFIG_DIR / "match_start.json").read_text(encoding="utf-8"))["maps"])
 _lock = threading.Lock()  # 页面打开时的自动下载和倒计时到点时的下载可能同时来，一次只下载一个
 
 
@@ -71,15 +77,17 @@ def zh_event(name):
 # ---------- 下载和存放 ----------
 
 def _slot(o):
-    """一场：{map, event, end}（end 是服务器时间，秒）；不像样返回 None。"""
+    """一场：{map, event, start, end}（服务器时间，秒；start 不知道是 None：12-05 以前存的文件没有）；不像样返回 None。"""
     if not isinstance(o, dict) or not isinstance(o.get("map"), str) or not o["map"].strip():
         return None
     end = o.get("end")
     if not isinstance(end, (int, float)) or isinstance(end, bool) or end <= 0:
         return None
+    start = o.get("start")
+    start = int(start) if isinstance(start, (int, float)) and not isinstance(start, bool) and 0 < start < end else None
     event = o.get("event")
     return {"map": o["map"].strip(), "event": event.strip() if isinstance(event, str) and event.strip() else None,
-            "end": int(end)}
+            "start": start, "end": int(end)}
 
 
 def _modes(raw):
@@ -173,7 +181,7 @@ def fetch(now=None):
         data = {"fetched_at": datetime.fromtimestamp(local_now).strftime("%Y-%m-%d %H:%M:%S"),
                 "offset": round(server_now - local_now), "modes": modes, "schedule": _schedule(answer.get("schedule"))}
         CACHE_PATH.parent.mkdir(parents=True, exist_ok=True)
-        temp = CACHE_PATH.with_name(CACHE_PATH.name + ".tmp")
+        temp = CACHE_PATH.with_name(f"{CACHE_PATH.name}.{os.getpid()}.tmp")  # 面板和记录程序可能同时写
         temp.write_text(json.dumps(data, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
         os.replace(temp, CACHE_PATH)
         return {"ok": True, "error": None}
@@ -227,6 +235,33 @@ def view(cache=None, now=None):
         slots.append(slot)
     ended = cache is None or any(p["current"]["end"] <= server_now for p in cache["modes"].values())
     return {"modes": slots, "fetch": ended, "schedule": schedule_view(cache, now) if cache else None}
+
+
+# ---------- 补战绩里没认出的地图（2026-12-05） ----------
+
+def map_between(mode, start, end, cache=None):
+    """开局画面没认出地图的一局：start 到 end（电脑上的时间，秒；排队到开局的那段）这个模式的轮换是哪张图。
+    返回 (简体地图名或 None, 存着的轮换覆盖没覆盖到这段时间)：
+    - ("风暴点", True)：这段时间里只有这一张图，补上
+    - (None, True)：这段时间里换过图（不知道排的是哪张），或者那张图不在战绩的地图名单里：不补，再下载也一样
+    - (None, False)：存着的轮换没覆盖到（没有、旧了、12-05 以前存的不知道现在这张从几点开始）：开着"当前地图"时可以下载一次再查
+    只用上游给的"现在"（有开始时间的）和"下一张"（接在现在这张后面）；48 小时时间表是推出来的，不用（项目原则 4）。"""
+    if mode not in FILL["modes"]:
+        return None, True
+    cache = cached() if cache is None else cache
+    part = (cache or {}).get("modes", {}).get(mode) if cache else None
+    if not part or part["current"].get("start") is None:
+        return None, False
+    current, nxt = part["current"], part["next"]
+    spans = [(current["start"], current["end"], current["map"])]
+    if nxt:
+        spans.append((current["end"], nxt["end"], nxt["map"]))
+    a, b = start + cache["offset"], end + cache["offset"]
+    if a < spans[0][0] or b >= spans[-1][1]:
+        return None, False
+    maps = {m for s, e, m in spans if s <= b and a < e}
+    name = zh_map(maps.pop()) if len(maps) == 1 else None
+    return (name if name in MATCH_MAPS else None), True
 
 
 # ---------- 48 小时时间表（2026-12-04，反馈版 #41） ----------

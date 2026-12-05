@@ -73,7 +73,7 @@ try:  # 账户页"微信小程序"一块（2026-12-01 以前在设置页）。�
 except ImportError:
     panel_cloud = None
 from paths import CAPTURES_DIR, CONFIG_DIR, PANEL_DIR, data_absolute, in_captures
-from post_match import COUNTED_KILLS_NOTES, NO_SUMMARY_NOTES, in_stats
+from post_match import COUNTED_KILLS_NOTES, NO_SUMMARY_NOTES, SOURCE_ROTATION, in_stats
 
 # 面板文件的类型写死：Flask 按 Windows 注册表判断文件类型，有的软件会把 .css 改成 text/plain，
 # WebView2 和浏览器就不用这个样式表，面板只剩一堆没排好的文字
@@ -1522,6 +1522,11 @@ def matches():
             r["show_detail"] = r["needs_review"] or request.args.get("detail") == "1"
             if r["show_detail"] and r["has_evidence"]:  # 截图的宽高：事先留好位置，下载完不把修改表单推下去
                 r["shot_size"] = screenshots.image_size(storage.get_match(db(), open_id)["evidence_path"])
+            if r["show_detail"]:  # 地图是按当时的轮换补上的（开局画面没认出来，2026-12-05）、玩家后来没改过
+                edited = (storage.get_match(db(), open_id)["edited"] or "").split(",")
+                r["map_from_rotation"] = "map" not in edited and any(
+                    x["value"] == r["form"]["map"] for x in storage.readings_of(db(), open_id, "map")
+                    if x["source"] == SOURCE_ROTATION)
             if not r["needs_review"]:
                 share = {"player": None if r["player_name"] == "—" else display_player_name(r["player_name"]),
                          "options": [{**share_options("match", match_id=r["id"]), "label": "单局战绩"}]}

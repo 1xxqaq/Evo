@@ -228,6 +228,7 @@ def checks():
     out["没有对局时也显示地图"] = "还没有任何对局记录" in no_games and "风暴点" in card(no_games)
 
     schedule_checks(out, client, overview, refresh)
+    fill_checks(out, client)
 
     # ---- 不要了、设置页的开关 ----
     settings = client.get("/settings").get_data(as_text=True)
@@ -335,6 +336,127 @@ def schedule_checks(out, client, overview, refresh):
         '!document.querySelector("#maps-sched[open]")' in page and "function schedUpdate" in page)
     saved = map_rotation.cached()
     out["时间表存进数据文件夹（重开页面不用重下）"] = saved is not None and len(saved["schedule"].get("pubs", [])) > 30
+
+
+def fill_checks(out, client):
+    """开局画面没认出地图时按地图轮换补上（2026-12-05 用户定的：只补排位、匹配；存着的没覆盖到时记录程序下载一次；
+    战绩页和认出来的一样显示，详情里写一句；以前的局不补）。"""
+    from datetime import datetime
+
+    import post_match
+
+    # ---- map_between：只看"现在""下一张"，排队到开局这段时间里只有一张图才补 ----
+    base = 1_900_000_000  # 服务器时间；电脑比服务器慢 60 秒
+    current = {"map": "Storm Point", "event": None, "start": base, "end": base + 16200}
+    cache = {"offset": 60, "modes": {
+        "ranked": {"current": current, "next": {"map": "E-District", "event": None, "start": None, "end": base + 32400}},
+        "pubs": {"current": {"map": "New Map 2027", "event": None, "start": base, "end": base + 5400}, "next": None}}}
+
+    def between(mode, a, b, c=cache):
+        return map_rotation.map_between(mode, a - 60, b - 60, c)  # 参数是服务器时间，换成电脑上的
+
+    out["按轮换查地图：这段时间都在现在这张里 → 风暴点；都在下一张里 → 电力区域"] = (
+        between("ranked", base + 1000, base + 1900) == ("风暴点", True)
+        and between("ranked", base + 17000, base + 17900) == ("电力区域", True))
+    out["这段时间里换过图（排队时可能还是上一张）：不补，再下载也一样"] = (
+        between("ranked", base + 16200 - 600, base + 16200 + 60) == (None, True))
+    out["电脑时钟和服务器差的那几秒也算上（按电脑时间看还在现在这张里，按服务器时间已经跨过换图）"] = (
+        map_rotation.map_between("ranked", base + 16200 - 90, base + 16200 - 50, cache) == (None, True)
+        and map_rotation.map_between("ranked", base + 16200 - 150, base + 16200 - 110, cache) == ("风暴点", True))
+    out["存着的没覆盖到（比现在这张早、比下一张晚、没有存着的）：可以下载一次再查"] = (
+        between("ranked", base - 600, base + 300) == (None, False)
+        and between("ranked", base + 32000, base + 32500) == (None, False)
+        and map_rotation.map_between("ranked", base, base + 60, {}) == (None, False))
+    old = {**cache, "modes": {"ranked": {"current": {**current, "start": None}, "next": None}}}
+    out["12-05 以前存的文件（不知道现在这张几点开始）：算没覆盖到"] = between("ranked", base + 10, base + 20, old) == (None, False)
+    out["外卡、轮换模式不补；不在战绩地图名单里的图（新图、小地图）不补"] = (
+        between("wildcard", base + 10, base + 20) == (None, True) and between("mixtape", base + 10, base + 20) == (None, True)
+        and between("pubs", base + 10, base + 20) == (None, True))
+
+    # ---- 存一局时（PostMatch 收尾） ----
+    real = int(time.time())
+
+    def body(ranked, pubs):
+        return json.dumps({"v": 1, "now": real, "modes": {"ranked": ranked, "pubs": pubs}}).encode("utf-8")
+
+    def slot(name, start, end):
+        return {"map": name, "event": None, "start": real + start, "end": real + end}
+
+    good = body({"current": slot("Storm Point", -7200, 9000), "next": slot("E-District", 9000, 25200)},
+                {"current": slot("Broken Moon", -5400, -600), "next": slot("Storm Point", -600, 4800)})
+    Handler.body = good
+    map_rotation.fetch()
+    path = panel_app.app.config["DB"]
+    conn = storage.connect(path)
+    logs = []
+
+    def finish(mode, ended=-60, started=None, **extra):
+        """存下一局再收尾：ended / started 是离现在多少秒（started：第一次看到自己界面的时间，None = 不知道）。"""
+        match_id = storage.insert_match(conn, {"ended_at": f"{datetime.fromtimestamp(real + ended):%Y-%m-%d %H:%M:%S}",
+                                               "player_name": "Me", "mode": mode, "placement": 5, **extra})
+        post = post_match.PostMatch(conn, log=logs.append)
+        post.match_id = match_id
+        if started is not None:
+            post.hud = {"started": datetime.fromtimestamp(real + started), "values": {}, "mates": [], "end": "summary",
+                        "saw_start": False, "modes": None}
+        post.finish()
+        for t in [t for t in threading.enumerate() if t.name == "fill-map"]:
+            t.join(30)
+        return storage.get_match(conn, match_id)
+
+    Handler.requests.clear()
+    ranked = finish("ranked")
+    post_match.settle(conn, ranked["match_id"])
+    settled = storage.get_match(conn, ranked["match_id"])
+    out["排位局开局画面没认出地图：收尾时按存着的轮换补上风暴点，记一行来源\"地图轮换\"，不联网"] = (
+        ranked["map"] == "风暴点" and not Handler.requests
+        and [(r["source"], r["value"]) for r in storage.readings_of(conn, ranked["match_id"], "map")] == [("地图轮换", "风暴点")]
+        and any("按当时的排位轮换补上：风暴点" in line for line in logs))
+    out["\"地图轮换\"不算这一局的来源：重新结算以后备注、待确认不变"] = (
+        settled["review_note"] is None and settled["needs_review"] == 0 and settled["map"] == "风暴点")
+    out["知道这局几点开的：往前算 15 分钟排队（匹配 10 分钟前换成风暴点，这局 3 分钟前开的，排队时可能还是残月 → 不补，不联网）"] = (
+        finish("pubs", started=-180)["map"] is None and any("换过图" in line for line in logs) and not Handler.requests)
+    Handler.body = body({"current": slot("Storm Point", -7200, 9000), "next": None},
+                        {"current": slot("Storm Point", -3000, 2400), "next": None})
+    map_rotation.fetch()
+    out["匹配局开局前 15 分钟都在同一张里：补上风暴点"] = finish("pubs", ended=-30, started=-1000)["map"] == "风暴点"
+    out["开局画面认出了地图、玩家在战绩页改过地图、外卡局：都不动"] = (
+        finish("ranked", map="奥林匹斯")["map"] == "奥林匹斯" and finish("ranked", edited="map")["map"] is None
+        and finish("wildcard")["map"] is None)
+
+    # 存着的没覆盖到：开着"当前地图"时另开线程下载一次再补；关着时不联网
+    old_slot = slot("World's Edge", -100000, -80000)
+    stale_body = body({"current": old_slot, "next": slot("Olympus", -80000, -60000)}, {"current": old_slot, "next": None})
+    Handler.body = stale_body
+    map_rotation.fetch()
+    Handler.body = good
+    Handler.requests.clear()
+    fetched = finish("ranked")
+    out["存着的轮换旧了：记录程序下载一次（只有 GET /v1/maps）再补上风暴点"] = (
+        fetched["map"] == "风暴点" and [r[0] for r in Handler.requests] == ["/v1/maps"])
+    Handler.body = stale_body
+    map_rotation.fetch()
+    app_settings.set_value(map_rotation.SETTING_KEY, False)
+    Handler.requests.clear()
+    offline = finish("ranked")
+    app_settings.set_value(map_rotation.SETTING_KEY, True)
+    out["\"当前地图\"关着：不联网，地图空着"] = offline["map"] is None and not Handler.requests
+    Handler.requests.clear()
+    stale = finish("ranked")
+    out["下载来的也没覆盖到：地图空着，日志写明"] = (
+        stale["map"] is None and len(Handler.requests) == 1 and any("下载的轮换也没覆盖到" in line for line in logs))
+    edited_id = storage.insert_match(conn, {"ended_at": "2026-12-05 20:00:00", "mode": "ranked", "edited": "placement,map"})
+    post_match.save_rotation_map(conn, edited_id, "风暴点", "排位", logs.append)
+    out["晚点下载完时玩家已经手动选过地图：不覆盖"] = storage.get_match(conn, edited_id)["map"] is None
+
+    # ---- 战绩页：表里和认出来的一样；详情里写一句 ----
+    page = client.get(f"/matches?open={ranked['match_id']}&detail=1").get_data(as_text=True)
+    read = finish("ranked", map="奥林匹斯")
+    other = client.get(f"/matches?open={read['match_id']}&detail=1").get_data(as_text=True)
+    out["战绩页：补上的地图在表里照常显示；详情里写\"地图按当时的轮换补上\"（认出来的局没有这句）"] = (
+        "<td>风暴点</td>" in page and "地图按当时的轮换补上" in page and "地图按当时的轮换补上" not in other)
+    conn.close()
+    Handler.body = good
 
 
 def main():
