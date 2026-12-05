@@ -17,6 +17,7 @@
 //   test_feedback.mjs  「反馈」页：玩家在 Evo 反馈版发的反馈，回复、改状态、藏、删、下载日志（11-30）
 //   test_presets.mjs   「方案」页：玩家在 Evo 工具页「启动项」分享的方案，审名字、藏、删、拉黑（12-02）
 //   test_tips.mjs      「网友启动项」页：启动项页「非官方」栏的投稿，审核、转正、藏、删、拉黑（12-04）
+//   test_pool.mjs      「素材」页：素材池的下载钥匙（只有管理员）、钥匙接口列素材和下载文件（12-04）
 //
 // 另外几个用法（tests/test_team_publish.py 用，和 tools/esports.py 对照）：
 //   --build 输入.json          输入 {"players", "events", "switches", "now", "teams"}，打印生成的 esports.json 和检查结果
@@ -93,5 +94,7 @@ if (args[0] === "--build") {
   await import("./test_presets.mjs");
   console.log(String.fromCharCode(10) + "网友启动项（12-04）");
   await import("./test_tips.mjs");
+  console.log(String.fromCharCode(10) + "素材下载钥匙（12-04）");
+  await import("./test_pool.mjs");
   process.exit(summary());
 }

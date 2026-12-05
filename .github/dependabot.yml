@@ -1,0 +1,14 @@
+# Dependabot：每月查一次 .github/workflows/ 里用到的 Actions 有没有新版，有就合成一个 PR（照常要 AugustHuangMX 批准）
+# 只管 Actions。Python 包不让它自动升：升 numpy、opencv、onnxruntime 等要在本机跑全部测试、看安装包体积，手动来
+version: 2
+updates:
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "monthly"
+    groups:
+      actions:
+        patterns: ["*"]
+    commit-message:
+      prefix: "CI"
+    labels: []

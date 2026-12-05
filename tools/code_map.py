@@ -65,8 +65,7 @@ SECTIONS = [
     ("页面", "模板（panel/templates/）", ["panel/templates/*.html", "panel/templates/share/*.svg"]),
     ("页面", "图片、字体", [
         ("panel/static/", "样式表 style.css、字体、finance_water.js（设置页收支公示卡片里的水池），图标（legends/ 传奇头像由 tools/legend_icons.py 生成、ranks/ 段位、"
-                          "brands/ 关注我、partner/ 派圈助手、support/ 收款码），vendor/ 别人写的脚本（mpegts.js，看直播页的播放器，许可证在旁边）"),
-        ("panel/prototype/", "最早的界面设计稿（只作参考，程序不用）")]),
+                          "brands/ 关注我、partner/ 派圈助手、support/ 收款码），vendor/ 别人写的脚本（mpegts.js，看直播页的播放器，许可证在旁边）")]),
     ("底座", None, [
         "code/evo_app.py", "code/paths.py", "code/source_run.py", "code/storage.py", "code/app_settings.py",
         "code/data_move.py", "code/old_data.py", "code/autostart.py", "code/process_info.py", "code/evo_usage.py",
@@ -119,8 +118,12 @@ SECTIONS = [
         "tools/build.py", "tools/evo.spec", "tools/build_ffmpeg.py", "tools/obs_lite.py", "tools/obs_stub.c", "tools/obs_evo_control.c", "tools/install.py", "tools/release.py", "tools/publish.py", "tools/changelog.py",
         "tools/installer.py", "tools/evo.iss", "tools/contributors.py",
         "tools/cos.py", "tools/notice.py", "tools/esports.py", "tools/finance.py", "tools/team.py", "tools/team_logos.py", "tools/build_tester.py", "tools/tester.spec", "tools/code_path.py", "tools/mpegts_patch.py",
-        (".github/workflows/", "GitHub Actions（Mirror酱 提的 PR #4）：发 GitHub Release 时把压缩包和更新日志传给 Mirror酱"
-                               "（国内渠道）；读的是 tag 指向的那个提交里的这两个文件")]),
+        (".github/workflows/", "GitHub Actions：ci.yml 查每个 PR（服务器测试、PR 标题、Issue 表单格式、code/ 不 import tests、代码地图分组、"
+                               "红线 API 提示；PR #37）；claude_review.yml 调 Claude Agent SDK 自动审查 PR、"
+                               "留中文评论（花组织每月赠送的 API 额度，要仓库 Secret ANTHROPIC_API_KEY，也支持手动填 PR 号触发）；mirrorchyan_*（Mirror酱 提的 PR #4）"
+                               "发 GitHub Release 时把压缩包和更新日志传给 Mirror酱（国内渠道），读的是 tag 指向的那个提交里的这两个文件"),
+        (".github/scripts/", "GitHub Actions 辅助脚本：claude_review.py 基于官方 Claude Agent SDK 只读审查 PR 并发布总结与行内评论"),
+        (".github/dependabot.yml", "每月查一次 Actions 有没有新版、合成一个 PR；Python 包不自动升")]),
     ("开发用的脚本（tools/）", "做素材", [
         "tools/make_icon.py", "tools/make_sounds.py", "tools/splash_fonts.py", "tools/legend_icons.py", "tools/weapon_templates.py",
         "tools/feature_cards.py", "tools/release_card.py", "tools/window_shots.py", "tools/pool_examples.py"]),
@@ -130,7 +133,7 @@ SECTIONS = [
         "tools/replay_recordings.py",
         "tools/code_map.py"]),
     ("开发用的脚本（tools/）", "训练小模型", [
-        "tools/train_data.py", "tools/train_digits.py", "tools/train_web.py"]),
+        "tools/train_data.py", "tools/train_digits.py", "tools/train_web.py", "tools/pool_sync.py"]),
     ("测试（tests/）", None, [
         "tests/run_all.py", "tests/fake_game.py", "tests/live_aspects.py", "tests/test_*.py",
         ("tests/*.csv", "正确答案（整晚重放、数据页、武器）；队友名字的答案只在本机")]),
@@ -147,8 +150,11 @@ SECTIONS = [
         (".github/ISSUE_TEMPLATE/", "GitHub Issue 表单模板（Bug 反馈、OCR 适配、功能建议与分流配置）"),
         (".github/PULL_REQUEST_TEMPLATE.md", "GitHub PR 模板（标题规范、关联 Issue、原则红线与验证自检清单）"),
         (".github/labels.yml", "GitHub 标签清单：Issue 表单用到的 bug、enhancement 和等截图用的 waiting-screenshots"),
-        ("AGENTS.md", "项目说明（给 Claude、Antigravity 等 AI 编程助手的）"),
-        ("CLAUDE.md", "Claude 的入口：引用 AGENTS.md，再加几条只有 Claude 用得上的"), (".gitignore", "不进 git 的文件（每一项为什么不进写在旁边）"),
+        ("AGENTS.md", "项目规矩（给 Claude、Codex、Antigravity 等 AI 编程助手的；维护者本人的工作方式在仓库上一层，只在他本机）"),
+        ("CLAUDE.md", "Claude 的入口：引用 AGENTS.md"), (".gitignore", "不进 git 的文件（每一项为什么不进写在旁边）"),
+        ("requirements.txt", "运行要的第三方包和版本（和发版打包用的 .venv 一致）"),
+        ("requirements-dev.txt", "开发、打包用的：requirements.txt 的全部再加 PyInstaller"),
+        (".editorconfig", "编辑器的统一格式：UTF-8、缩进（Python 4 格、网页和配置 2 格）、行尾空格"),
         (".gitattributes", "换行符规则：传到 Linux 服务器上的 server/relay/ 一直用 LF（这台电脑 core.autocrlf=true，检出时会换成 CRLF）")]),
 ]
 

@@ -505,7 +505,7 @@ class Recorder:
 def port_free(port):
     with socket.socket() as s:
         s.settimeout(0.2)
-        return s.connect_ex(("127.0.0.1", port)) != 0  # 连不上 = 没人在用
+        return s.connect_ex(("127.0.0.1", port)) != 0  # 跳过已有监听者；能不能绑定要等服务器确认
 
 
 def window_process(url, focus, queue):
@@ -538,29 +538,33 @@ class PanelServer:
     def __init__(self, log, on_window_closed=None):
         self.log, self.url, self._server = log, None, None
         self._window, self._focus = None, None
+        self._lock = threading.Lock()  # 双击 exe 和点托盘可能同时要求开窗口
         self.on_window_closed = on_window_closed or (lambda: None)  # 用户关掉窗口后调用（退出程序时不算）
         self._closing = False
         self._no_webview2 = False  # 这次运行里已经问过要不要装 WebView2、没装上：不再问，直接用浏览器
 
     def open(self, window=True):
-        url = self._start_server()
-        if url is None or not window:
+        with self._lock:
+            if self._closing:
+                return None
+            url = self._start_server()
+            if url is None or not window:
+                return url
+            if self._window is not None and self._window.is_alive():
+                self._focus.set()  # 已经开着：调到最前面
+                return url
+            if self._no_webview2 and not webview2.available():  # 用户后来自己装好了，就照常打开窗口
+                webbrowser.open(url)
+                return url
+            ctx = multiprocessing.get_context("spawn")
+            self._focus, queue = ctx.Event(), ctx.Queue()
+            self._window = ctx.Process(target=window_process, args=(url, self._focus, queue), name="evo-window",
+                                       daemon=True)
+            self._window.start()
+            evo_usage.mark(self._window.pid, "window")
+            threading.Thread(target=self._watch_window, args=(self._window, queue, url), name="window-watch",
+                             daemon=True).start()
             return url
-        if self._window is not None and self._window.is_alive():
-            self._focus.set()  # 已经开着：调到最前面
-            return url
-        if self._no_webview2 and not webview2.available():  # 用户后来自己装好了，就照常打开窗口
-            webbrowser.open(url)
-            return url
-        ctx = multiprocessing.get_context("spawn")
-        self._focus, queue = ctx.Event(), ctx.Queue()
-        self._window = ctx.Process(target=window_process, args=(url, self._focus, queue), name="evo-window",
-                                   daemon=True)
-        self._window.start()
-        evo_usage.mark(self._window.pid, "window")
-        threading.Thread(target=self._watch_window, args=(self._window, queue, url), name="window-watch",
-                         daemon=True).start()
-        return url
 
     def _watch_window(self, proc, queue, url):
         problem = None
@@ -592,22 +596,36 @@ class PanelServer:
             import panel_app  # 用到时才加载
             from werkzeug.serving import make_server
 
-            port = next((p for p in PANEL_PORTS if port_free(p)), None)
-            if port is None:
-                self.log("打开面板失败：端口 5000–5019 都被占用了")
+            for port in PANEL_PORTS:
+                if not port_free(port):
+                    continue
+                try:
+                    self._server = make_server("127.0.0.1", port, panel_app.app, threaded=True)
+                except SystemExit as exc:
+                    # Werkzeug 把绑定或监听失败的 OSError 转成了 SystemExit(1)。
+                    if exc.code != 1 or not isinstance(exc.__context__, OSError):
+                        raise
+                    self.log(f"面板端口 {port} 无法监听：{exc.__context__}")
+                else:
+                    break
+            else:
+                self.log("打开面板失败：本机端口 5000–5019 均无法监听")
                 return None
-            self._server = make_server("127.0.0.1", port, panel_app.app, threaded=True)
             threading.Thread(target=self._server.serve_forever, name="panel", daemon=True).start()
-            self.url = f"http://127.0.0.1:{port}/"
+            self.url = f"http://127.0.0.1:{self._server.server_port}/"
             self.log(f"面板已启动：{self.url}")
         return self.url
 
     def close(self):
-        self._closing = True
-        if self._window is not None and self._window.is_alive():
-            self._window.terminate()
-        if self._server is not None:
-            self._server.shutdown()
+        with self._lock:
+            if self._closing:
+                return
+            self._closing = True
+            if self._window is not None and self._window.is_alive():
+                self._window.terminate()
+            if self._server is not None:
+                self._server.shutdown()
+                self._server.server_close()
 
 
 # ---------- 自检 ----------
