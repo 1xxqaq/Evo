@@ -473,9 +473,9 @@ code { font-family: Consolas, monospace; font-size: 13px; padding: 1px 6px; bord
 .tier-gold { --tier: #E5B94A; } .tier-platinum { --tier: #3FBFC4; } .tier-diamond { --tier: #4C9AFF; }
 .tier-master { --tier: #B07CFF; } .tier-predator { --tier: #FF5A5A; } .tier-unknown { --tier: var(--muted); }
 .rank-head { display: flex; align-items: center; gap: 18px; margin: 16px 0 24px; }
-/* 总览页左边一列：一键启动（扁的，在上面）+ 段位卡片，两张卡片合起来和右边的 RP 走势一样高（2026-12-05 维护者定的）。
+/* 总览页左边一列：一键启动（一条胶囊形的横条，在上面）+ 段位卡片，合起来和右边的 RP 走势一样高（2026-12-05 维护者定的）。
    一键启动按内容的高度，多出来的高度给段位卡片：段位那块占满中间的空白并上下居中，RP 小统计贴着卡片底部 */
-.ov-left { display: flex; flex-direction: column; gap: 20px; min-width: 0; }
+.ov-left { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
 .rank-card { display: flex; flex-direction: column; flex: 1; }
 .rank-card .rank-head { flex: 1; }
 .rank-card .mini-stats { margin-top: auto; }
@@ -2955,36 +2955,69 @@ button.watch-mate:focus-visible { outline: 2px solid var(--p3-bg); outline-offse
 .range-pick-pop .btn { align-self: flex-end; }
 
 /* ---------- 总览页：一键启动游戏（_quick_launch.html、game_launch.py，2026-12-04） ---------- */
-/* 2026-12-05 起放在左边一列最上面，做得扁：两行状态和「一键启动」大按钮一排，下面一行小字按钮。
-   卡片按自己的宽度排版（container query）：宽到 760px 以上（没有对局时、窗口窄到一列时）全部排成一行 */
-.launch-card { padding: 14px 18px 8px; container: launch / inline-size; }
-.launch-main { display: flex; align-items: center; gap: 14px; }
-.launch-targets { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
-.launch-target { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: 13px; line-height: 20px; }
-.launch-target-label { flex: none; width: 3.2em; color: var(--muted); font-size: 12px; }
-.launch-target-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
-.launch-state { flex: none; color: var(--muted); font-size: 12px; }
-.launch-state:empty { display: none; }
+/* 2026-12-05 维护者定的第三版：一条胶囊形的横条（仿设置页 "APEX DATA TOOLBOX · 薄荷佬" 那种弧形描边按钮，.partner-link）：
+   左边「Steam 端 | EA 端」二选一（分段按钮），中间加速器（⚡ 小方块 + 简称，点开菜单），最右边「一键启动」。
+   在左边一列里占满一列的宽；没有对局时（整页宽）按内容的宽度 */
+.launch-strip { position: relative; container: launch / inline-size; }
+.launch-pill { display: flex; align-items: center; gap: 6px; width: fit-content; max-width: 100%; height: 44px; padding: 4px;
+  border: 1px solid var(--border); border-radius: 999px; background: var(--card); }
+.ov-left .launch-pill { width: 100%; }
+.launch-seg { flex: none; display: flex; gap: 2px; padding: 2px; border-radius: 999px; background: var(--inset); }
+.launch-seg-btn { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 12px; border: 0; border-radius: 999px;
+  background: transparent; color: var(--muted); font: inherit; font-size: 13px; white-space: nowrap; cursor: pointer;
+  transition: color 0.15s, background-color 0.15s; }
+.launch-seg-btn:not([disabled]):not([aria-checked="true"]):hover { color: var(--text); }
+.launch-seg-btn[aria-checked="true"] { background: var(--card); color: var(--text); font-weight: 600;
+  box-shadow: 0 0 0 1px var(--border), 0 1px 3px rgb(0 0 0 / 0.25); }
+.launch-seg-btn[disabled] { opacity: 0.4; cursor: default; }
+.launch-seg-btn:focus-visible { outline: 2px solid var(--p3-bg); outline-offset: 1px; }
+.launch-seg-add { color: var(--info-text); }
+.launch-sep { flex: none; width: 1px; height: 18px; background: var(--border); }
+.launch-acc { flex: 0 1 auto; min-width: 0; display: inline-flex; align-items: center; gap: 7px; height: 34px; padding: 0 9px 0 5px;
+  border: 0; border-radius: 999px; background: transparent; color: var(--text); font: inherit; font-size: 13px; cursor: pointer;
+  transition: background-color 0.15s; }
+.launch-acc:hover, .launch-acc[aria-expanded="true"] { background: var(--side-hover-bg); }
+.launch-acc:focus-visible { outline: 2px solid var(--p3-bg); outline-offset: 1px; }
+.launch-acc-mark { flex: none; display: grid; place-items: center; width: 24px; height: 24px; border-radius: 7px;
+  color: var(--info-text); background: color-mix(in srgb, var(--info-text) 16%, var(--card)); }
+.launch-acc-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.launch-caret { flex: none; color: var(--muted); transition: transform 0.15s; }
+.launch-acc[aria-expanded="true"] .launch-caret { transform: rotate(180deg); }
 .launch-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--muted); opacity: 0.45; flex: none; }
 .launch-dot.on { background: var(--good); opacity: 1; box-shadow: 0 0 0 3px color-mix(in srgb, var(--good) 22%, transparent); }
-.launch-form { margin: 0; display: flex; }
-.launch-go { flex: none; justify-content: center; min-height: 44px; padding: 0 20px; font-size: 15px; font-weight: 600; letter-spacing: 0.04em; }
-.launch-more { display: flex; align-items: center; gap: 2px; margin: 8px -10px 0; padding-top: 4px; border-top: 1px solid var(--row-border); }
-.launch-mini { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; padding: 5px 10px; }
-.launch-mini[disabled] { opacity: 0.45; cursor: default; background: transparent; }
-.launch-status { margin: 4px 0 4px; font-size: 13px; color: var(--muted); }
+.launch-dot[hidden] { display: none; }
+.launch-form { margin: 0 0 0 auto; display: flex; flex: none; }
+.launch-go { height: 34px; padding: 0 16px 0 14px; border-radius: 999px; gap: 7px; font-size: 14px; font-weight: 600; letter-spacing: 0.04em; }
+.launch-go:focus-visible { outline: 2px solid var(--p3-bg); outline-offset: 2px; }
+.launch-status { margin: 6px 6px 0; font-size: 12px; color: var(--muted); }
 .launch-status.is-error { color: var(--bad); }
 .launch-status[hidden] { display: none; }
-@container launch (min-width: 760px) {
-  .launch-inner { display: flex; align-items: center; gap: 12px; }
-  .launch-main { display: contents; }
-  .launch-targets { order: 1; flex-direction: row; gap: 24px; }
-  .launch-target { flex: 0 1 auto; }
-  .launch-more { order: 2; margin: 0 0 0 auto; padding-top: 0; border-top: 0; }
-  .launch-more .grow { display: none; }
-  .launch-form-main { order: 3; }
-  .launch-inner { padding-bottom: 6px; }  /* 卡片下边距是给下面那行小字按钮留的：排成一行时补上 */
+/* 加速器菜单（样子和侧边栏账户菜单一样） */
+.launch-menu { position: absolute; z-index: 40; top: calc(100% + 6px); left: 0; width: 248px; padding: 6px;
+  border: 1px solid var(--border); border-radius: 10px; background: var(--card);
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.45); animation: acct-pop 140ms cubic-bezier(0.2, 0.8, 0.2, 1) both; }
+[data-theme="light"] .launch-menu { box-shadow: 0 14px 36px rgba(20, 22, 28, 0.14); }
+.launch-menu[hidden] { display: none; }
+.launch-menu:focus { outline: none; }
+.launch-menu-label { padding: 6px 10px 4px; color: var(--muted); font-size: 12px; }
+.launch-menu-note { padding: 2px 10px 6px; color: var(--muted); font-size: 12px; line-height: 1.6; }
+.launch-menu-item { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 36px; padding: 0 10px; border: 0; border-radius: 6px;
+  background: transparent; color: var(--text); font: inherit; font-size: 13px; text-align: left; cursor: pointer; }
+.launch-menu-item:hover:not([disabled]) { background: var(--side-hover-bg); }
+.launch-menu-item:focus-visible { outline: 2px solid var(--p3-bg); outline-offset: -2px; }
+.launch-menu-item[disabled] { opacity: 0.45; cursor: default; }
+.launch-menu-item .tick { flex: none; width: 14px; color: var(--accent); font-weight: 700; visibility: hidden; }
+.launch-menu-item[aria-checked="true"] .tick { visibility: visible; }
+.launch-menu-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.launch-menu-meta { flex: none; margin-left: auto; color: var(--good); font-size: 12px; }
+.launch-menu-sep { height: 1px; margin: 4px 6px; background: var(--row-border); }
+/* 左边一列太窄时（窗口小）：⚡ 小方块和分段按钮的边距让一让，名字优先 */
+@container launch (max-width: 380px) {
+  .launch-acc-mark { display: none; }
+  .launch-seg-btn { padding: 0 9px; }
+  .launch-go { padding: 0 12px; }
 }
+@media (prefers-reduced-motion: reduce) { .launch-menu { animation: none; } .launch-caret, .launch-seg-btn, .launch-acc { transition: none; } }
 /* 配置对话框 */
 .dialog.launch-dialog { width: min(560px, calc(100vw - 32px)); container: launchcfg / inline-size; }
 .launch-cfg-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 14px; }

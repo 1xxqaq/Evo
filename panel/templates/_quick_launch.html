@@ -1,57 +1,33 @@
-{# 总览页「一键启动游戏」卡片（code/game_launch.py）：被动识别已安装的 Apex（Steam / EA App）与常见加速器，
-   提供「一键启动（先开加速器，等几秒再开游戏）」「只开加速器」「直接启动游戏」，点「配置」弹出对话框切换或手动填 .exe 路径。
-   放在总览页左边一列最上面、段位卡片上面，做得扁（2026-12-05 维护者定的：一键启动在上面、占的地方要小）：
-   两行状态和「一键启动」大按钮一排，下面一行小字按钮（只开加速器、直接启动游戏、配置）。
-   卡片按自己的宽度排版：宽（没有对局时、窗口窄到一列时）时全部排成一行。 #}
+{# 总览页「一键启动游戏」（code/game_launch.py）：被动识别已安装的 Apex（Steam / EA App）与常见加速器。
+   样子（2026-12-05 维护者定的，第三版）：左边一列最上面一条胶囊形的横条，仿"APEX DATA TOOLBOX · 薄荷佬"那种弧形描边按钮：
+   左边「Steam 端 | EA 端」二选一（没装的灰掉，点了就保存），中间加速器（⚡ + 简称，点开菜单：换加速器、不开加速器、
+   只开加速器、直接启动游戏、自定义路径和等待时间），最右边「一键启动」。
+   横条和菜单由下面的脚本按 ql-state 画（保存以后照新的状态重画）；「自定义路径和等待时间」是对话框，服务器渲染。 #}
 {% set ql = quick_launch %}
-<section class="card launch-card" id="quick-launch" aria-label="一键启动游戏"
+<section class="launch-strip" id="quick-launch" aria-label="一键启动游戏"
          data-run-url="{{ url_for('launch_run') }}" data-status-url="{{ url_for('launch_status') }}"
          data-config-url="{{ url_for('launch_config') }}" data-token="{{ token }}">
-  <div class="launch-inner">
-    <div class="launch-main">
-      <div class="launch-targets">
-        <div class="launch-target" id="ql-game-pill">
-          <span class="launch-dot {{ 'on' if ql.game_running }}" aria-hidden="true"></span>
-          <span class="launch-target-label">游戏</span>
-          <strong class="launch-target-name" id="ql-game-name">{% if ql.selected_game %}{{ ql.selected_game.name }}{% else %}未识别{% endif %}</strong>
-          <span class="launch-state" id="ql-game-state">{{ '运行中' if ql.game_running else ('' if ql.selected_game else '可手动配置') }}</span>
-        </div>
-        <div class="launch-target" id="ql-acc-pill">
-          <span class="launch-dot {{ 'on' if ql.acc_running }}" aria-hidden="true"></span>
-          <span class="launch-target-label">加速器</span>
-          <strong class="launch-target-name" id="ql-acc-name">{% if ql.selected_acc %}{{ ql.selected_acc.name }}{% elif ql.config.accelerator == 'none' %}不使用{% else %}未识别{% endif %}</strong>
-          <span class="launch-state" id="ql-acc-state">{% if ql.selected_acc %}{{ '运行中' if ql.acc_running else '未运行' }}{% elif ql.config.accelerator == 'none' %}直接启动{% else %}可手动配置{% endif %}</span>
-        </div>
-      </div>
-      <form method="post" action="{{ url_for('launch_run') }}" class="launch-form launch-form-main" data-ql-action="both">
-        <input type="hidden" name="token" value="{{ token }}">
-        <input type="hidden" name="action" value="both">
-        <button type="submit" class="btn btn-primary launch-go" id="ql-btn-both"
-                title="加速器未运行时先拉起加速器，等 {{ ql.config.delay }} 秒再启动游戏；已运行时直接启动游戏"
-                {{ 'disabled' if ql.game_running or not ql.selected_game }}>
-          {{ '游戏运行中' if ql.game_running else '一键启动' }}
-        </button>
-      </form>
-    </div>
-    <div class="launch-more">
-      <form method="post" action="{{ url_for('launch_run') }}" class="launch-form" data-ql-action="accelerator">
-        <input type="hidden" name="token" value="{{ token }}">
-        <input type="hidden" name="action" value="accelerator">
-        <button type="submit" class="btn-text launch-mini" id="ql-btn-acc" {{ 'disabled' if not ql.selected_acc }}>只开加速器</button>
-      </form>
-      <form method="post" action="{{ url_for('launch_run') }}" class="launch-form" data-ql-action="game">
-        <input type="hidden" name="token" value="{{ token }}">
-        <input type="hidden" name="action" value="game">
-        <button type="submit" class="btn-text launch-mini" id="ql-btn-game" {{ 'disabled' if ql.game_running or not ql.selected_game }}>直接启动游戏</button>
-      </form>
-      <span class="grow"></span>
-      <button type="button" class="btn-text launch-mini launch-cfg-open" id="ql-toggle-cfg" aria-haspopup="dialog" aria-controls="ql-dialog">
-        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"></path><circle cx="16" cy="7" r="2"></circle><circle cx="10" cy="17" r="2"></circle></svg>
-        配置
+  <div class="launch-pill">
+    <div class="launch-seg" id="ql-seg" role="radiogroup" aria-label="游戏版本"></div>
+    <span class="launch-sep" aria-hidden="true"></span>
+    <button type="button" class="launch-acc" id="ql-acc-btn" aria-haspopup="menu" aria-expanded="false" aria-controls="ql-menu">
+      <span class="launch-acc-mark" aria-hidden="true"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2 4 14h7l-1 8 9-12h-7l1-8Z"></path></svg></span>
+      <span class="launch-acc-name" id="ql-acc-name"></span>
+      <span class="launch-dot" id="ql-acc-dot" aria-hidden="true"></span>
+      <svg class="launch-caret" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"></path></svg>
+    </button>
+    <form method="post" action="{{ url_for('launch_run') }}" class="launch-form" id="ql-form-both">
+      <input type="hidden" name="token" value="{{ token }}">
+      <input type="hidden" name="action" value="both">
+      <button type="submit" class="btn btn-primary launch-go" id="ql-btn-both">
+        <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M7 4.5v15a1 1 0 0 0 1.5.86l12.5-7.5a1 1 0 0 0 0-1.72L8.5 3.64A1 1 0 0 0 7 4.5Z"></path></svg>
+        <span id="ql-btn-both-text">一键启动</span>
       </button>
-    </div>
+    </form>
   </div>
+  <div class="launch-menu" id="ql-menu" role="menu" aria-label="加速器与更多操作" hidden></div>
   <p class="launch-status" id="ql-status" role="status" aria-live="polite" hidden></p>
+  <script type="application/json" id="ql-state">{{ ql|tojson }}</script>
 </section>
 
 <dialog class="dialog launch-dialog" id="ql-dialog" aria-labelledby="h-ql-dialog">
@@ -122,24 +98,35 @@
   (function () {
     var box = document.getElementById("quick-launch");
     if (!box) return;
+    var state = JSON.parse(document.getElementById("ql-state").textContent);
+    var seg = document.getElementById("ql-seg");
+    var accBtn = document.getElementById("ql-acc-btn");
+    var accName = document.getElementById("ql-acc-name");
+    var accDot = document.getElementById("ql-acc-dot");
+    var menu = document.getElementById("ql-menu");
+    var btnBoth = document.getElementById("ql-btn-both");
+    var btnBothText = document.getElementById("ql-btn-both-text");
     var statusEl = document.getElementById("ql-status");
     var cfgStatusEl = document.getElementById("ql-cfg-status");
     var dialog = document.getElementById("ql-dialog");
     var cfgForm = document.getElementById("ql-config");
-    var toggleBtn = document.getElementById("ql-toggle-cfg");
     var refreshBtn = document.getElementById("ql-refresh");
     var gameSel = document.getElementById("ql-cfg-game");
     var accSel = document.getElementById("ql-cfg-acc");
     var gamePathWrap = document.getElementById("ql-game-path-wrap");
     var accPathWrap = document.getElementById("ql-acc-path-wrap");
-    var btnBoth = document.getElementById("ql-btn-both");
-    var btnAcc = document.getElementById("ql-btn-acc");
-    var btnGame = document.getElementById("ql-btn-game");
+    var GAME_LABEL = { steam: "Steam 端", ea: "EA 端" };
 
-    function show(el, msg, isError) {
-      el.textContent = msg || "";
-      el.classList.toggle("is-error", !!isError);
-      el.hidden = !msg;
+    function el(tag, cls, text) {
+      var e = document.createElement(tag);
+      if (cls) e.className = cls;
+      if (text != null) e.textContent = text;
+      return e;
+    }
+    function show(target, msg, isError) {
+      target.textContent = msg || "";
+      target.classList.toggle("is-error", !!isError);
+      target.hidden = !msg;
     }
     function say(msg, isError) { show(statusEl, msg, isError); }
     function sayCfg(msg, isError) { show(cfgStatusEl, msg, isError); }  // 对话框里的提示（保存失败要写在表单旁边）
@@ -147,100 +134,243 @@
       if (gamePathWrap && gameSel) gamePathWrap.hidden = gameSel.value !== "custom";
       if (accPathWrap && accSel) accPathWrap.hidden = accSel.value !== "custom";
     }
+    function json(r) { return r.json().then(function (d) { return { ok: r.ok && d.ok, data: d }; }); }
+
+    // 左边「Steam 端 | EA 端」：两个都摆着（没装的灰掉），配了自定义游戏时多一个；一个都没认出来时多一个「自定义…」
+    function renderSeg(s) {
+      var have = {};
+      (s.games || []).forEach(function (g) { have[g.id] = g; });
+      var sel = s.selected_game ? s.selected_game.id : "";
+      seg.innerHTML = "";
+      function add(id, label, title) {
+        var b = el("button", "launch-seg-btn", label);
+        b.type = "button";
+        b.setAttribute("role", "radio");
+        b.dataset.game = id;
+        b.setAttribute("aria-checked", sel === id ? "true" : "false");
+        if (!have[id]) { b.disabled = true; title = "这台电脑上没找到 " + label + " 的 Apex"; }
+        if (title) b.title = title;
+        if (sel === id && s.game_running) b.appendChild(el("span", "launch-dot on"));
+        seg.appendChild(b);
+      }
+      add("steam", GAME_LABEL.steam, "Steam 版 Apex");
+      add("ea", GAME_LABEL.ea, have.ea ? have.ea.path || "EA App 版 Apex" : "");
+      if (have.custom) add("custom", s.config.game_name || "自定义", have.custom.path);
+      else if (!(s.games || []).length) {
+        var c = el("button", "launch-seg-btn launch-seg-add", "自定义…");
+        c.type = "button";
+        c.title = "没找到 Apex：自己选游戏程序的路径";
+        c.addEventListener("click", openDialog);
+        seg.appendChild(c);
+      }
+    }
+
+    function renderAcc(s) {
+      var a = s.selected_acc;
+      accName.textContent = a ? (a.short || a.name) : (s.config.accelerator === "none" ? "不开加速器" : "没找到加速器");
+      accDot.classList.toggle("on", !!s.acc_running);
+      accDot.hidden = !a;
+      accBtn.title = a ? a.name + (s.acc_running ? "（运行中）" : "（未运行）") + "：点这里换加速器或做别的" : "选加速器、自定义路径";
+    }
+
+    function renderMain(s) {
+      btnBoth.disabled = !!s.game_running || !s.selected_game;
+      btnBothText.textContent = s.game_running ? "游戏运行中" : "一键启动";
+      btnBoth.title = !s.selected_game ? "没找到 Apex：点「自定义…」选游戏程序"
+        : (s.selected_acc ? "加速器没开时先开加速器，等 " + s.config.delay + " 秒再开游戏；开着时直接开游戏" : "直接启动游戏");
+    }
+
+    // 加速器菜单：选哪个加速器（打勾）、不开加速器、只开加速器、直接启动游戏、自定义路径和等待时间
+    function renderMenu(s) {
+      menu.innerHTML = "";
+      menu.appendChild(el("div", "launch-menu-label", "加速器"));
+      var accs = (s.accelerators || []).filter(function (a) { return a.id !== "custom"; })
+        .concat((s.accelerators || []).filter(function (a) { return a.id === "custom"; }));
+      function radio(value, label, meta, checked) {
+        var b = el("button", "launch-menu-item");
+        b.type = "button";
+        b.setAttribute("role", "menuitemradio");
+        b.setAttribute("aria-checked", checked ? "true" : "false");
+        b.appendChild(el("span", "tick", "✓"));
+        b.appendChild(el("span", "launch-menu-text", label));
+        if (meta) b.appendChild(el("span", "launch-menu-meta", meta));
+        b.addEventListener("click", function () { closeMenu(true); pick(accSel, value); });
+        menu.appendChild(b);
+      }
+      accs.forEach(function (a) {
+        radio(a.id, a.name, a.running ? "运行中" : "", s.selected_acc && s.selected_acc.id === a.id);
+      });
+      if (!accs.length) menu.appendChild(el("div", "launch-menu-note", "没认出本机装的加速器，可以在下面自己选路径"));
+      radio("none", "不开加速器", "", s.config.accelerator === "none");
+      menu.appendChild(el("div", "launch-menu-sep"));
+      function action(label, disabled, fn) {
+        var b = el("button", "launch-menu-item", null);
+        b.type = "button";
+        b.setAttribute("role", "menuitem");
+        b.appendChild(el("span", "tick"));
+        b.appendChild(el("span", "launch-menu-text", label));
+        b.disabled = !!disabled;
+        b.addEventListener("click", function () { closeMenu(true); fn(); });
+        menu.appendChild(b);
+      }
+      action("只开加速器", !s.selected_acc, function () { run("accelerator", null); });
+      action("直接启动游戏（不开加速器）", s.game_running || !s.selected_game, function () { run("game", null); });
+      menu.appendChild(el("div", "launch-menu-sep"));
+      action("自定义路径和等待时间…", false, openDialog);
+    }
+
     function applyState(s) {
       if (!s) return;
-      var gPill = document.getElementById("ql-game-pill");
-      var aPill = document.getElementById("ql-acc-pill");
-      gPill.querySelector(".launch-dot").classList.toggle("on", !!s.game_running);
-      document.getElementById("ql-game-name").textContent = s.selected_game ? s.selected_game.name : "未识别";
-      document.getElementById("ql-game-state").textContent = s.game_running ? "运行中" : (s.selected_game ? "" : "可手动配置");  // 认出来了就不写"已识别"（名字在就说明认出来了），省地方
-      aPill.querySelector(".launch-dot").classList.toggle("on", !!s.acc_running);
-      document.getElementById("ql-acc-name").textContent = s.selected_acc ? s.selected_acc.name : (s.config.accelerator === "none" ? "不使用" : "未识别");
-      document.getElementById("ql-acc-state").textContent = s.selected_acc ? (s.acc_running ? "运行中" : "未运行") : (s.config.accelerator === "none" ? "直接启动" : "可手动配置");
-      btnBoth.disabled = !!s.game_running || !s.selected_game;
-      btnBoth.textContent = s.game_running ? "游戏运行中" : "一键启动";
-      btnBoth.title = "加速器未运行时先拉起加速器，等 " + s.config.delay + " 秒再启动游戏；已运行时直接启动游戏";
-      btnAcc.disabled = !s.selected_acc;
-      btnGame.disabled = !!s.game_running || !s.selected_game;
+      state = s;
+      renderSeg(s);
+      renderAcc(s);
+      renderMain(s);
+      if (!menu.hidden) renderMenu(s);
       if (gameSel) {
         gameSel.innerHTML = "";
         (s.games || []).forEach(function (g) {
           if (g.id === "custom") return;  // 自定义的那条放最后（下面），不重复
-          var o = document.createElement("option");
-          o.value = g.id; o.textContent = g.name;
+          var o = el("option", null, g.name);
+          o.value = g.id;
           if (s.config.game === g.id) o.selected = true;
           gameSel.appendChild(o);
         });
-        var cg = document.createElement("option");
-        cg.value = "custom"; cg.textContent = s.config.game_name || "自定义程序路径";
+        var cg = el("option", null, s.config.game_name || "自定义程序路径");
+        cg.value = "custom";
         if (s.config.game === "custom" || !(s.games && s.games.length)) cg.selected = true;
         gameSel.appendChild(cg);
       }
       if (accSel) {
         accSel.innerHTML = "";
-        var noneOpt = document.createElement("option");
-        noneOpt.value = "none"; noneOpt.textContent = "不使用加速器";
+        var noneOpt = el("option", null, "不使用加速器");
+        noneOpt.value = "none";
         if (s.config.accelerator === "none") noneOpt.selected = true;
         accSel.appendChild(noneOpt);
         (s.accelerators || []).forEach(function (a) {
           if (a.id === "custom") return;
-          var o = document.createElement("option");
-          o.value = a.id; o.textContent = a.name + (a.running ? "（运行中）" : "");
+          var o = el("option", null, a.name + (a.running ? "（运行中）" : ""));
+          o.value = a.id;
           if (s.config.accelerator === a.id) o.selected = true;
           accSel.appendChild(o);
         });
-        var ca = document.createElement("option");
-        ca.value = "custom"; ca.textContent = s.config.accelerator_name || "自定义加速器路径";
+        var ca = el("option", null, s.config.accelerator_name || "自定义加速器路径");
+        ca.value = "custom";
         if (s.config.accelerator === "custom") ca.selected = true;
         accSel.appendChild(ca);
       }
       syncCustomInputs();
     }
 
-    toggleBtn.addEventListener("click", function () {
+    function saveConfig() {
+      return fetch(box.dataset.configUrl, { method: "POST", body: new FormData(cfgForm), headers: { "X-Evo-Fetch": "1" } }).then(json);
+    }
+    // 点「Steam 端 / EA 端」或菜单里的加速器：改对话框里对应的下拉框，再按整张表保存（自定义路径、等待时间照旧）
+    function pick(select, value) {
+      if (!select || !Array.prototype.some.call(select.options, function (o) { return o.value === value; })) return;
+      if (select.value === value) return;
+      var before = select.value;
+      select.value = value;
+      syncCustomInputs();
+      saveConfig()
+        .then(function (res) {
+          if (!res.ok) { select.value = before; syncCustomInputs(); say((res.data && res.data.error) || "保存失败", true); return; }
+          say("");
+          applyState(res.data.state);
+        })
+        .catch(function () { select.value = before; syncCustomInputs(); say("保存失败：Evo 没有回答", true); });
+    }
+
+    function run(action, btn) {
+      if (btn) btn.disabled = true;
+      var fd = new FormData();
+      fd.append("token", box.dataset.token);
+      fd.append("action", action);
+      say("正在处理…", false);
+      fetch(box.dataset.runUrl, { method: "POST", body: fd, headers: { "X-Evo-Fetch": "1" } })
+        .then(json)
+        .then(function (res) {
+          if (res.data && res.data.state) applyState(res.data.state);
+          else if (btn) btn.disabled = false;
+          if (!res.ok) { say((res.data && res.data.error) || "启动失败", true); return; }
+          say(res.data.text || "已启动", false);
+          setTimeout(function () {
+            fetch(box.dataset.statusUrl, { cache: "no-store" }).then(function (r) { return r.json(); })
+              .then(function (d) { if (d && d.state) applyState(d.state); }).catch(function () {});
+          }, Math.max(2500, ((res.data.delayed || 0) + 2) * 1000));
+        })
+        .catch(function () { if (btn) btn.disabled = false; say("操作失败：Evo 没有回答", true); });
+    }
+
+    seg.addEventListener("click", function (e) {
+      var b = e.target.closest(".launch-seg-btn[data-game]");
+      if (b && !b.disabled) pick(gameSel, b.dataset.game);
+    });
+    document.getElementById("ql-form-both").addEventListener("submit", function (e) {
+      e.preventDefault();
+      if (!btnBoth.disabled) run("both", btnBoth);
+    });
+
+    // 菜单：点加速器打开；Esc、点别处关；上下键在能点的项之间走
+    function items() { return Array.prototype.filter.call(menu.querySelectorAll(".launch-menu-item"), function (b) { return !b.disabled; }); }
+    function onOutside(e) { if (!menu.contains(e.target) && !accBtn.contains(e.target)) closeMenu(false); }
+    function openMenu() {
+      renderMenu(state);
+      menu.style.left = accBtn.offsetLeft + "px";
+      menu.hidden = false;
+      accBtn.setAttribute("aria-expanded", "true");
+      document.addEventListener("mousedown", onOutside, true);
+      var list = items(), checked = menu.querySelector('[aria-checked="true"]');
+      (checked && !checked.disabled ? checked : list[0] || menu).focus();
+    }
+    function closeMenu(focusBack) {
+      if (menu.hidden) return;
+      menu.hidden = true;
+      accBtn.setAttribute("aria-expanded", "false");
+      document.removeEventListener("mousedown", onOutside, true);
+      if (focusBack) accBtn.focus();
+    }
+    accBtn.addEventListener("click", function () { if (menu.hidden) openMenu(); else closeMenu(true); });
+    menu.addEventListener("keydown", function (e) {
+      if (e.key === "Escape") { e.preventDefault(); closeMenu(true); return; }
+      if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+      e.preventDefault();
+      var list = items(), i = list.indexOf(document.activeElement);
+      if (!list.length) return;
+      i = e.key === "ArrowDown" ? (i + 1) % list.length : (i - 1 + list.length) % list.length;
+      list[i].focus();
+    });
+    menu.addEventListener("focusout", function (e) { if (e.relatedTarget && !menu.contains(e.relatedTarget) && e.relatedTarget !== accBtn) closeMenu(false); });
+
+    // 自定义路径和等待时间（对话框）
+    function openDialog() {
       sayCfg("");
       syncCustomInputs();
       dialog.showModal();
-    });
+    }
     document.getElementById("ql-cfg-cancel").addEventListener("click", function () { dialog.close(); });
     if (gameSel) gameSel.addEventListener("change", syncCustomInputs);
     if (accSel) accSel.addEventListener("change", syncCustomInputs);
-
-    box.querySelectorAll(".launch-form").forEach(function (form) {
-      form.addEventListener("submit", function (e) {
-        e.preventDefault();
-        var btn = form.querySelector("button[type=submit]");
-        if (btn.disabled) return;
-        btn.disabled = true;
-        say("正在处理…", false);
-        fetch(box.dataset.runUrl, { method: "POST", body: new FormData(form), headers: { "X-Evo-Fetch": "1" } })
-          .then(function (r) { return r.json().then(function (d) { return { ok: r.ok && d.ok, data: d }; }); })
-          .then(function (res) {
-            if (res.data && res.data.state) applyState(res.data.state);
-            if (!res.ok) { say((res.data && res.data.error) || "启动失败", true); return; }
-            say(res.data.text || "已启动", false);
-            setTimeout(function () {
-              fetch(box.dataset.statusUrl, { cache: "no-store" }).then(function (r) { return r.json(); })
-                .then(function (d) { if (d && d.state) applyState(d.state); }).catch(function () {});
-            }, Math.max(2500, ((res.data.delayed || 0) + 2) * 1000));
-          })
-          .catch(function () { btn.disabled = false; say("操作失败：Evo 没有回答", true); });
+    // 关对话框（取消、Esc）时把改了没存的内容改回去：不然之后点「Steam 端」等保存时会把它一起存了
+    dialog.addEventListener("close", function () {
+      var c = state.config || {};
+      [["ql-cfg-game-path", c.game_path], ["ql-cfg-game-name", c.game_name], ["ql-cfg-acc-path", c.accelerator_path],
+       ["ql-cfg-acc-name", c.accelerator_name], ["ql-cfg-delay", c.delay]].forEach(function (p) {
+        var input = document.getElementById(p[0]);
+        if (input) input.value = p[1] == null ? "" : p[1];
       });
+      applyState(state);
     });
-
     cfgForm.addEventListener("submit", function (e) {
       e.preventDefault();
-      fetch(box.dataset.configUrl, { method: "POST", body: new FormData(cfgForm), headers: { "X-Evo-Fetch": "1" } })
-        .then(function (r) { return r.json().then(function (d) { return { ok: r.ok && d.ok, data: d }; }); })
+      saveConfig()
         .then(function (res) {
           if (!res.ok) { sayCfg((res.data && res.data.error) || "保存失败", true); return; }
-          if (res.data.state) applyState(res.data.state);
+          if (res.data.state) state = res.data.state;
           dialog.close();
           say(res.data.text || "已保存", false);
         })
         .catch(function () { sayCfg("保存失败：Evo 没有回答", true); });
     });
-
     if (refreshBtn) refreshBtn.addEventListener("click", function () {
       refreshBtn.disabled = true;
       refreshBtn.textContent = "识别中…";
@@ -252,5 +382,7 @@
         .catch(function () { sayCfg("识别失败：Evo 没有回答", true); })
         .finally(function () { refreshBtn.disabled = false; refreshBtn.textContent = "重新识别"; });
     });
+
+    applyState(state);
   })();
 </script>

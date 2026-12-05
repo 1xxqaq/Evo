@@ -12,6 +12,7 @@
 运行：python tests/test_quick_launch.py
 """
 
+import json
 import re
 import sys
 import tempfile
@@ -77,8 +78,10 @@ def main():
         st_idle = game_launch.view(settings={}, processes=[])
         st_uu_on = game_launch.view(settings={}, processes=[(100, "uu_launcher.exe")])
         st_game_on = game_launch.view(settings={}, processes=[(200, "r5apex_dx12.exe")])
-        out["默认选第一个识别到的游戏；多个加速器时优先选中正在运行的那个"] = (
+        out["默认选第一个识别到的游戏；多个加速器时优先选中正在运行的那个；横条里的加速器简称去掉「加速器」三个字"] = (
             st_idle["selected_game"]["id"] == "steam" and st_idle["selected_acc"]["id"] == "leigod"
+            and [a["short"] for a in st_idle["accelerators"]] == ["雷神", "网易 UU"]
+            and game_launch.short_name("加速器") == "加速器"
             and not st_idle["acc_running"] and not st_idle["game_running"]
             and st_uu_on["selected_acc"]["id"] == "uu" and st_uu_on["acc_running"]
             and st_game_on["game_running"])
@@ -117,8 +120,13 @@ def main():
 
         # 6. 总览页渲染、CSRF 保护与配置保存接口
         home = client.get("/").get_data(as_text=True)
-        out["总览页显示一键启动卡片与三个操作按钮，配置在对话框里"] = (
-            'id="quick-launch"' in home and "一键启动" in home and "只开加速器" in home
+        m_state = re.search(r'<script type="application/json" id="ql-state">(.*?)</script>', home, re.S)
+        page_state = json.loads(m_state.group(1)) if m_state else {}
+        out["总览页一键启动是一条横条（Steam 端 / EA 端、加速器菜单、一键启动），状态给脚本画，配置在对话框里"] = (
+            'id="quick-launch"' in home and 'id="ql-seg"' in home and 'id="ql-acc-btn"' in home and 'id="ql-menu"' in home
+            and "Steam 端" in home and "EA 端" in home and "一键启动" in home and "只开加速器" in home
+            and page_state.get("selected_game", {}).get("id") == "steam"
+            and [a["id"] for a in page_state.get("accelerators", [])] == ["leigod", "uu"]
             and '<dialog class="dialog launch-dialog" id="ql-dialog"' in home and 'id="ql-config"' in home
             and "直接启动游戏" in home and "雷神加速器" in home and "Apex Legends（Steam）" in home)
 

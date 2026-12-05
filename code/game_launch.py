@@ -287,6 +287,11 @@ def saved_config(settings=None):
     }
 
 
+def short_name(name):
+    """首页一键启动那一条里显示的加速器简称：去掉末尾的"加速器"（前面有⚡图标），"网易 UU 加速器"→"网易 UU"。"""
+    return name[:-3].strip() if name.endswith("加速器") and name[:-3].strip() else name
+
+
 def clean_name(raw):
     """玩家给自定义程序取的名字：去掉首尾空白和控制字符，最多 NAME_MAX 个字；没填、不是字符串返回 None。"""
     if not isinstance(raw, str):
@@ -330,10 +335,11 @@ def view(settings=None, refresh=False, processes=None):
     accs_out = []
     for a in accs:
         exes = set(a.get("exes") or ()) | {Path(a["path"]).name.lower()}
-        accs_out.append({**a, "running": bool(running_names & exes)})
+        accs_out.append({**a, "short": short_name(a["name"]), "running": bool(running_names & exes)})
     if cfg["accelerator_path"] and valid_exe(cfg["accelerator_path"]):
         cpath = valid_exe(cfg["accelerator_path"])
         accs_out.append({"id": "custom", "name": cfg["accelerator_name"] or f"自定义（{Path(cpath).stem}）",
+                         "short": cfg["accelerator_name"] or Path(cpath).stem,
                          "exes": [Path(cpath).name.lower()], "path": cpath,
                          "running": Path(cpath).name.lower() in running_names})
 
