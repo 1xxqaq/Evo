@@ -49,3 +49,9 @@ CREATE TABLE IF NOT EXISTS code_fails (
   at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS code_fails_email ON code_fails (email, at);
+
+-- 上次改昵称的时刻：昵称 30 天只能改一次（2026-12-05 用户定的，组队大厅会公开昵称；见 migrations/002_nickname.sql）
+CREATE TABLE IF NOT EXISTS nick_changes (
+  account_id TEXT PRIMARY KEY,
+  at INTEGER NOT NULL
+);

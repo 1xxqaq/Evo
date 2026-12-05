@@ -6,7 +6,7 @@
 #   3. 用户在 Cloudflare 后台 Compute > Email Service > Email Sending 里给 evotracker.cn 开通发信（Onboard Domain，
 #      DNS 记录它自己加在 cf-bounce 子域名上）
 name = "evo-account"
-main = "worker.js"
+main = "entry.js"  # 2026-12-05 起：外壳 entry.js（多了组队邮件的 SquadHooks），逻辑照旧在 worker.js
 compatibility_date = "2026-06-01"
 workers_dev = false  # 只用自己的域名（国内连不上 workers.dev）
 preview_urls = false
@@ -55,6 +55,14 @@ entrypoint = "AccountHooks"
 [[services]]
 binding = "COMMUNITY"
 service = "evo-community"
+entrypoint = "AccountHooks"
+
+# 组队大厅（server/squad，Worker evo-squad，2026-12-05）：注销时调它的 AccountHooks.deleteAccount，这个人的车、申请、评分、鸽子一起删。
+# evo-squad 不在线上时部署这里会报找不到它：先部署 evo-squad（见 docs/组队大厅.md「上线顺序」）。
+# 还要先跑 migrations/002_nickname.sql（昵称 30 天只能改一次）
+[[services]]
+binding = "SQUAD"
+service = "evo-squad"
 entrypoint = "AccountHooks"
 
 # 限速（只在 Cloudflare 那边按 IP 短时间计数，不存 IP；IPv6 按 /64 算，见 server/relay/client_ip.js 的 rateKey）：
