@@ -62,7 +62,7 @@ SECTIONS = [
                                "code/apex_config_edit.py", "code/apex_config_files.py", "code/steam_apex_options.py", "tools/community_options.py"]),
     ("页面", "组队大厅和消息中心", [
         "code/panel_squad.py", "code/squad.py", "code/squad_card.py", "code/squad_watch.py", "code/messages.py", "code/panel_messages.py",
-        ("server/squad/", "组队大厅的服务器 squad.evotracker.cn（Cloudflare Worker + D1，还没部署）：squad.js 建车、上车 / 申请、发车、"
+        ("server/squad/", "组队大厅的服务器 squad.evotracker.cn（Cloudflare Worker + D1，12-05 部署了）：squad.js 建车、上车 / 申请、发车、"
                           "自动取消、鸽子、评分、消息（托盘来取），worker.js 外壳、定时任务和只能经 service binding 调的 AccountHooks，"
                           "legends.js 认得的传奇编号，schema.sql 建表，test.mjs 测试（node server/squad/test.mjs，假的 D1 等在 fakes.mjs），"
                           "dev.mjs 本机试用的服务器（带几个假玩家和车，node server/squad/dev.mjs），wrangler.toml 部署配置")]),
