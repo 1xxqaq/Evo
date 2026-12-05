@@ -15,7 +15,6 @@
 <section class="card msg-head">
   <div class="msg-head-text">
     <h1 class="msg-h1">消息</h1>
-    <p class="muted">组队、公告、开播、新版本的提醒都在这里，保留 {{ keep_days }} 天。打游戏时 Evo 只响一声、不弹窗，回来在这里看。</p>
   </div>
   {% if total %}
   <button type="button" class="btn" id="msg-clear-open" aria-haspopup="dialog">清空</button>
@@ -59,7 +58,6 @@
 <section class="card msg-empty">
   <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15Z"></path><path d="M10 20.5a2 2 0 0 0 4 0"></path></svg>
   <p class="msg-empty-title">{{ '还没有' ~ kinds[kind] ~ '的消息' if kind else '还没有消息' }}</p>
-  <p class="muted">在组队页建车、上车以后，有人申请、快开打、发车了都会记在这里；开发者公告、关注的主播开播、新版本也会。</p>
 </section>
 {% endif %}
 
@@ -68,7 +66,7 @@
   <form method="post" action="{{ url_for('messages.clear') }}">
     <input type="hidden" name="token" value="{{ token }}">
     <h2 id="h-msg-clear" tabindex="-1">清空全部消息？</h2>
-    <p class="dialog-desc">{{ total }} 条消息都会删掉，不能恢复。只删这台电脑上的记录，组队的车、公告本身不受影响。</p>
+    <p class="dialog-desc">{{ total }} 条消息都会删掉，不能恢复</p>
     <div class="dialog-actions">
       <button type="button" class="btn" data-close>再想想</button>
       <button type="submit" class="btn btn-danger">清空</button>

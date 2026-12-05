@@ -15,7 +15,7 @@
       {% if signed_in %}
       <span>你以 <strong>{{ nickname }}</strong> 的身份组队</span>
       {% else %}
-      <span>你现在是匿名玩家：不能展示数据、不能评分，也不记鸽子。<a href="{{ url_for('account.page') }}">登录 Evo 账户</a></span>
+      <span>你现在是匿名玩家</span><a href="{{ url_for('account.page') }}">登录 Evo 账户</a>
       {% endif %}
     </p>
   </div>
@@ -35,7 +35,7 @@
 
 {# 等我评分的车（发车后 3 天内；评完、点"不评了"就收起） #}
 <section class="sq-section" id="sq-rate" aria-labelledby="h-sq-rate" hidden>
-  <h2 id="h-sq-rate" tabindex="-1">给队友评分 <span class="sq-count">白 蓝 紫 金 红，越往右越好；评过 3 天内能改，谁评了谁不公开</span></h2>
+  <h2 id="h-sq-rate" tabindex="-1">给队友评分 <span class="sq-count">谁评了谁不公开</span></h2>
   <ul class="sq-rate-list" id="sq-rate-list"></ul>
 </section>
 
@@ -82,7 +82,6 @@
 </ol>
 
 <section class="card sq-cal" id="sq-cal" role="tabpanel" aria-labelledby="tab-cal" hidden>
-  <p class="sq-note">今天起 7 天里预约的车（现在就打的车不在这里）。点一辆看详情、上车。</p>
   <div class="sq-cal-grid" id="sq-cal-grid"></div>
 </section>
 
@@ -124,7 +123,7 @@
             <select name="time" aria-label="几点"></select>
           </span>
         </div>
-        <p class="sq-help" id="sq-when-help">人一齐就发车。一直没人上车可以自己取消；挂满 1 小时、或者你的 Evo 关了 5 分钟，会自动取消。</p>
+        <p class="sq-help" id="sq-when-help">挂满 1 小时或 Evo 关了 5 分钟会自动取消</p>
       </fieldset>
       <fieldset class="sq-field">
         <legend>怎么上车</legend>
@@ -132,7 +131,7 @@
           <label class="sq-pick"><input type="radio" name="join" value="open" checked><span>自由加入</span></label>
           <label class="sq-pick"><input type="radio" name="join" value="apply"><span>申请制</span></label>
         </div>
-        <p class="sq-help" id="sq-join-help">点"上车"直接占一个位置，先到先得。</p>
+        <p class="sq-help" id="sq-join-help" hidden></p>
       </fieldset>
       <fieldset class="sq-field sq-ranked-only">
         <legend>段位要求（只作参考，不拦人）</legend>

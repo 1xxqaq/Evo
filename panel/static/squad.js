@@ -433,7 +433,7 @@
           who.appendChild(a);
         }
       } else {
-        who.appendChild(el("span", "", "你现在是匿名玩家：不能展示数据、不能评分，也不记鸽子。登录以后是另一个身份，在车上的话先下车再登录。"));
+        who.appendChild(el("span", "", "你现在是匿名玩家"));
         var login = el("a", "", "登录 Evo 账户");
         login.href = CFG.account_url;
         who.appendChild(login);
@@ -766,7 +766,7 @@
     help.classList.toggle("bad", bad);
     help.textContent = bad
       ? (v ? "Oopz ID 只能是 5–12 位数字" : "要填 Oopz ID：大家靠它在 Oopz 里找到你")
-      : "只能填数字（5–12 位）。上了车，同车的人才看得到；在 Oopz 里点自己的头像能看到 ID。";
+      : "只有同车的人看得到";
     return ok;
   }
   function preview(form) {
@@ -841,11 +841,11 @@
     var later = createWhen() === "later";
     createForm.querySelector(".sq-later").hidden = !later;
     $("sq-when-help").textContent = later
-      ? "人齐并且到了开打时间才发车；到点人不齐会自动取消。开打前 15 分钟提醒一次（Evo 开着的话）。"
-      : "人一齐就发车。一直没人上车可以自己取消；挂满 1 小时、或者你的 Evo 关了 5 分钟，会自动取消。";
-    $("sq-join-help").textContent = createForm.querySelector("input[name=join]:checked").value === "apply"
-      ? "别人点“申请”，你看他的卡片决定同意或拒绝（不能留言）。" + CFG.apply_minutes + " 分钟没处理的申请会作废。"
-      : "点“上车”直接占一个位置，先到先得。";
+      ? "到点人不齐会自动取消"
+      : "挂满 1 小时或 Evo 关了 5 分钟会自动取消";
+    var applyMode = createForm.querySelector("input[name=join]:checked").value === "apply";
+    $("sq-join-help").textContent = applyMode ? CFG.apply_minutes + " 分钟没处理的申请会作废" : "";
+    $("sq-join-help").hidden = !applyMode;
     var lo = createForm.rank_lo, hi = createForm.rank_hi;
     if (Number(lo.value) > Number(hi.value)) hi.value = lo.value;
   }

@@ -28,7 +28,7 @@
         <input type="hidden" name="token" value="{{ token }}">
         <div class="setting-text">
           <label class="setting-name" for="acct-nick">昵称</label>
-          <div class="setting-desc" id="nick-rule">{% if nick_wait %}30 天只能改一次，<span class="num">{{ nick_wait }}</span> 以后才能再改{% else %}组队大厅、署名分享的方案里别人看得到；30 天只能改一次{% endif %}</div>
+          <div class="setting-desc" id="nick-rule">{% if nick_wait %}30 天只能改一次，<span class="num">{{ nick_wait }}</span> 以后才能再改{% else %}30 天只能改一次{% endif %}</div>
           <div class="setting-desc acct-status" id="nick-status" role="status" aria-live="polite"></div>
         </div>
         <div class="setting-actions inline">
@@ -324,7 +324,7 @@
 <dialog class="dialog" id="nick-dialog" aria-labelledby="h-nick">
   <div class="dialog-body">
     <h2 id="h-nick" tabindex="-1">改成「<span id="nick-new"></span>」？</h2>
-    <p>昵称 30 天只能改一次：改了以后，<span class="num" id="nick-until"></span> 之前不能再改。组队大厅、署名分享的启动项方案里别人看得到你的昵称。</p>
+    <p><span class="num" id="nick-until"></span> 之前不能再改</p>
     <div class="dialog-actions">
       <button type="button" class="btn" data-close>再想想</button>
       <button type="button" class="btn btn-primary" id="nick-ok">确定修改</button>

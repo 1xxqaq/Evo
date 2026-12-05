@@ -76,7 +76,8 @@ def check_page():
         len(found) == 2 and all('href="/messages"' in b for b in found) and "side-bell-top" in found[0] and "side-bell-bottom" in found[1])
     out["没有没读的：铃铛上不显示数，读屏只念'消息'"] = all(badge(b) is None and 'aria-label="消息"' in b for b in found)
     empty = client.get("/messages").get_data(as_text=True)
-    out["没有消息：说还没有、以后会有什么，没有清空按钮"] = "还没有消息" in empty and "组队页" in empty and 'id="msg-clear-open"' not in empty
+    out["没有消息：只写'还没有消息'（不再解释），没有清空按钮"] = (
+        "还没有消息" in empty and "组队页" not in empty and "保留" not in empty and 'id="msg-clear-open"' not in empty)
 
     now = time.time()
     messages.add("squad", "有人申请上车", "现在就打的排位车（港服）有人申请上车", link="/squad", key="squad:d:1", at=now - 60)
@@ -117,7 +118,7 @@ def check_page():
     out["超过 99 条没读：写 99+"] = all(badge(b) == "99+" for b in bells(client.get("/").get_data(as_text=True)))
     page = client.get("/messages").get_data(as_text=True)
     out["清空：先弹确认框（不能恢复），要口令"] = (
-        'id="msg-clear-open"' in page and '<dialog class="dialog" id="msg-clear"' in page and "不能恢复" in page
+        'id="msg-clear-open"' in page and '<dialog class="dialog" id="msg-clear"' in page and "条消息都会删掉，不能恢复</p>" in page
         and client.post("/messages/clear").status_code == 403 and len(messages.recent()) > 0)
     res = client.post("/messages/clear", data={"token": token})
     out["带口令清空：全删，回到消息页"] = res.status_code == 302 and res.headers["Location"].endswith("/messages") and messages.recent() == []

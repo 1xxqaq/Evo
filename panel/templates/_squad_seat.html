@@ -21,7 +21,7 @@
     我的 Oopz ID
     <input class="sq-oopz-input" type="text" name="oopz" inputmode="numeric" autocomplete="off" maxlength="12" placeholder="纯数字" spellcheck="false">
   </label>
-  <p class="sq-help" data-oopz-help>只能填数字（5–12 位）。上了车，同车的人才看得到；在 Oopz 里点自己的头像能看到 ID。</p>
+  <p class="sq-help" data-oopz-help>只有同车的人看得到</p>
 </div>
 {% if signed_in %}
 <fieldset class="sq-field">
@@ -42,6 +42,4 @@
 <div class="sq-field">
   <label class="sq-check"><input type="checkbox" name="mail"> 也发到我的邮箱（有人申请、开打前 15 分钟、发车时）</label>
 </div>
-{% else %}
-<p class="sq-help">没登录：卡片上只写"匿名玩家"，没有数据、评分和鸽子，也收不到邮件。<a class="sq-link" href="{{ url_for('account.page') }}">登录 Evo 账户</a></p>
 {% endif %}

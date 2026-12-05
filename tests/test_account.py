@@ -424,8 +424,8 @@ def panel_checks():
     out["备份完：页面顶部说已备份，\"上次备份\"写着时间"] = "已备份到云端" in page and "今天 " in page
 
     form = re.search(r'<form[^>]*id="nick-form"[^>]*>.*?</form>', page, re.S).group(0)
-    out["改昵称：说清楚 30 天只能改一次、别人看得到；不再改了就存，点'保存'（先弹确认框）"] = (
-        "30 天只能改一次" in form and "组队大厅" in form and "data-autosave" not in form
+    out["改昵称：写 30 天只能改一次（别的说明不写）；不再改了就存，点'保存'（先弹确认框）"] = (
+        "30 天只能改一次" in form and "组队大厅" not in form and "data-autosave" not in form
         and 'id="nick-save" disabled>保存</button>' in form and '<dialog class="dialog" id="nick-dialog"' in page)
     nick = client.post("/account/nickname", data={"token": token, "nickname": "黄指导"}, headers=fetch).get_json()
     out["改昵称：保存以后页面重新打开"] = nick == {"ok": True, "text": "已保存：黄指导", "reload": True}

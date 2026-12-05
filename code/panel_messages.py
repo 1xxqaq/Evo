@@ -47,8 +47,7 @@ def page():
     everything = messages.recent(500)
     counts = {k: sum(1 for m in everything if m["kind"] == k) for k in messages.KINDS}
     messages.mark_read([m["id"] for m in rows if not m["read"]])  # 打开就算读过；侧边栏的数在这之后才算
-    return render_template("messages.html", rows=rows, kind=kind, kinds=messages.KINDS, counts=counts, total=len(everything),
-                           keep_days=messages.KEEP_DAYS)
+    return render_template("messages.html", rows=rows, kind=kind, kinds=messages.KINDS, counts=counts, total=len(everything))
 
 
 @bp.route("/messages/clear", methods=["POST"])
