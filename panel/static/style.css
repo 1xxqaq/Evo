@@ -473,10 +473,12 @@ code { font-family: Consolas, monospace; font-size: 13px; padding: 1px 6px; bord
 .tier-gold { --tier: #E5B94A; } .tier-platinum { --tier: #3FBFC4; } .tier-diamond { --tier: #4C9AFF; }
 .tier-master { --tier: #B07CFF; } .tier-predator { --tier: #FF5A5A; } .tier-unknown { --tier: var(--muted); }
 .rank-head { display: flex; align-items: center; gap: 18px; margin: 16px 0 24px; }
-/* 总览页左边一列：段位卡片（扁的）+ 一键启动，两张卡片合起来和右边的 RP 走势一样高（2026-12-05 维护者定的：
-   段位卡片做扁，一键启动放进空出来的地方）。段位卡片按内容的高度，多出来的高度给一键启动 */
+/* 总览页左边一列：一键启动（扁的，在上面）+ 段位卡片，两张卡片合起来和右边的 RP 走势一样高（2026-12-05 维护者定的）。
+   一键启动按内容的高度，多出来的高度给段位卡片：段位那块占满中间的空白并上下居中，RP 小统计贴着卡片底部 */
 .ov-left { display: flex; flex-direction: column; gap: 20px; min-width: 0; }
-.rank-card { display: flex; flex-direction: column; }
+.rank-card { display: flex; flex-direction: column; flex: 1; }
+.rank-card .rank-head { flex: 1; }
+.rank-card .mini-stats { margin-top: auto; }
 .rank-badge { width: 68px; height: 68px; flex: none; border-radius: 8px; border: 2px solid var(--tier); color: var(--tier);
   background: color-mix(in srgb, var(--tier) 14%, transparent); display: flex; align-items: center; justify-content: center; font-size: 24px; font-weight: 700; }
 /* 段位图标（panel/static/ranks/，由 icons.py 生成）：段数写在底部铭牌上，位置和大小按铭牌（--x/--y/--h，占图标边长的百分比） */
@@ -502,7 +504,7 @@ code { font-family: Consolas, monospace; font-size: 13px; padding: 1px 6px; bord
 .rank-card .rank-points { font-size: 22px; line-height: 1.25; }
 .rank-card .rank-points .unit { font-size: 13px; }
 .rank-card .rank-empty { margin: 10px 0 14px; }
-.rank-card .mini-stats { gap: 24px; margin-top: 0; padding-top: 12px; }
+.rank-card .mini-stats { gap: 24px; padding-top: 12px; }
 .rank-card .mini { font-size: 19px; }
 
 .chart-card { display: flex; flex-direction: column; min-width: 0; }
@@ -2953,38 +2955,38 @@ button.watch-mate:focus-visible { outline: 2px solid var(--p3-bg); outline-offse
 .range-pick-pop .btn { align-self: flex-end; }
 
 /* ---------- 总览页：一键启动游戏（_quick_launch.html、game_launch.py，2026-12-04） ---------- */
-/* 2026-12-05 起放在左边一列、段位卡片下面：卡片按自己的宽度排版（container query），
-   窄时上下排（两行状态 + 一个大按钮 + 两个小按钮），宽（没有对局时、窗口窄到一列时）时状态在左、按钮在右 */
-.launch-card { flex: 1; display: flex; flex-direction: column; padding: 18px 22px; container: launch / inline-size; }
-.launch-card .card-head { margin-bottom: 8px; }
-.launch-cfg-open { display: inline-flex; align-items: center; gap: 6px; margin-right: -10px; }
-.launch-body { flex: 1; display: flex; flex-direction: column; gap: 14px; }
-.launch-targets { display: flex; flex-direction: column; }
-.launch-target { display: flex; align-items: center; gap: 10px; min-width: 0; padding: 9px 0; font-size: 14px; }
-.launch-target + .launch-target { border-top: 1px solid var(--row-border); }
-.launch-target-label { flex: none; width: 3.5em; color: var(--muted); font-size: 13px; }
+/* 2026-12-05 起放在左边一列最上面，做得扁：两行状态和「一键启动」大按钮一排，下面一行小字按钮。
+   卡片按自己的宽度排版（container query）：宽到 760px 以上（没有对局时、窗口窄到一列时）全部排成一行 */
+.launch-card { padding: 14px 18px 8px; container: launch / inline-size; }
+.launch-main { display: flex; align-items: center; gap: 14px; }
+.launch-targets { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.launch-target { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: 13px; line-height: 20px; }
+.launch-target-label { flex: none; width: 3.2em; color: var(--muted); font-size: 12px; }
 .launch-target-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
 .launch-state { flex: none; color: var(--muted); font-size: 12px; }
-.launch-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); opacity: 0.45; flex: none; }
+.launch-state:empty { display: none; }
+.launch-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--muted); opacity: 0.45; flex: none; }
 .launch-dot.on { background: var(--good); opacity: 1; box-shadow: 0 0 0 3px color-mix(in srgb, var(--good) 22%, transparent); }
-.launch-actions { margin-top: auto; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
 .launch-form { margin: 0; display: flex; }
-.launch-form-main { grid-column: 1 / -1; }
-.launch-actions .btn { flex: 1; justify-content: center; min-height: 38px; }
-.launch-go { min-height: 44px !important; font-size: 15px; font-weight: 600; letter-spacing: 0.04em; }
-.launch-status { margin: 10px 0 0; font-size: 13px; color: var(--muted); }
+.launch-go { flex: none; justify-content: center; min-height: 44px; padding: 0 20px; font-size: 15px; font-weight: 600; letter-spacing: 0.04em; }
+.launch-more { display: flex; align-items: center; gap: 2px; margin: 8px -10px 0; padding-top: 4px; border-top: 1px solid var(--row-border); }
+.launch-mini { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; padding: 5px 10px; }
+.launch-mini[disabled] { opacity: 0.45; cursor: default; background: transparent; }
+.launch-status { margin: 4px 0 4px; font-size: 13px; color: var(--muted); }
 .launch-status.is-error { color: var(--bad); }
 .launch-status[hidden] { display: none; }
 @container launch (min-width: 760px) {
-  .launch-body { flex-direction: row; align-items: center; gap: 24px; }
-  .launch-targets { flex: 1; min-width: 0; }
-  .launch-actions { margin-top: 0; display: flex; align-items: center; }
-  .launch-form-main { grid-column: auto; }
-  .launch-actions .btn { flex: none; }
-  .launch-go { padding-left: 28px; padding-right: 28px; }
+  .launch-inner { display: flex; align-items: center; gap: 12px; }
+  .launch-main { display: contents; }
+  .launch-targets { order: 1; flex-direction: row; gap: 24px; }
+  .launch-target { flex: 0 1 auto; }
+  .launch-more { order: 2; margin: 0 0 0 auto; padding-top: 0; border-top: 0; }
+  .launch-more .grow { display: none; }
+  .launch-form-main { order: 3; }
+  .launch-inner { padding-bottom: 6px; }  /* 卡片下边距是给下面那行小字按钮留的：排成一行时补上 */
 }
 /* 配置对话框 */
-.dialog.launch-dialog { width: min(560px, calc(100vw - 32px)); }
+.dialog.launch-dialog { width: min(560px, calc(100vw - 32px)); container: launchcfg / inline-size; }
 .launch-cfg-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 14px; }
 .launch-field { display: flex; flex-direction: column; gap: 6px; font-size: 13px; color: var(--muted); }
 .launch-field[hidden] { display: none; }
@@ -2997,6 +2999,6 @@ button.watch-mate:focus-visible { outline: 2px solid var(--p3-bg); outline-offse
 .launch-cfg-note { font-size: 12px; line-height: 1.6; }
 .launch-config .launch-status { margin: -6px 0 0; }
 .launch-cfg-actions { flex-wrap: wrap; }
-@media (max-width: 560px) {
+@container launchcfg (max-width: 480px) {
   .launch-cfg-grid, .launch-custom { grid-template-columns: 1fr; }
 }

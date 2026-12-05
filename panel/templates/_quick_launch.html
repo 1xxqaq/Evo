@@ -1,34 +1,28 @@
 {# 总览页「一键启动游戏」卡片（code/game_launch.py）：被动识别已安装的 Apex（Steam / EA App）与常见加速器，
    提供「一键启动（先开加速器，等几秒再开游戏）」「只开加速器」「直接启动游戏」，点「配置」弹出对话框切换或手动填 .exe 路径。
-   放在总览页左边一列、段位卡片下面（2026-12-05 维护者定的：段位卡片做扁，一键启动放进空出来的地方）；
-   卡片按自己的宽度排版：窄（左边一列）时上下排，宽（没有对局时、窗口窄到一列时）时左右排。 #}
+   放在总览页左边一列最上面、段位卡片上面，做得扁（2026-12-05 维护者定的：一键启动在上面、占的地方要小）：
+   两行状态和「一键启动」大按钮一排，下面一行小字按钮（只开加速器、直接启动游戏、配置）。
+   卡片按自己的宽度排版：宽（没有对局时、窗口窄到一列时）时全部排成一行。 #}
 {% set ql = quick_launch %}
-<section class="card launch-card" id="quick-launch" aria-labelledby="h-quick-launch"
+<section class="card launch-card" id="quick-launch" aria-label="一键启动游戏"
          data-run-url="{{ url_for('launch_run') }}" data-status-url="{{ url_for('launch_status') }}"
          data-config-url="{{ url_for('launch_config') }}" data-token="{{ token }}">
-  <div class="card-head">
-    <h2 id="h-quick-launch">一键启动</h2>
-    <button type="button" class="btn-text launch-cfg-open" id="ql-toggle-cfg" aria-haspopup="dialog" aria-controls="ql-dialog">
-      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"></path><circle cx="16" cy="7" r="2"></circle><circle cx="10" cy="17" r="2"></circle></svg>
-      配置
-    </button>
-  </div>
-  <div class="launch-body">
-    <div class="launch-targets">
-      <div class="launch-target" id="ql-game-pill">
-        <span class="launch-dot {{ 'on' if ql.game_running }}" aria-hidden="true"></span>
-        <span class="launch-target-label">游戏</span>
-        <strong class="launch-target-name" id="ql-game-name">{% if ql.selected_game %}{{ ql.selected_game.name }}{% else %}未识别{% endif %}</strong>
-        <span class="launch-state" id="ql-game-state">{{ '运行中' if ql.game_running else ('已识别' if ql.selected_game else '可手动配置') }}</span>
+  <div class="launch-inner">
+    <div class="launch-main">
+      <div class="launch-targets">
+        <div class="launch-target" id="ql-game-pill">
+          <span class="launch-dot {{ 'on' if ql.game_running }}" aria-hidden="true"></span>
+          <span class="launch-target-label">游戏</span>
+          <strong class="launch-target-name" id="ql-game-name">{% if ql.selected_game %}{{ ql.selected_game.name }}{% else %}未识别{% endif %}</strong>
+          <span class="launch-state" id="ql-game-state">{{ '运行中' if ql.game_running else ('' if ql.selected_game else '可手动配置') }}</span>
+        </div>
+        <div class="launch-target" id="ql-acc-pill">
+          <span class="launch-dot {{ 'on' if ql.acc_running }}" aria-hidden="true"></span>
+          <span class="launch-target-label">加速器</span>
+          <strong class="launch-target-name" id="ql-acc-name">{% if ql.selected_acc %}{{ ql.selected_acc.name }}{% elif ql.config.accelerator == 'none' %}不使用{% else %}未识别{% endif %}</strong>
+          <span class="launch-state" id="ql-acc-state">{% if ql.selected_acc %}{{ '运行中' if ql.acc_running else '未运行' }}{% elif ql.config.accelerator == 'none' %}直接启动{% else %}可手动配置{% endif %}</span>
+        </div>
       </div>
-      <div class="launch-target" id="ql-acc-pill">
-        <span class="launch-dot {{ 'on' if ql.acc_running }}" aria-hidden="true"></span>
-        <span class="launch-target-label">加速器</span>
-        <strong class="launch-target-name" id="ql-acc-name">{% if ql.selected_acc %}{{ ql.selected_acc.name }}{% elif ql.config.accelerator == 'none' %}不使用{% else %}未识别{% endif %}</strong>
-        <span class="launch-state" id="ql-acc-state">{% if ql.selected_acc %}{{ '运行中' if ql.acc_running else '未运行' }}{% elif ql.config.accelerator == 'none' %}直接启动{% else %}可手动配置{% endif %}</span>
-      </div>
-    </div>
-    <div class="launch-actions">
       <form method="post" action="{{ url_for('launch_run') }}" class="launch-form launch-form-main" data-ql-action="both">
         <input type="hidden" name="token" value="{{ token }}">
         <input type="hidden" name="action" value="both">
@@ -38,16 +32,23 @@
           {{ '游戏运行中' if ql.game_running else '一键启动' }}
         </button>
       </form>
+    </div>
+    <div class="launch-more">
       <form method="post" action="{{ url_for('launch_run') }}" class="launch-form" data-ql-action="accelerator">
         <input type="hidden" name="token" value="{{ token }}">
         <input type="hidden" name="action" value="accelerator">
-        <button type="submit" class="btn" id="ql-btn-acc" {{ 'disabled' if not ql.selected_acc }}>只开加速器</button>
+        <button type="submit" class="btn-text launch-mini" id="ql-btn-acc" {{ 'disabled' if not ql.selected_acc }}>只开加速器</button>
       </form>
       <form method="post" action="{{ url_for('launch_run') }}" class="launch-form" data-ql-action="game">
         <input type="hidden" name="token" value="{{ token }}">
         <input type="hidden" name="action" value="game">
-        <button type="submit" class="btn" id="ql-btn-game" {{ 'disabled' if ql.game_running or not ql.selected_game }}>直接启动游戏</button>
+        <button type="submit" class="btn-text launch-mini" id="ql-btn-game" {{ 'disabled' if ql.game_running or not ql.selected_game }}>直接启动游戏</button>
       </form>
+      <span class="grow"></span>
+      <button type="button" class="btn-text launch-mini launch-cfg-open" id="ql-toggle-cfg" aria-haspopup="dialog" aria-controls="ql-dialog">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"></path><circle cx="16" cy="7" r="2"></circle><circle cx="10" cy="17" r="2"></circle></svg>
+        配置
+      </button>
     </div>
   </div>
   <p class="launch-status" id="ql-status" role="status" aria-live="polite" hidden></p>
@@ -152,7 +153,7 @@
       var aPill = document.getElementById("ql-acc-pill");
       gPill.querySelector(".launch-dot").classList.toggle("on", !!s.game_running);
       document.getElementById("ql-game-name").textContent = s.selected_game ? s.selected_game.name : "未识别";
-      document.getElementById("ql-game-state").textContent = s.game_running ? "运行中" : (s.selected_game ? "已识别" : "可手动配置");
+      document.getElementById("ql-game-state").textContent = s.game_running ? "运行中" : (s.selected_game ? "" : "可手动配置");  // 认出来了就不写"已识别"（名字在就说明认出来了），省地方
       aPill.querySelector(".launch-dot").classList.toggle("on", !!s.acc_running);
       document.getElementById("ql-acc-name").textContent = s.selected_acc ? s.selected_acc.name : (s.config.accelerator === "none" ? "不使用" : "未识别");
       document.getElementById("ql-acc-state").textContent = s.selected_acc ? (s.acc_running ? "运行中" : "未运行") : (s.config.accelerator === "none" ? "直接启动" : "可手动配置");
