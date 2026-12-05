@@ -1456,6 +1456,8 @@ def launch_config():
     game_path = (form.get("game_path") or "").strip().strip('"')
     acc = (form.get("accelerator") or "").strip()
     acc_path = (form.get("accelerator_path") or "").strip().strip('"')
+    game_name = game_launch.clean_name(form.get("game_name")) if game_path else None
+    acc_name = game_launch.clean_name(form.get("accelerator_name")) if acc_path else None
     lo, hi = game_launch.DELAY_RANGE
     delay = form.get("delay", type=int)
     if delay is None or not lo <= delay <= hi:
@@ -1468,7 +1470,8 @@ def launch_config():
         return fail("没保存：选了自定义游戏时，请填写游戏 .exe 路径")
     if acc == "custom" and not acc_path:
         return fail("没保存：选了自定义加速器时，请填写加速器 .exe 路径")
-    saved = {"game": game, "game_path": game_path, "accelerator": acc, "accelerator_path": acc_path, "delay": delay}
+    saved = {"game": game, "game_path": game_path, "game_name": game_name or "",
+             "accelerator": acc, "accelerator_path": acc_path, "accelerator_name": acc_name or "", "delay": delay}
     app_settings.set_value(game_launch.SETTING_KEY, saved)
     state = game_launch.view(refresh=True)
     if is_fetch:

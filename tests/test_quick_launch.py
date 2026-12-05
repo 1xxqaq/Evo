@@ -5,6 +5,9 @@
 - 启动逻辑：一键启动（加速器未运行时拉起加速器并按延迟定时启游戏、delay=0 立刻双启、加速器已运行时直接启游戏、
   未配加速器直接启游戏、游戏已运行时不重复启）、只开加速器、直接启动游戏
 - 接口与页面：总览页展示识别结果与三个按钮、无口令 POST 返回 403、保存配置与延迟越界 / 路径无效校验、重新识别接口
+- 不误认（2026-12-05 审 PR #51 时补的）：卸载项的图标是卸载程序、名字里带 "bohe" 的别家软件（Bohemia Interactive）、
+  EA 版 Apex 卸载项的图标是安装 / 卸载程序，都不当成加速器 / 游戏
+- 自定义程序可以自己起名字（2026-12-05 维护者要的）：起了名就显示名字，没起显示程序文件名；名字去掉控制字符、最多 NAME_MAX 个字
 
 运行：python tests/test_quick_launch.py
 """
@@ -159,6 +162,48 @@ def main():
             and status["state"]["selected_acc"]["path"] == str(custom_acc) and status["state"]["config"]["delay"] == 8
             and native.status_code in (200, 302) and run_r.status_code == 200
             and launched == [("exe", str(custom_game)), ("exe", str(custom_game))])
+
+        # 7. 不误认：只认清单里的程序名
+        uninst = folder / "uninst.exe"
+        bohemia = folder / "BohemiaLauncher.exe"
+        for f in (uninst, bohemia):
+            f.write_bytes(b"MZ")
+        empty_dir = folder / "acc_dir_empty"
+        empty_dir.mkdir()
+        accs_found = game_launch._scan_accelerators(uninstall=[
+            {"name": "Bohemia Interactive Launcher", "icon": str(bohemia), "location": ""},
+            {"name": "UU加速器", "icon": f'"{uninst}",0', "location": str(empty_dir)},
+            {"name": "雷神加速器", "icon": f'"{acc_lg}",0', "location": ""},
+        ])
+        games_found = game_launch._scan_games(uninstall=[
+            {"name": "Apex Legends", "icon": str(uninst), "location": str(empty_dir)},
+        ])
+        out["不误认：卸载程序、Bohemia 的程序不当加速器，EA 卸载项的卸载程序不当游戏；清单里的程序照常认"] = (
+            [(a["id"], a["path"]) for a in accs_found] == [("leigod", str(acc_lg))]
+            and not any(g.get("target") == str(uninst) or g.get("path") == str(uninst) for g in games_found))
+
+        # 8. 自定义程序起名字
+        named = client.post("/launch/config",
+                            data={"token": token, "game": "custom", "game_path": str(custom_game),
+                                  "game_name": "  我的\x07Apex  ",
+                                  "accelerator": "custom", "accelerator_path": str(custom_acc),
+                                  "accelerator_name": "加" * 30, "delay": "5"},
+                            headers={"X-Evo-Fetch": "1", "Origin": my_origin})
+        named_state = (named.get_json() or {}).get("state") or {}
+        named_page = client.get("/").get_data(as_text=True)
+        unnamed = client.post("/launch/config",
+                              data={"token": token, "game": "custom", "game_path": str(custom_game), "game_name": "",
+                                    "accelerator": "none", "accelerator_name": "没填路径的名字不存", "delay": "5"},
+                              headers={"X-Evo-Fetch": "1", "Origin": my_origin})
+        unnamed_state = (unnamed.get_json() or {}).get("state") or {}
+        out["自定义程序起名字：显示起的名字（去掉控制字符、最多 20 字），没起显示文件名，没填路径不存名字，下拉框里自定义只有一项"] = (
+            named.status_code == 200 and named_state.get("selected_game", {}).get("name") == "我的Apex"
+            and named_state.get("selected_acc", {}).get("name") == "加" * game_launch.NAME_MAX
+            and "我的Apex" in named_page and 'name="game_name"' in named_page and 'name="accelerator_name"' in named_page
+            and named_page.count('<option value="custom"') == 2
+            and unnamed.status_code == 200
+            and unnamed_state.get("selected_game", {}).get("name") == "自定义（r5apex_dx12.exe）"
+            and unnamed_state.get("config", {}).get("accelerator_name") == "")
     finally:
         game_launch.SCAN_OVERRIDE = real_scan
         game_launch.LAUNCH_OVERRIDE = real_launch

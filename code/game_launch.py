@@ -27,6 +27,8 @@ import obs_control
 SETTING_KEY = "quick_launch"
 STEAM_APP_ID = "1172470"
 STEAM_URI = f"steam://rungameid/{STEAM_APP_ID}"
+GAME_EXES = ("r5apex_dx12.exe", "r5apex.exe")
+NAME_MAX = 20  # 自定义程序的名字最多几个字（2026-12-05 维护者要的：自选路径、自己取名）
 DELAY_RANGE = (0, 30)
 DEFAULT_DELAY = 5
 CACHE_SECONDS = 60.0
@@ -50,7 +52,7 @@ ACCELERATORS = (
     {"id": "ak", "name": "AK 加速器", "exes": ("ak.exe", "akacc.exe", "akbooster.exe"),
      "keywords": ("ak加速器", "akbooster")},
     {"id": "bohe", "name": "薄荷加速器", "exes": ("bohe.exe", "boheacc.exe"),
-     "keywords": ("薄荷加速器", "bohe")},
+     "keywords": ("薄荷加速器", "boheacc")},  # 不用 "bohe"：会撞上 Bohemia Interactive（Arma、DayZ）
     {"id": "baomiao", "name": "暴喵加速器", "exes": ("baomiao.exe", "baomiaobooster.exe"),
      "keywords": ("暴喵加速器", "baomiao")},
     {"id": "guguai", "name": "古怪加速器", "exes": ("guguai.exe", "guguaiacc.exe"),
@@ -174,7 +176,7 @@ def _scan_games(uninstall=None):
     ea_exe = None
     if ea_dir and not _is_steam_path(ea_dir):
         base = Path(ea_dir)
-        for cand in ("r5apex_dx12.exe", "r5apex.exe"):
+        for cand in GAME_EXES:
             if (base / cand).is_file():
                 ea_exe = str(base / cand)
                 break
@@ -183,8 +185,10 @@ def _scan_games(uninstall=None):
             low = item["name"].lower()
             if "apex legends" in low and "steam" not in low:
                 exe = _clean_icon_exe(item["icon"])
+                if exe and Path(exe).name.lower() not in GAME_EXES:  # 图标可能是安装 / 卸载程序：只认游戏本体
+                    exe = None
                 if not exe and item["location"]:
-                    for cand in ("r5apex_dx12.exe", "r5apex.exe"):
+                    for cand in GAME_EXES:
                         p = Path(item["location"]) / cand
                         if p.is_file():
                             exe = str(p)
@@ -199,6 +203,9 @@ def _scan_games(uninstall=None):
 
 
 def _find_acc_exe(entry, item):
+    """加速器的程序：只认清单里写着的程序名（entry["exes"]），找不到返回 None（玩家可以在"配置"里自己选路径）。
+    不能退回注册表 DisplayIcon 指的随便哪个 .exe：那常常是卸载程序（uninst.exe），一键启动会把卸载程序打开
+    （2026-12-05 审 PR #51 时用假的注册表条目复现过）。"""
     exe = _clean_icon_exe(item.get("icon"))
     if exe and Path(exe).name.lower() in entry["exes"]:
         return exe
@@ -212,7 +219,7 @@ def _find_acc_exe(entry, item):
             for sub in root.glob(f"*/{name}"):
                 if sub.is_file():
                     return str(sub)
-    return exe  # DisplayIcon 指向其它启动器 .exe 也可用
+    return None
 
 
 def _scan_accelerators(uninstall=None):
@@ -272,10 +279,20 @@ def saved_config(settings=None):
     return {
         "game": str(raw.get("game") or ""),
         "game_path": str(raw.get("game_path") or "").strip(),
+        "game_name": clean_name(raw.get("game_name")) or "",
         "accelerator": str(raw.get("accelerator") or ""),
         "accelerator_path": str(raw.get("accelerator_path") or "").strip(),
+        "accelerator_name": clean_name(raw.get("accelerator_name")) or "",
         "delay": delay,
     }
+
+
+def clean_name(raw):
+    """玩家给自定义程序取的名字：去掉首尾空白和控制字符，最多 NAME_MAX 个字；没填、不是字符串返回 None。"""
+    if not isinstance(raw, str):
+        return None
+    text = "".join(ch for ch in raw if ch.isprintable()).strip()
+    return text[:NAME_MAX] or None
 
 
 def _running_acc_paths(procs, known_ids):
@@ -307,7 +324,7 @@ def view(settings=None, refresh=False, processes=None):
     game_running = bool(running_names & game_detect.GAME_PROCESSES)
     games_out = [dict(g) for g in games]
     if cfg["game_path"] and valid_exe(cfg["game_path"]):
-        games_out.append({"id": "custom", "name": f"自定义（{Path(cfg['game_path']).name}）",
+        games_out.append({"id": "custom", "name": cfg["game_name"] or f"自定义（{Path(cfg['game_path']).name}）",
                           "kind": "exe", "target": valid_exe(cfg["game_path"]), "path": valid_exe(cfg["game_path"])})
 
     accs_out = []
@@ -316,7 +333,7 @@ def view(settings=None, refresh=False, processes=None):
         accs_out.append({**a, "running": bool(running_names & exes)})
     if cfg["accelerator_path"] and valid_exe(cfg["accelerator_path"]):
         cpath = valid_exe(cfg["accelerator_path"])
-        accs_out.append({"id": "custom", "name": f"自定义（{Path(cpath).stem}）",
+        accs_out.append({"id": "custom", "name": cfg["accelerator_name"] or f"自定义（{Path(cpath).stem}）",
                          "exes": [Path(cpath).name.lower()], "path": cpath,
                          "running": Path(cpath).name.lower() in running_names})
 
@@ -339,12 +356,15 @@ def view(settings=None, refresh=False, processes=None):
         "config": {
             "game": cfg["game"] or (selected_game["id"] if selected_game else ""),
             "game_path": cfg["game_path"],
+            "game_name": cfg["game_name"],
             "accelerator": cfg["accelerator"] if cfg["accelerator"] == "none" else (
                 selected_acc["id"] if selected_acc else ""),
             "accelerator_path": cfg["accelerator_path"],
+            "accelerator_name": cfg["accelerator_name"],
             "delay": cfg["delay"],
         },
         "delay_range": DELAY_RANGE,
+        "name_max": NAME_MAX,
     }
 
 

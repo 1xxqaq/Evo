@@ -50,20 +50,20 @@
       <label class="launch-field">
         <span>游戏来源</span>
         <select name="game" id="ql-cfg-game">
-          {% for g in ql.games %}
+          {% for g in ql.games if g.id != 'custom' %}
           <option value="{{ g.id }}" {{ 'selected' if ql.config.game == g.id }}>{{ g.name }}</option>
           {% endfor %}
-          <option value="custom" {{ 'selected' if ql.config.game == 'custom' or not ql.games }}>自定义程序路径</option>
+          <option value="custom" {{ 'selected' if ql.config.game == 'custom' or not ql.games }}>{{ ql.config.game_name or '自定义程序路径' }}</option>
         </select>
       </label>
       <label class="launch-field">
         <span>加速器</span>
         <select name="accelerator" id="ql-cfg-acc">
           <option value="none" {{ 'selected' if ql.config.accelerator == 'none' }}>不使用加速器</option>
-          {% for a in ql.accelerators %}
+          {% for a in ql.accelerators if a.id != 'custom' %}
           <option value="{{ a.id }}" {{ 'selected' if ql.config.accelerator == a.id }}>{{ a.name }}{% if a.running %}（运行中）{% endif %}</option>
           {% endfor %}
-          <option value="custom" {{ 'selected' if ql.config.accelerator == 'custom' }}>自定义加速器路径</option>
+          <option value="custom" {{ 'selected' if ql.config.accelerator == 'custom' }}>{{ ql.config.accelerator_name or '自定义加速器路径' }}</option>
         </select>
       </label>
       <label class="launch-field">
@@ -73,16 +73,30 @@
       </label>
     </div>
     <div class="launch-cfg-paths">
-      <label class="launch-field" id="ql-game-path-wrap" {{ 'hidden' if ql.config.game != 'custom' and ql.games }}>
-        <span>自定义游戏 .exe 路径</span>
-        <input type="text" name="game_path" id="ql-cfg-game-path" value="{{ ql.config.game_path }}"
-               placeholder="例如 D:\Games\Apex\r5apex_dx12.exe" autocomplete="off" spellcheck="false">
-      </label>
-      <label class="launch-field" id="ql-acc-path-wrap" {{ 'hidden' if ql.config.accelerator != 'custom' }}>
-        <span>自定义加速器 .exe 路径</span>
-        <input type="text" name="accelerator_path" id="ql-cfg-acc-path" value="{{ ql.config.accelerator_path }}"
-               placeholder="例如 D:\Program Files\UU\uu_launcher.exe" autocomplete="off" spellcheck="false">
-      </label>
+      <div class="launch-custom" id="ql-game-path-wrap" {{ 'hidden' if ql.config.game != 'custom' and ql.games }}>
+        <label class="launch-field">
+          <span>自定义游戏 .exe 路径</span>
+          <input type="text" name="game_path" id="ql-cfg-game-path" value="{{ ql.config.game_path }}"
+                 placeholder="例如 D:\Games\Apex\r5apex_dx12.exe" autocomplete="off" spellcheck="false">
+        </label>
+        <label class="launch-field">
+          <span>给它起个名字（可不填）</span>
+          <input type="text" name="game_name" id="ql-cfg-game-name" value="{{ ql.config.game_name }}"
+                 maxlength="{{ ql.name_max }}" placeholder="不填就显示程序文件名" autocomplete="off">
+        </label>
+      </div>
+      <div class="launch-custom" id="ql-acc-path-wrap" {{ 'hidden' if ql.config.accelerator != 'custom' }}>
+        <label class="launch-field">
+          <span>自定义加速器 .exe 路径</span>
+          <input type="text" name="accelerator_path" id="ql-cfg-acc-path" value="{{ ql.config.accelerator_path }}"
+                 placeholder="例如 D:\Program Files\UU\uu_launcher.exe" autocomplete="off" spellcheck="false">
+        </label>
+        <label class="launch-field">
+          <span>给它起个名字（可不填）</span>
+          <input type="text" name="accelerator_name" id="ql-cfg-acc-name" value="{{ ql.config.accelerator_name }}"
+                 maxlength="{{ ql.name_max }}" placeholder="不填就显示程序文件名" autocomplete="off">
+        </label>
+      </div>
     </div>
     <div class="launch-cfg-foot">
       <span class="setting-desc">只读取本机安装记录与进程名，不修改游戏文件、不模拟点击；启动加速器后请在加速器内确认已开启加速。</span>
@@ -136,13 +150,14 @@
       if (gameSel) {
         gameSel.innerHTML = "";
         (s.games || []).forEach(function (g) {
+          if (g.id === "custom") return;  // 自定义的那条放最后（下面），不重复
           var o = document.createElement("option");
           o.value = g.id; o.textContent = g.name;
           if (s.config.game === g.id) o.selected = true;
           gameSel.appendChild(o);
         });
         var cg = document.createElement("option");
-        cg.value = "custom"; cg.textContent = "自定义程序路径";
+        cg.value = "custom"; cg.textContent = s.config.game_name || "自定义程序路径";
         if (s.config.game === "custom" || !(s.games && s.games.length)) cg.selected = true;
         gameSel.appendChild(cg);
       }
@@ -153,13 +168,14 @@
         if (s.config.accelerator === "none") noneOpt.selected = true;
         accSel.appendChild(noneOpt);
         (s.accelerators || []).forEach(function (a) {
+          if (a.id === "custom") return;
           var o = document.createElement("option");
           o.value = a.id; o.textContent = a.name + (a.running ? "（运行中）" : "");
           if (s.config.accelerator === a.id) o.selected = true;
           accSel.appendChild(o);
         });
         var ca = document.createElement("option");
-        ca.value = "custom"; ca.textContent = "自定义加速器路径";
+        ca.value = "custom"; ca.textContent = s.config.accelerator_name || "自定义加速器路径";
         if (s.config.accelerator === "custom") ca.selected = true;
         accSel.appendChild(ca);
       }
