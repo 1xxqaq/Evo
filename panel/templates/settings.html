@@ -473,7 +473,7 @@
       <div class="setting">
         <div class="setting-text">
           <div class="setting-name" id="esports-proxy-name">直播独立代理</div>
-          <div class="setting-desc">默认关闭（照旧跟着系统网络走）。开启后仅 {{ esports_proxy.proxied_platforms|join('、') }} 等境外直播平台走下面填的代理，{{ esports_proxy.direct_platforms|join('、') }} 等国内平台直连（开播状态、播放地址、视频和弹幕共用同一规则）；只影响 Evo 直播，不修改系统代理，也不影响其他软件。</div>
+          <div class="setting-desc">默认关闭（照旧跟着系统网络走）。开启后仅 {{ esports_proxy.proxied_platforms|join('、') }} 等境外直播平台走下面填的代理，{{ esports_proxy.direct_platforms|join('、') }} 等国内平台直连（开播状态、播放地址和经 Evo 中转的视频）；B站、斗鱼的弹幕和抖音的画面由窗口直接连，照旧跟着系统网络；只影响 Evo 直播，不修改系统代理，也不影响其他软件。</div>
         </div>
         <form method="post" action="{{ url_for('esports.proxy_setting') }}">
           <input type="hidden" name="token" value="{{ token }}">

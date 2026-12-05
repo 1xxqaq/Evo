@@ -122,6 +122,7 @@ def _json(body, who):
 def fetch(url, headers, limit=MAX_BYTES, until=None, cookies=False, data=None, timeout=None, platform=None):
     """下载一个地址（data 是字节时 POST 这些字节，不给是 GET），最多读 limit 字节；给了 until（正则）时读到它出现就停
     （抖音的直播间网页有 1 MB，要的房间号在前面）。timeout 没给时用 CONFIG["timeout"]（Twitch 自己在配置里写了 5 秒）。
+    platform 没给时看 watch_proxy.scope() 标的平台；两样都没有就走默认网络（开了直播代理也不生效），新加的调用要么传 platform，要么包在 with watch_proxy.scope(平台): 里。
     连不上、状态码不是 200 抛 StatusError。测试时整个换掉。"""
     request = urllib.request.Request(url, data=data, headers=headers)
     wait = CONFIG["timeout"] if timeout is None else timeout

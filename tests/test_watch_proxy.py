@@ -298,6 +298,25 @@ def config_checks(out):
         and u6 is None and "端口" in e6
         and u7 is None and "路径" in e7)
 
+    # 密码打码回显与保留逻辑
+    watch_proxy.save(enabled_flag=False, address="http://u:s3cr3t@127.0.0.1:7890")
+    masked_view = watch_proxy.view()["url"]
+    watch_proxy.save(address=masked_view)
+    kept_same = watch_proxy.raw_url()
+    watch_proxy.save(address="http://u:********@127.0.0.1:7891")
+    kept_host_change = watch_proxy.raw_url()
+    restored_for_test = watch_proxy._restore_password("http://u:********@127.0.0.1:7891")
+    watch_proxy.save(address="http://127.0.0.1:7890")
+    watch_proxy.save(address="http://u:newpwd@127.0.0.1:7890")
+    updated_pwd = watch_proxy.raw_url()
+    watch_proxy.save(enabled_flag=False, address="")
+    out["密码打码回显：设置页不回显密码、原样或改主机保存保留原密码、原来无密码可新设密码"] = (
+        "s3cr3t" not in masked_view and "********" in masked_view
+        and kept_same == "http://u:s3cr3t@127.0.0.1:7890"
+        and kept_host_change == "http://u:s3cr3t@127.0.0.1:7891"
+        and restored_for_test == "http://u:s3cr3t@127.0.0.1:7891"
+        and updated_pwd == "http://u:newpwd@127.0.0.1:7890")
+
 
 def routing_checks(out):
     up, px, up_hits, px_hits = _start_http_pair()
@@ -448,15 +467,18 @@ def unavailable_and_panel_checks(out):
     live_status._twitch_down[0] = time.time() + 120
     good_save = client.post("/esports/proxy", data={"token": token, "on": "1", "url": dead_url},
                             headers={"X-Evo-Fetch": "1"}).get_json()
+    settings_with_pwd = client.get("/settings").get_data(as_text=True)
     cleared_cooldown = live_status._twitch_down[0] == 0.0
     test_api = client.post("/esports/proxy/test", data={"token": token, "url": "socks5://127.0.0.1:1080"}).get_json()
-    out["设置页与代理接口：默认关闭、校验口令、拒绝非法地址、保存后立即清 Twitch 冷却、测试接口返回明确原因"] = (
+    out["设置页与代理接口：默认关闭、校验口令、拒绝非法地址、设置页不回显密码、保存后立即清 Twitch 冷却、测试接口返回明确原因"] = (
         "直播独立代理" in settings_off and 'id="esports-proxy-url"' in settings_off and 'id="esports-proxy-test"' in settings_off
         and no_tok_save == 403 and no_tok_test == 403
         and bad_save["ok"] is False and "SOCKS" in bad_save["error"]
         and good_save["ok"] is True and good_save["proxy"]["enabled"] is True
         and good_save["proxy"]["display"] == f"http://***@127.0.0.1:{dead_port}"
         and "secretpwd" not in json.dumps(good_save)
+        and "secretpwd" not in settings_with_pwd
+        and f"http://user:********@127.0.0.1:{dead_port}" in settings_with_pwd
         and cleared_cooldown
         and test_api["ok"] is False and "SOCKS" in test_api["error"])
 

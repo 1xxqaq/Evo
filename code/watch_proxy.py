@@ -4,9 +4,9 @@
 - 默认关闭（esports_proxy_enabled = False），保持现有行为（所有直播请求照旧跟着系统网络 / 系统代理走）
 - 开启后支持填写 HTTP 代理地址（例如 http://127.0.0.1:7890），按 config/watch.json 里平台的 proxy 标记分流：
   - 标了 "proxy": true 的境外平台（目前为 Twitch）：开播状态查询、播放地址获取、HLS 视频中转、弹幕转发全部走该代理
-  - 未标记的国内平台（斗鱼、B站、抖音、虎牙）：显式直连（ProxyHandler({})），绕过独立代理和系统代理
+  - 未标记的国内平台（斗鱼、B站、抖音、虎牙）：Evo 后台请求（查开播、取地址、斗鱼/B站视频中转、斗鱼弹幕取信息、登录接口）显式直连（ProxyHandler({})），绕过独立代理和系统代理；抖音弹幕使用原生 socket 直连；B站/斗鱼网页端弹幕 WebSocket、抖音直播流（DIRECT）及未登录 B站官方嵌入播放器由窗口直接连接，仍跟着系统网络走
 - 只影响 Evo 的直播相关请求，不修改环境变量、不改 Windows 系统代理，不影响其他软件，也不影响更新/统计/备份等非直播请求
-- 代理地址、账号密码绝不原样写进日志或返回给报错文案（一律用 mask() 隐藏认证信息）
+- 代理地址、账号密码绝不原样写进日志或返回给报错文案（一律用 mask() 隐藏认证信息）；设置页表单回显也用 form_url() 把密码替换成 ********
 """
 
 import base64
@@ -31,6 +31,7 @@ PLATFORMS = CONFIG["platforms"]
 DEFAULT_TIMEOUT = CONFIG.get("timeout", 10)
 BARE_HOST_PORT_RE = re.compile(r"^(?:\[[0-9a-fA-F:]+\]|[A-Za-z0-9.-]+):\d{1,5}$")
 SOCKS_SCHEMES = {"socks", "socks4", "socks4a", "socks5", "socks5h"}
+PASSWORD_MASK = "********"
 _local = threading.local()
 
 
@@ -112,9 +113,57 @@ def enabled():
 
 
 def raw_url():
-    """设置里保存的代理地址原样（用于表单回显，未填时为空串）。"""
+    """设置里保存的代理地址原样（仅供内部使用；界面回显请用 form_url()）。"""
     value = app_settings.get(URL_KEY)
     return value if isinstance(value, str) else ""
+
+
+def form_url():
+    """给设置页表单回显用的代理地址：有密码时把密码打码成 PASSWORD_MASK。"""
+    text = raw_url().strip()
+    if not text:
+        return ""
+    try:
+        parts = urllib.parse.urlsplit(text)
+        host = parts.hostname or ""
+        port = parts.port
+    except ValueError:
+        return ""
+    if parts.password is None:
+        return text
+    if not parts.scheme or not host or port is None:
+        return ""
+    host_text = f"[{host}]" if ":" in host else host
+    user = parts.username or ""
+    return f"{parts.scheme.lower()}://{user}:{PASSWORD_MASK}@{host_text}:{port}"
+
+
+def _restore_password(address):
+    """表单提交时密码还是 PASSWORD_MASK，且已保存的地址里有密码：保留原密码。"""
+    text = str(address or "").strip()
+    if not text:
+        return address
+    if "://" not in text and BARE_HOST_PORT_RE.fullmatch(text):
+        text = "http://" + text
+    try:
+        parts = urllib.parse.urlsplit(text)
+    except ValueError:
+        return address
+    if parts.password != PASSWORD_MASK:
+        return address
+    saved_raw = raw_url()
+    if not saved_raw:
+        return address
+    try:
+        saved = urllib.parse.urlsplit(saved_raw)
+    except ValueError:
+        return address
+    if saved.password is None:
+        return address
+    host_part = parts.netloc.rsplit("@", 1)[-1]
+    user = parts.username or ""
+    new_netloc = f"{user}:{saved.password}@{host_part}"
+    return urllib.parse.urlunsplit((parts.scheme, new_netloc, parts.path, parts.query, parts.fragment))
 
 
 def url():
@@ -129,13 +178,13 @@ def uses_proxy(platform):
 
 
 def view():
-    """设置页、看直播页用的当前代理状态摘要（绝不含密码到 display）。"""
+    """设置页、看直播页用的当前代理状态摘要（url 为表单打码回显，display 为全脱敏摘要，绝不含真实密码）。"""
     cleaned = url()
     proxied = [p["name"] for p in PLATFORMS.values() if p.get("proxy") is True]
     direct = [p["name"] for p in PLATFORMS.values() if p.get("proxy") is not True]
     return {
         "enabled": enabled(),
-        "url": raw_url(),
+        "url": form_url(),
         "valid": bool(cleaned),
         "display": mask(cleaned) if cleaned else "",
         "proxied_platforms": proxied,
@@ -147,6 +196,7 @@ def save(enabled_flag=None, address=None):
     """保存直播独立代理开关和地址。地址格式不对抛 ProxyConfigError，不改动已有设置。"""
     cleaned = None
     if address is not None:
+        address = _restore_password(address)
         cleaned, err = normalize(address)
         if err is not None:
             raise ProxyConfigError(err)
@@ -314,7 +364,7 @@ def test_proxy(address=None, timeout=5, target_host=None, target_port=None):
     if address is None:
         cleaned, err = url(), None
     else:
-        cleaned, err = normalize(address)
+        cleaned, err = normalize(_restore_password(address))
     if err is not None:
         return {"ok": False, "display": "", "error": err}
     if not cleaned:
