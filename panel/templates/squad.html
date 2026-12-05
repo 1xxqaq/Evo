@@ -134,7 +134,7 @@
         <p class="sq-help" id="sq-join-help" hidden></p>
       </fieldset>
       <fieldset class="sq-field sq-ranked-only">
-        <legend>段位要求（只作参考，不拦人）</legend>
+        <legend>段位要求（不视为硬性要求）</legend>
         <div class="sq-row">
           <select name="rank_lo" aria-label="最低段位">{% for t in tiers %}<option value="{{ loop.index0 }}"{{ ' selected' if loop.first }}>{{ t }}</option>{% endfor %}</select>
           <span class="muted">到</span>
@@ -142,7 +142,7 @@
         </div>
       </fieldset>
       <fieldset class="sq-field sq-ranked-only">
-        <legend>缺哪个位置（可以不选）</legend>
+        <legend>缺哪个位置</legend>
         <div class="sq-row">
           {% for p, name in positions.items() %}
           <label class="sq-pick"><input type="checkbox" name="need" value="{{ p }}"><span>{{ name }}</span></label>
