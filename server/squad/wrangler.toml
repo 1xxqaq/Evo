@@ -21,7 +21,7 @@ crons = ["* * * * *"]  # 每分钟：到点发车 / 取消、15 分钟提醒、�
 [[d1_databases]]
 binding = "DB"
 database_name = "evo-squad"
-database_id = "00000000-0000-0000-0000-000000000000"  # 还没建：wrangler d1 create evo-squad --location apac 以后填上
+database_id = "826ceed9-a648-4773-9eb6-55a4b8a91523"  # 2026-12-05 建的（apac）
 
 # 认人：问 Evo 账户服务器（GET /v1/me）
 [[services]]
