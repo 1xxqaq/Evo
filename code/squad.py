@@ -47,6 +47,7 @@ POSITIONS = {1: "一号位", 2: "二号位", 3: "三号位"}
 IDENTITIES = {"lead": "指挥", "gun": "枪男", "rookie": "新手", "fun": "娱乐"}
 COLORS = ["没来", "白", "蓝", "紫", "金", "红"]
 SLOT_MINUTES = 15
+RATE_MS = 3 * 24 * 3600 * 1000  # 发车后 3 天内能评分（和 server/squad/squad.js 的 RATE_MS 一样）
 MAX_AHEAD_DAYS = 7
 APPLY_MINUTES = 30
 SHOW_MIN = 3

@@ -20,7 +20,7 @@ EVERY = 30  # 秒：在车上时多久问一次
 IDLE_CHECK = 5  # 秒：不在车上时多久看一眼"玩家是不是刚在页面上建了车"（只看本机文件的修改时间，不联网）
 FIRST_DELAY = 10
 STALE_SECONDS = 10 * 60  # 比这更早的消息只记进消息中心，不弹通知、不响
-RATE_MS = 3 * 24 * 3600 * 1000
+RATE_MS = squad.RATE_MS
 
 
 def handle(events, notify, game_running, now=None, who="d"):

@@ -2985,3 +2985,23 @@ button.watch-mate:focus-visible { outline: 2px solid var(--p3-bg); outline-offse
   .msg-item { flex-wrap: wrap; }
   .msg-go { margin-left: 50px; }
 }
+
+/* ---------- 总览页"给队友评分"的卡片（overview.html，2026-12-05 组队大厅三期）----------
+   发车以后挂在"待确认"下面：左上一个星星图标（蓝色，同 --info），一辆车一行（哪辆车、哪天以前能评，"不评了"和"去评分"） */
+.sq-rate-card { display: flex; flex-direction: column; gap: 12px; padding: 16px 20px; }
+.sq-rate-card-head { display: flex; align-items: flex-start; gap: 12px; }
+.sq-rate-card-head h2 { margin: 0 0 2px; font-size: 16px; font-weight: 600; }
+.sq-rate-card-head p { margin: 0; line-height: 1.6; }
+.sq-rate-card-icon { flex: none; display: flex; align-items: center; justify-content: center; width: 36px; height: 36px; border-radius: 8px;
+  background: var(--info-bg); border: 1px solid var(--info-border); color: var(--info-text); }
+.sq-rate-card-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.sq-rate-card-row { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-radius: 6px; background: var(--inset); }
+.sq-rate-card-text { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; }
+.sq-rate-card-row .btn { flex: none; white-space: nowrap; }
+.sq-rate-card-status { margin: 0; color: var(--muted); }
+.sq-rate-card-status:empty { display: none; }
+.sq-rate-card-status.is-error { color: var(--bad); }
+@container page (max-width: 560px) {
+  .sq-rate-card-row { flex-wrap: wrap; }
+  .sq-rate-card-text { flex-basis: 100%; }
+}

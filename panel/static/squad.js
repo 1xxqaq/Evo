@@ -445,6 +445,13 @@
     var rl = $("sq-rate-list");
     rl.textContent = "";
     rates.forEach(function (c) { rl.appendChild(rateNode(c, now)); });
+    if (d && !st.jumped) {  // 从总览页的评分卡片点"去评分"来的（/squad#sq-rate）：第一次读到数据时滚到评分区
+      st.jumped = true;
+      if (location.hash === "#sq-rate" && rates.length) {
+        $("sq-rate").scrollIntoView({ block: "start" });
+        $("h-sq-rate").focus({ preventScroll: true });
+      }
+    }
     // 我的车
     var mineCars = d ? d.mine.cars : [];
     var gone = d ? d.mine.departed : [];

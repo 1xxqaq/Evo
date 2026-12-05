@@ -1418,6 +1418,7 @@ def overview():
         follow=FOLLOW_LINKS,
         maps=map_rotation.card(),
         predator=predator,
+        squad_rate=panel_squad.rate_cards(),  # 给队友评分（组队大厅三期）：发车以后挂一张卡片，读本机文件、不联网
         game_screen=game_window.panel_view(),  # Apex 开在副屏上、开成窗口模式：页面顶部醒目地提示（这时记不到）
         program_dir=unwritable_program_dir(),  # 程序文件夹写不进去：页面顶部醒目地提示（录像、一键更新用不了）
     )

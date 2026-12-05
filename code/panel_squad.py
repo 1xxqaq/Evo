@@ -7,7 +7,8 @@
 - POST /squad/create（data：JSON {mode, server, join, start（秒或 null）, rank, need, seat}）：建车
 - POST /squad/join/车（data：JSON {seat}）：上车 / 申请
 - POST /squad/leave/车、/squad/kick/车（slot）、/squad/decide/车/申请（accept 1 / 0）、/squad/withdraw/申请
-- POST /squad/rate/车（slot、value 0–5）、/squad/skip/车
+- POST /squad/rate/车（slot、value 0–5）、/squad/skip/车（"不评了"，总览页的评分卡片也用）
+总览页"给队友评分"的卡片（三期）：rate_cards() 读本机的 squad_rate.json，不联网。
 都回 JSON，没成功 {ok: false, error: 给玩家看的话, code, offline}。
 
 seat 里页面只交 {oopz, positions, identities, show, account, mail}：卡片数据（squad_card）在这里按选的游戏账号算，登录了、选了展示才带上；
@@ -16,10 +17,12 @@ mail 只有登录的能勾。交上去的同时记进 squad.prefs（下次自动
 
 import json
 import secrets
+import time
 
 from flask import Blueprint, abort, current_app, jsonify, render_template, request, url_for
 
 import account
+import panel_messages
 import squad
 import squad_card
 from paths import PANEL_DIR
@@ -100,6 +103,24 @@ def page():
         oopz_link=squad.OOPZ_LINK, apply_minutes=squad.APPLY_MINUTES, max_days=squad.MAX_AHEAD_DAYS,
         slot_minutes=squad.SLOT_MINUTES, show_min=squad.SHOW_MIN,
     )
+
+
+def rate_cards(now=None):
+    """总览页"给队友评分"的卡片（2026-12-05 用户定的，组队大厅三期：不弹窗，发车以后总览页挂一张卡片，评完、点"不评了"或 3 天后消失）。
+    读本机的 squad_rate.json（squad.pending_ratings，不联网），截止早的在前：
+    [{"id", "text": "今天 21:03 发车的排位车（港服）", "until": "后天 21:03"}]"""
+    if not account.token():
+        return []  # 只有登录的人能评分（退出登录以后这些车评不了）
+    now = time.time() if now is None else now
+    out = []
+    for item in squad.pending_ratings(now):
+        car = item["car"] or {}
+        mode = squad.MODES.get(car.get("mode"), ("组队", 3))[0]
+        server = squad.SERVERS.get(car.get("server"))
+        left = panel_messages.when_text((item["until"] - squad.RATE_MS) / 1000, now)  # 发车的时刻（截止往前 3 天）
+        out.append({"id": item["id"], "text": f"{left} 发车的{mode}车" + (f"（{server}）" if server else ""),
+                    "until": squad.when_text(item["until"], now)})
+    return out
 
 
 @bp.route("/squad/data")

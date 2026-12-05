@@ -11,6 +11,8 @@
 - 卡片数据：只算本赛季排位、算进场次的局；KD = 击杀 ÷（局数 − 冠军局数），"计分次数"的局不算击杀；常用传奇按次数取 3 个；段位以最近读到的为准
 - 页面的接口：联网、回个人数据的 GET 要口令；POST 要口令；交给服务器的 seat（匿名不带卡片、不能勾邮件；登录了、选了展示才带卡片）；
   记住上次填的；"不评了"把总览页的卡片拿掉；服务器挡回来的原样说
+- 总览页"给队友评分"的卡片（三期）：读本机记的（不联网）、截止早的在前、写哪辆车和哪天以前能评、过期的不要、没登录不挂；
+  "去评分"到组队页的评分区
 - 托盘：新消息都记进消息中心（同一条只记一次）；Apex 开着只响一声、不弹通知；没开弹 Windows 通知；10 分钟以前的只记不弹；
   发车了能评分的记下来；换了身份从头取（不补以前的）
 消息中心本身（messages.py、消息页、铃铛）在 tests/test_messages.py。
@@ -31,6 +33,8 @@ from fake_game import report  # 要在项目代码之前导入（设置临时数
 import account
 import messages
 import panel_app
+import panel_messages
+import panel_squad
 import post_match
 import ranks
 import sounds
@@ -117,6 +121,8 @@ def check_options():
         and all(a.endswith(b) for a, b in zip(ranks.TIERS, squad.TIERS)))  # ranks 里叫"Apex 猎杀者"
     out["身份和服务器一样"] = _js_object(server, "IDENTITIES") == squad.IDENTITIES
     out["评分颜色（没来、白蓝紫金红）和服务器一样"] = _js_list(server, "COLORS") == squad.COLORS
+    days = re.search(r"export const RATE_MS = (\d+) \* DAY;", server)
+    out["发车后几天内能评分和服务器一样（总览页的卡片写截止时间）"] = days is not None and int(days.group(1)) * 86400 * 1000 == squad.RATE_MS
     legends = _js_list((ROOT / "server" / "squad" / "legends.js").read_text(encoding="utf-8"), "LEGENDS")
     out["服务器认的传奇编号和 config/legends.json 一样（加了新传奇两边都要加）"] = sorted(legends or []) == sorted(squad_card.LEGEND_IDS.values())
     worker = (ROOT / "server" / "account" / "worker.js").read_text(encoding="utf-8")
@@ -414,6 +420,33 @@ def check_panel():
     squad.add_rating({"id": 5}, time.time() * 1000 + 60000)
     post("/squad/skip/5")
     out["不评了：总览页的评分卡片跟着拿掉"] = all(p["id"] != 5 for p in squad.pending_ratings())
+
+    now = time.time()
+    squad.add_rating({"id": 21, "mode": "ranked", "server": "hk", "size": 3, "start": None}, (now - 3600) * 1000 + squad.RATE_MS)
+    squad.add_rating({"id": 22, "mode": "duos", "server": "jp", "size": 2, "start": None}, (now - 26 * 3600) * 1000 + squad.RATE_MS)
+    squad.add_rating({"id": 23, "mode": "pubs", "server": "hk", "size": 3, "start": None}, (now - 10) * 1000)
+    cards = panel_squad.rate_cards(now)
+    out["总览页的评分卡片：截止早的在前；写哪天几点发车的什么车、哪天以前能评；过了 3 天的不要"] = (
+        [c["id"] for c in cards] == [22, 21]
+        and cards[1]["text"] == f"{panel_messages.when_text(now - 3600, now)} 发车的排位车（港服）"
+        and cards[0]["text"].endswith("发车的双人赛车（日服）")
+        and cards[1]["until"] == squad.when_text((now - 3600) * 1000 + squad.RATE_MS, now))
+    Handler.requests.clear()
+    home = client.get("/").get_data(as_text=True)
+    card = re.search(r'<section class="card sq-rate-card".*?</section>', home, re.S)
+    card = card.group(0) if card else ""
+    out["总览页挂'给队友评分'的卡片（不联网，没有对局也挂）：一辆车一行，'不评了'和'去评分'（到组队页的评分区）"] = (
+        not Handler.requests and card.count("data-sq-rate-row") == 2 and 'aria-labelledby="h-sq-rate-card"' in card
+        and 'data-sq-skip="22"' in card and 'href="/squad#sq-rate">去评分</a>' in card and "以前能评" in card)
+    script = (ROOT / "panel" / "static" / "squad.js").read_text(encoding="utf-8")
+    out["从卡片点'去评分'：组队页读到数据以后滚到评分区"] = (
+        'location.hash === "#sq-rate"' in script and 'id="h-sq-rate" tabindex="-1"' in client.get("/squad").get_data(as_text=True))
+    signed_in(False)
+    out["没登录（退出了）：不挂评分卡片（只有登录的人能评）"] = (
+        panel_squad.rate_cards(now) == [] and "sq-rate-card" not in client.get("/").get_data(as_text=True))
+    signed_in(True)
+    for i in (21, 22, 23):
+        squad.forget_rating(i)
     Handler.replies[("POST", "/v1/cars/6/join")] = (409, {"ok": False, "error": "conflict"})
     res = post("/squad/join/6", {"mode": "ranked", "seat": seat}).get_json()
     Handler.replies.clear()

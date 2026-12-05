@@ -118,7 +118,9 @@ def page():
     view = default_view_for(db_name())
     backup = cloud_backup.last()
     me = me_view()
+    wait = account.nick_next() if me else None  # 昵称 30 天只能改一次（2026-12-05）：还没到时间时写哪天能再改
     return render_template("account.html", me=me, accounts=game_accounts(), backup=backup,
+                           nick_wait=account.nick_time_text(wait) if wait else None,
                            backup_text=_when(backup.get("at")) if backup else None,
                            default_view=str(view) if view is not None else "recent",
                            legends=LEGENDS, ranks=RANKS, colors=AVATAR_COLORS,
@@ -151,9 +153,9 @@ def login():
 @bp.post("/account/refresh")
 def refresh():
     """账户页打开以后在后台核对一次：在别的电脑上改过昵称、邮箱，或者在别处注销了，页面重新打开。"""
-    before = account.state()
+    before = (account.state(), account.nick_next())
     after = account.refresh()
-    return _ok(changed=before != after)
+    return _ok(changed=before != (after, account.nick_next()))
 
 
 @bp.post("/account/logout")
@@ -181,7 +183,7 @@ def delete():
 
 @bp.post("/account/nickname")
 def nickname():
-    """改昵称（账户页的输入框，改了就存：settings.html 那套脚本 _autosave_js.html）。"""
+    """改昵称（账户页：2026-12-05 起 30 天只能改一次，所以不再改了就存，点"保存"、确认以后才发；没到时间服务器回 nickname_wait）。"""
     try:
         me = account.set_nickname(request.form.get("nickname", ""))
     except AccountError as e:

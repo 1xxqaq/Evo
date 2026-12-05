@@ -19,8 +19,10 @@ import os
 import platform
 import secrets
 import threading
+import time
 import urllib.error
 import urllib.request
+from datetime import datetime
 
 import app_settings
 import net_route
@@ -49,6 +51,7 @@ ERRORS = {
     "signed_out": "登录已失效，请重新登录",
     "bad_nickname": "昵称不能是空的",
     "nickname_too_long": f"昵称最多 {NICK_MAX} 个字",
+    "nickname_wait": "昵称 30 天只能改一次",  # 2026-12-05 用户定的（组队大厅会公开昵称）；服务器带上 until 时写哪天能再改
     "same_email": "这就是现在的邮箱",
     "email_taken": "这个邮箱已经是别的 Evo 账户了",
     "too_big": "备份太大，传不上去",
@@ -141,6 +144,8 @@ def _error(reply, status=None):
         text = f"太频繁了，{int(reply['wait'])} 秒后再试"
     if code == "bad_code" and reply.get("left") is not None:
         text = f"验证码不对，还能再试 {int(reply['left'])} 次"
+    if code == "nickname_wait" and isinstance(reply.get("until"), (int, float)):
+        text = f"昵称 30 天只能改一次，{nick_time_text(reply['until'])} 以后才能再改"
     return AccountError(text, code=code, **{k: v for k, v in reply.items() if k not in ("ok", "error")})
 
 
@@ -183,8 +188,22 @@ def call(method, path, body=None, data=None, headers=None, raw=False, timeout=TI
 
 def _remember(account, key=None):
     data = _load() or {}
+    nick_next = account.get("nick_next")
     _save({**data, "token": key or data.get("token"), "id": account["id"], "email": account.get("email", ""),
-           "nickname": account.get("nickname", "")})
+           "nickname": account.get("nickname", ""), "nick_next": nick_next if isinstance(nick_next, (int, float)) else None})
+
+
+def nick_next(now=None):
+    """下次能改昵称的时刻（毫秒；2026-12-05 起 30 天只能改一次）。现在就能改、没登录是 None。不联网（上次问服务器时记下的）。"""
+    value = (_load() or {}).get("nick_next")
+    now_ms = (time.time() if now is None else now) * 1000
+    return value if isinstance(value, (int, float)) and value > now_ms else None
+
+
+def nick_time_text(ms):
+    """能再改昵称的时刻 → "12月20日 21:00"（电脑上的时间）。"""
+    when = datetime.fromtimestamp(ms / 1000)
+    return f"{when.month}月{when.day}日 {when:%H:%M}"
 
 
 # ---------- 登录、退出 ----------
