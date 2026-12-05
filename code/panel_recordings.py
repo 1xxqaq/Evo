@@ -216,6 +216,8 @@ def load(video):
         "when": when_text(started), "duration": duration, "clock": clock(duration),
         "size": video.stat().st_size, "size_text": size_text(video.stat().st_size),
         "legend": legend, "title": legend or "录像", "unfinished": "_未完成" in video.stem,
+        "black": bool(meta.get("black")),  # 录完抽帧看出整段全黑（obs_control.ObsRecording.finish）
+        "embedded": bool((meta.get("obs") or {}).get("embedded")),  # 内置 OBS 录的（黑屏时说的话不一样）
         "events": events, "marks": marks, "outages": outages, "match": None,
         "clip": clip, "group": group,
     }
@@ -605,7 +607,8 @@ def check_encoders(obs_dir):
     每次检测都在 evo.log 里写一行（check_log_text）：玩家说检测不过时，发来日志就看得出 OBS 列了哪些。"""
     rules = recorder.load_rules()
     result = obs_engine.probe(obs_dir, log=log.warning, fresh=True)
-    gpu = obs_engine.gpu_for(obs_engine.monitor_of(None))[2]
+    where = obs_engine.obs_gpu(obs_dir, obs_engine.monitor_of(None))  # 和开录时一样（图形设置给 OBS 选过显卡时照那块）
+    gpu = where["gpu"]
     found = {"obs": str(obs_dir), "version": CHECK_VERSION, "encoders": result["encoders"], "why": None}
     if result.get("nvenc"):  # N 卡插件探显卡失败的原因（只写进 evo.log 帮着排查）
         found["nvenc"] = result["nvenc"]
@@ -613,7 +616,7 @@ def check_encoders(obs_dir):
     if skipped:
         found["skipped"] = skipped
     for codec in rules["encoders"]:
-        picked = obs_engine.pick_encoder(rules, codec, result["encoders"], gpu)
+        picked = obs_engine.pick_encoder(rules, codec, result["encoders"], gpu, where["prefer"])
         found[codec] = picked[1] if picked[0] == codec else None
     if not found.get(recorder.FALLBACK_CODEC):
         if result["driver"]:

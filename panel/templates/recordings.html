@@ -54,11 +54,11 @@
             <svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5.5v13l11-6.5Z"></path></svg>
           </span>
           <span class="rec-duration num">{{ r.clock }}</span>
-          {% if r.unfinished %}<span class="rec-tag">未完成</span>{% elif r.only_clips %}<span class="rec-tag rec-tag-clips">只有高光</span>{% endif %}
+          {% if r.black %}<span class="rec-tag">黑屏</span>{% elif r.unfinished %}<span class="rec-tag">未完成</span>{% elif r.only_clips %}<span class="rec-tag rec-tag-clips">只有高光</span>{% endif %}
         </a>
         <div class="rec-body">
           <h3 class="rec-title" id="rt-{{ loop.index }}">
-            <a href="{{ url_for('recordings.watch', v=r.id) }}"><span class="legend-label">{{ legend_icon(r.legend_icon) }}{{ r.title }}</span><span class="sr-only">，{{ r.subtitle }}，{{ '只有高光，共' if r.only_clips else '时长' }} {{ r.clock }}</span></a>
+            <a href="{{ url_for('recordings.watch', v=r.id) }}"><span class="legend-label">{{ legend_icon(r.legend_icon) }}{{ r.title }}</span><span class="sr-only">，{{ r.subtitle }}，{{ '只有高光，共' if r.only_clips else '时长' }} {{ r.clock }}{{ '，画面是黑的' if r.black }}</span></a>
           </h3>
           <p class="rec-sub">{{ r.subtitle }}</p>
           <div class="rec-stats">

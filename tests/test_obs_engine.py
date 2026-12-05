@@ -396,6 +396,200 @@ def probe_checks(tmp):
     return out
 
 
+IGPU, DGPU = ("AMD Radeon(TM) Graphics", "1002:1638"), ("NVIDIA GeForce GTX 1650", "10de:1f9d")
+LOW, HIGH = 85099, 72253  # 两块显卡的 LUID（编的）：「节能」是核显，「高性能」是 N 卡
+# Evo 这个进程里 DXGI 列出来的（adapters 的样子）：屏幕（HMONITOR 111）接在核显上
+ADAPTERS = [(0, IGPU[0], [111], 0x1002, LOW, 0x1638), (1, DGPU[0], [], 0x10DE, HIGH, 0x1F9D)]
+TEST_GPU_KEY = r"Software\Evo-test-gpu-obs"  # 图形设置写在测试用的位置，跑完删掉
+
+
+def adapter_log(first, second, loaded=0):
+    """像内置 OBS 33 启动时写的显卡那几行（照反馈版 #117 那份的格式：显示器都列在第 0 块下面），后面接上编码器列表。
+    first、second = (名字, PCI ID)，按 OBS 列的顺序；loaded：用的编号。"""
+    lines = ["12:00:00.000: Initializing D3D11...", "12:00:00.000: Available Video Adapters: "]
+    for i, (name, pci) in enumerate((first, second)):
+        lines += [f"12:00:00.001: \tAdapter {i}: {name}", "12:00:00.001: \t  Dedicated VRAM: 4129292288 (3.8 GiB)",
+                  f"12:00:00.001: \t  PCI ID:         {pci}"]
+        if i == 0:
+            lines += ["12:00:00.001: \t  output 0:", "12:00:00.001: \t    name=显示器", "12:00:00.001: \t  output 1:"]
+    lines.append(f"12:00:00.002: Loading up D3D11 on adapter {(first, second)[loaded][0]} ({loaded})")
+    return "\n".join(lines) + "\n" + SAMPLE_LOG
+
+
+def remove_gpu_key():
+    import winreg
+
+    try:
+        winreg.DeleteKey(winreg.HKEY_CURRENT_USER, TEST_GPU_KEY)
+    except FileNotFoundError:
+        pass
+
+
+def adapter_checks(tmp):
+    """内置 OBS 跑错显卡（反馈版 #117、#137，2026-12-05 方案 A）：读 OBS 日志里用的哪块、和接屏幕的那块比，对不上时在
+    Windows 图形设置里给 obs64.exe 选接屏幕的那块、再启动一次；之后照这个设置，不写 AdapterIdx、先用那块显卡的编码器。
+    用假的 OBS（每启动一次写一份日志：图形设置是「节能」时用核显，不然用 N 卡）、假的控制插件。"""
+    import capture
+
+    out = {}
+    screen = obs_engine.gpu_by_luid(LOW, ADAPTERS)
+    wrong, right = adapter_log(DGPU, IGPU), adapter_log(IGPU, DGPU)
+    out[f"OBS 日志里用的显卡：编号、名字、PCI ID（{obs_engine.loaded_adapter(wrong)}）；还没写到那一行是 None"] = (
+        obs_engine.loaded_adapter(wrong) == {"index": 0, "name": DGPU[0], "pci": DGPU[1]}
+        and obs_engine.loaded_adapter(adapter_log(DGPU, IGPU, 1))["pci"] == IGPU[1]
+        and obs_engine.loaded_adapter(SAMPLE_LOG) is None and obs_engine.loaded_adapter("") is None)
+    out[f"接屏幕的显卡按 LUID 找（{screen}），PCI ID 写法和 OBS 日志一样；找不到是 None"] = (
+        screen == {"luid": LOW, "name": IGPU[0], "vendor": 0x1002, "pci": IGPU[1]}
+        and obs_engine.gpu_by_luid(12345, ADAPTERS) is None and obs_engine.gpu_by_luid(None, ADAPTERS) is None)
+    out["是不是同一块：有 PCI ID 比 PCI ID（名字一样也不算），没有比名字"] = (
+        obs_engine.same_gpu({"name": IGPU[0], "pci": IGPU[1]}, screen)
+        and not obs_engine.same_gpu({"name": IGPU[0], "pci": DGPU[1]}, screen)
+        and obs_engine.same_gpu({"name": IGPU[0], "pci": None}, screen)
+        and not obs_engine.same_gpu({"name": DGPU[0], "pci": None}, screen))
+    out["图形设置选哪项：屏幕接在「节能」那块选 1、「高性能」那块选 2；只有一块显卡、都不是、查不出来不选"] = (
+        obs_engine.wanted_preference(LOW, LOW, HIGH) == "1" and obs_engine.wanted_preference(HIGH, LOW, HIGH) == "2"
+        and obs_engine.wanted_preference(LOW, LOW, LOW) is None and obs_engine.wanted_preference(7, LOW, HIGH) is None
+        and obs_engine.wanted_preference(None, LOW, HIGH) is None and obs_engine.wanted_preference(LOW, None, None) is None)
+    verdicts = {
+        "对得上": obs_engine.adapter_check(right, screen, LOW, HIGH, None),
+        "OBS 在 N 卡上": obs_engine.adapter_check(wrong, screen, LOW, HIGH, None),
+        "选过节能还不对": obs_engine.adapter_check(wrong, screen, LOW, HIGH, "1"),
+        "只有一块能选": obs_engine.adapter_check(wrong, screen, LOW, LOW, None),
+        "日志里没写": obs_engine.adapter_check(SAMPLE_LOG, screen, LOW, HIGH, None),
+        "查不出屏幕": obs_engine.adapter_check(wrong, None, LOW, HIGH, None),
+    }
+    out[f"开录前的检查：对得上、看不出来什么都不做；OBS 在没接屏幕的 N 卡上 → 选「节能」再启动；选过了还不对、"
+        f"只有一块能选 → 换不了（{verdicts}）"] = (
+        verdicts["对得上"][0] == "ok" and verdicts["OBS 在 N 卡上"] == ("switch", "1", DGPU[0])
+        and verdicts["选过节能还不对"] == ("stuck", "1", DGPU[0]) and verdicts["只有一块能选"] == ("stuck", None, DGPU[0])
+        and verdicts["日志里没写"][0] == "ok" and verdicts["查不出屏幕"][0] == "ok")
+    rules = recorder.load_rules()
+    both = ["obs_nvenc_h264_tex", "h264_texture_amf", "obs_qsv11_v2"]
+    out["挑编码器：prefer 那家排到最前（OBS 照图形设置跑在 A 卡核显上先用 AMF），不给照 config 的顺序（N 卡先）"] = (
+        obs_engine.pick_encoder(rules, "h264", both, "amf", "amf") == ("h264", "h264_texture_amf")
+        and obs_engine.pick_encoder(rules, "h264", both, "amf") == ("h264", "obs_nvenc_h264_tex")
+        and obs_engine.pick_encoder(rules, "h264", ["obs_nvenc_h264_tex"], "amf", "amf") == ("h264", "obs_nvenc_h264_tex")
+        and obs_engine.pick_encoder(rules, "h264", both, "nvenc", "nvenc") == ("h264", "obs_nvenc_h264_tex"))
+
+    real = {name: getattr(obs_engine, name) for name in (
+        "probe", "adapters", "gpu_luids", "screen_luid", "monitor_of", "primary_monitor", "launch", "quit_obs",
+        "calm_obs_windows", "window_info")}
+    real_rec = (recorder.find_window, recorder.window_capture_has_border)
+    real_key = capture.GPU_PREFS_KEY
+    capture.GPU_PREFS_KEY = TEST_GPU_KEY
+    remove_gpu_key()
+    found = {"encoders": both, "started": True, "nvenc": None, "driver": None, "retry": False}
+    launched, quits = [], []
+
+    def record(name, obs_dir, source="desktop", screen_luid=LOW):
+        """在 obs_dir 里用假的 OBS 录一局（只到开始录），返回 (rec, 日志, 这一局启动了几次 OBS)。"""
+        logs_dir = obs_engine.config_dir(obs_dir) / "logs"
+        start = len(launched)
+
+        def fake_launch(folder, pipe=None, game_window=None):
+            logs_dir.mkdir(parents=True, exist_ok=True)
+            conf = obs_engine.config_dir(folder)
+            user = (conf / "user.ini").read_text(encoding="utf-8")
+            ini = (conf / "basic" / "profiles" / "Evo" / "basic.ini").read_text(encoding="utf-8")
+            n = len(launched)
+            launched.append({"adapter_idx": "AdapterIdx" in user, "encoder": re.search(r"RecEncoder=(\S+)", ini).group(1),
+                             "started": False})
+            on_igpu = obs_engine.obs_preference(folder) == "1"
+            (logs_dir / f"2026-12-05 12-00-{n:02d}.txt").write_text(
+                adapter_log(IGPU, DGPU) if on_igpu else adapter_log(DGPU, IGPU), encoding="utf-8")
+            return SimpleNamespace(poll=lambda: None, pid=0)
+
+        def fake_ask(command, timeout=2.0):
+            me = launched[-1]
+            if command.startswith("size "):  # 窗口采集出画面了
+                return {"width": 1920, "height": 1080}
+            if command == "start":
+                me["started"] = True
+                return {"ok": True}
+            return {"ready": True, "active": True, "started_at": time.time()} if me["started"] else {"ready": True}
+
+        obs_engine.launch = fake_launch
+        obs_engine.screen_luid = screen_luid if callable(screen_luid) else lambda monitor: screen_luid
+        lines = []
+        rec = obs_engine.EmbeddedRecording("ffmpeg.exe", recorder.Options(source=source, audio=False), tmp / f"rec_{name}",
+                                           log=lines.append, rules=rules, obs_dir=obs_dir,
+                                           find_pid_name=lambda pid: "r5apex_dx12.exe")
+        rec._ask = fake_ask
+        rec.start()
+        return rec, lines, len(launched) - start
+
+    try:
+        obs_engine.probe = lambda *a, **k: found
+        obs_engine.adapters = lambda: ADAPTERS
+        obs_engine.gpu_luids = lambda: (LOW, HIGH)
+        obs_engine.monitor_of = lambda hwnd=None: 111
+        obs_engine.primary_monitor = lambda: ("MON", 1920, 1080)
+        obs_engine.quit_obs = lambda proc, wait=None: quits.append(len(launched))
+        obs_engine.calm_obs_windows = lambda *a, **k: {}
+        obs_dir = tmp / "obs_wrong_gpu"
+        rec, lines, n = record("switch", obs_dir)
+        first, second = launched[-2:] if n == 2 else (launched[-1], {})
+        text = "\n".join(lines)
+        out[f"OBS 跑在没接屏幕的 N 卡上（录整个屏幕）：没开始录就关掉，obs64.exe 设成「节能」，再启动一次（启动 {n} 次，"
+            f"第一次{'没' if not first['started'] else ''}开始录）；日志说了为什么、改了什么（{[l for l in lines if '显卡' in l][:1]}）"] = (
+            n == 2 and not first["started"] and second.get("started") and quits == [1]
+            and obs_engine.obs_preference(obs_dir) == "1" and "不是接着屏幕的那块" in text
+            and "obs64.exe 设成「节能」（原来是没设过" in text and "重新启动它" in text)
+        out[f"再启动的那次：不写 AdapterIdx（第一次写了：{first['adapter_idx']}），先用核显自己的编码器（{first['encoder']} → "
+            f"{second.get('encoder')}），开录日志里的显卡是核显（{rec.gpu}）"] = (
+            first["adapter_idx"] and not second.get("adapter_idx") and first["encoder"] == "obs_nvenc_h264_tex"
+            and second.get("encoder") == "h264_texture_amf" and rec.encoder == "h264_texture_amf" and rec.gpu == IGPU[0]
+            and any(f"显卡 {IGPU[0]}" in l for l in lines))
+
+        rec, lines, n = record("again", obs_dir)
+        out[f"下一局：照着图形设置，OBS 一启动就在核显上，只启动一次、不写 AdapterIdx、用 AMF，不再说换显卡（启动 {n} 次）"] = (
+            n == 1 and not launched[-1]["adapter_idx"] and launched[-1]["encoder"] == "h264_texture_amf"
+            and not any("不是接着屏幕" in l for l in lines))
+
+        rec, lines, n = record("external", obs_dir, screen_luid=HIGH)  # 屏幕其实接在 N 卡上（外接显示器）：要选「高性能」
+        out[f"图形设置选错了（屏幕接在 N 卡上）：改成「高性能」再启动一次（启动 {n} 次，现在 {obs_engine.obs_preference(obs_dir)}）"] = (
+            n == 2 and obs_engine.obs_preference(obs_dir) == "2" and any("设成「高性能」（原来是节能" in l for l in lines))
+
+        def boom(monitor):
+            raise ctypes.ArgumentError("某台电脑上想不到的错")
+
+        rec, lines, n = record("boom", tmp / "obs_boom", screen_luid=boom)
+        said = [l for l in lines if "检查内置 OBS 用的显卡时出错" in l]
+        out[f"兜底：检查显卡时出了想不到的错，当作对得上、照常录，日志说一句（启动 {n} 次，{said}）"] = (
+            n == 1 and launched[-1]["started"] and len(said) == 1 and "照常录" in said[0]
+            and obs_engine.obs_preference(tmp / "obs_boom") is None)
+        capture.set_preference(obs_engine.exe_path(tmp / "obs_boom"), "1")
+        obs_engine.gpu_luids = lambda: (_ for _ in ()).throw(ctypes.ArgumentError("又一个想不到的错"))
+        fallback = obs_engine.obs_gpu(tmp / "obs_boom", 111, ADAPTERS)
+        obs_engine.gpu_luids = lambda: (LOW, HIGH)
+        out[f"兜底：查图形设置选的哪块显卡出错时，照以前的做法找接屏幕的那块（{fallback}）"] = (
+            fallback == {"adapter": 0, "gpu": "amf", "prefer": None})
+
+        remove_gpu_key()
+        recorder.find_window = lambda pid: 999
+        recorder.window_capture_has_border = lambda: False
+        obs_engine.window_info = lambda hwnd: ("Apex Legends", "Respawn001", 1920, 1080)
+        rec, lines, n = record("window", tmp / "obs_window", source="window")
+        out[f"只抓游戏窗口（Windows 11）不查显卡：窗口采集跨显卡也抓得到，OBS 在 N 卡上也照常录（启动 {n} 次，{rec.capture_mode}）"] = (
+            n == 1 and rec.capture_mode == "window" and launched[-1]["started"] and obs_engine.obs_preference(tmp / "obs_window") is None
+            and not any("不是接着屏幕" in l for l in lines))
+
+        remove_gpu_key()
+        capture.set_preference(obs_engine.exe_path(tmp / "obs_set"), "2")
+        got = obs_engine.obs_gpu(tmp / "obs_set", 111, ADAPTERS)
+        plain = obs_engine.obs_gpu(tmp / "obs_plain", 111, ADAPTERS)
+        out[f"OBS 用哪块显卡：图形设置选过「高性能」→ 不写 AdapterIdx、用 N 卡的编码器（{got}）；没选过照旧找接屏幕的那块（{plain}）"] = (
+            got == {"adapter": None, "gpu": "nvenc", "prefer": "nvenc"}
+            and plain == {"adapter": 0, "gpu": "amf", "prefer": None})
+    finally:
+        for name, value in real.items():
+            setattr(obs_engine, name, value)
+        recorder.find_window, recorder.window_capture_has_border = real_rec
+        remove_gpu_key()
+        capture.GPU_PREFS_KEY = real_key
+    return out
+
+
 def match_checks(tmp):
     out = {}
     warmed, recovered = [], []
@@ -770,6 +964,7 @@ def main():
         checks = unit_checks(tmp)
         checks.update(pipe_checks())
         checks.update(probe_checks(tmp))
+        checks.update(adapter_checks(tmp))
         checks.update(match_checks(tmp))
         checks.update(lock_checks(tmp))
         checks.update(calm_checks())

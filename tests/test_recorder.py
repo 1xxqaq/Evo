@@ -1185,6 +1185,46 @@ time.sleep(60)
 """
 
 
+def black_checks(ffmpeg, tmp):
+    """录完看是不是整段全黑（recorder.black_video，2026-12-05 方案 D）：合成全黑、深灰、测试图案三段（显卡编码，每 2 秒一个关键帧），
+    再加 AV1 的全黑（编得了时）。"""
+    out = {}
+    folder = tmp / "black"
+    folder.mkdir(parents=True, exist_ok=True)
+
+    def make(name, picture, codec="h264"):
+        video = folder / f"{name}.mp4"
+        for encoder in TEST_ENCODERS[codec]:
+            code, _ = recorder.run_ffmpeg(ffmpeg, ["-y", "-loglevel", "error", "-f", "lavfi", "-i", f"{picture}s=1280x720:r=60:d=12",
+                                                   "-c:v", encoder, "-b:v", "6M", "-g", "120", "-pix_fmt", "yuv420p", str(video)],
+                                          timeout=120)
+            if code == 0 and video.exists():
+                return video
+        return None
+
+    videos = {name: make(name, picture) for name, picture in
+              (("black", "color=c=black:"), ("dark", "color=c=0x202020:"), ("pattern", "testsrc2="))}
+    if None in videos.values():
+        print("  （这台电脑上没有能用的显卡硬件编码器：跳过看黑屏的那些）")
+        return out
+    t = time.monotonic()
+    got = {name: recorder.black_video(ffmpeg, video, 12.0) for name, video in videos.items()}
+    took = time.monotonic() - t
+    out[f"整段全黑：抽 {recorder.BLACK_SAMPLES} 帧都是黑的才算；深灰、测试图案读一帧就知道不是（{got}，一共 {took:.1f} 秒）"] = (
+        got["black"] == {"black": True, "frames": recorder.BLACK_SAMPLES} and got["dark"] == {"black": False, "frames": 1}
+        and got["pattern"] == {"black": False, "frames": 1} and took < 20)
+    luma = recorder.frame_luma(ffmpeg, videos["black"], 6.0)
+    out[f"一帧的亮度（showinfo 算的，平均和标准差）：全黑是 {luma}"] = luma is not None and luma[0] < 20 and luma[1] < 1
+    out["读不出来不下结论：文件不在、没有 ffmpeg、时长是 0 都返回 None"] = (
+        recorder.black_video(ffmpeg, folder / "没有这个.mp4", 12.0) is None
+        and recorder.black_video(None, videos["black"], 12.0) is None and recorder.black_video(ffmpeg, videos["black"], 0) is None)
+    av1 = make("black_av1", "color=c=black:", "av1")
+    if av1 is not None:
+        out["AV1 的全黑录像也看得出来"] = recorder.black_video(ffmpeg, av1, 12.0) == {
+            "black": True, "frames": recorder.BLACK_SAMPLES}
+    return out
+
+
 def job_checks(ffmpeg):
     child = subprocess.Popen([sys.executable, "-c", JOB_CHILD, str(Path(recorder.__file__).parent), ffmpeg],
                              stdout=subprocess.PIPE, text=True)
@@ -1362,6 +1402,7 @@ def main():
             print("  （电脑上没有 ffmpeg：跳过真的录的那些）")
             return report(checks)
         checks.update(job_checks(ffmpeg))
+        checks.update(black_checks(ffmpeg, tmp))
         checks.update(window_checks())
         video = make_test_video(ffmpeg, tmp / "hl")
         if video is None:

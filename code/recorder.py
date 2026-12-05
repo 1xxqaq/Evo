@@ -298,6 +298,46 @@ def make_thumbnail(ffmpeg, video, at, out=None, width=480):
     return None
 
 
+# 录完看录像是不是整段全黑（2026-12-05 用户定的方案 D：反馈版 #117、#137、#162 都是"录像黑屏、声音正常"，
+# 玩家打完才发现）：均匀抽几帧，每帧都几乎是纯黑才算。黑画面录出来亮度是 16（有限范围）或 0，一点起伏都没有；
+# 游戏里再暗的画面也有界面、准星，标准差不会这么小
+BLACK_SAMPLES = 8
+BLACK_MEAN = 24  # 一帧的平均亮度（0–255）不到这个
+BLACK_STDEV = 3.0  # 而且亮度的标准差不到这个，算黑的
+
+
+def frame_luma(ffmpeg, video, at):
+    """录像 at 秒附近那个关键帧的亮度 (平均, 标准差)（0–255，ffmpeg 的 showinfo 算的：Evo 带的精简 ffmpeg 里有它，
+    没有输出原始画面的格式）；读不出返回 None。只解关键帧（-skip_frame nokey、不精确跳转），一帧零点几秒。"""
+    code, err = run_ffmpeg(ffmpeg, ["-loglevel", "info", "-skip_frame", "nokey", "-noaccurate_seek",
+                                    "-ss", f"{max(0.0, at):.2f}", "-i", str(video), "-map", "0:v:0", "-frames:v", "1",
+                                    "-vf", "scale=320:-2,showinfo", "-f", "null", "-"], timeout=60)
+    m = re.search(r"mean:\[(\d+(?:\.\d+)?)[^\]]*\]\s*stdev:\[(\d+(?:\.\d+)?)", err or "")
+    return (float(m.group(1)), float(m.group(2))) if code == 0 and m else None
+
+
+def is_black(luma):
+    mean, stdev = luma
+    return mean < BLACK_MEAN and stdev < BLACK_STDEV
+
+
+def black_video(ffmpeg, video, duration, samples=BLACK_SAMPLES):
+    """录像是不是整段全黑：在中间 90% 里均匀抽 samples 帧，碰到一帧不黑马上说不是（正常的录像只读一帧）；
+    读出来的不少于一半、每帧都黑才算黑。返回 {"black": True / False, "frames": 读出来几帧}；
+    没有 ffmpeg、读不出来（Evo 带的 ffmpeg 解不了 HEVC：玩家自己的 OBS 录 HEVC 时）返回 None。"""
+    if not ffmpeg or not duration or duration <= 0:
+        return None
+    read = 0
+    for i in range(samples):
+        luma = frame_luma(ffmpeg, video, duration * (0.05 + 0.9 * (i + 0.5) / samples))
+        if luma is None:
+            continue
+        read += 1
+        if not is_black(luma):
+            return {"black": False, "frames": read}
+    return {"black": True, "frames": read} if read * 2 >= samples else None
+
+
 def thumbnail_time(events, duration):
     """缩略图截哪一刻：最后一个事件的前 1 秒（冠军、成盒那一下），没有事件取 40% 处。"""
     if events:

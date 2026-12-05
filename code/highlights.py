@@ -426,6 +426,7 @@ def save(ffmpeg, video, picked, log=print):
             "outages": [[round(max(a, start) - start, 2), round(min(b, end) - start, 2)]
                         for a, b in meta.get("outages") or [] if b > start and a < end],
             **{k: meta.get(k) for k in ("options", "encoder", "b_frames", "size", "bitrate", "audio")},
+            **({"black": True} if meta.get("black") else {}),  # 整局录出来是黑的（录像页标出来）
         }
         recorder.write_sidecar(out, clip_meta)
         part.replace(out)  # 先写好 .json 再改名：面板看到这个 MP4 时它已经是一段高光
@@ -562,6 +563,7 @@ def save_edit(ffmpeg, video, pieces, log=print):
         "started": meta.get("started"), "ended": meta.get("ended"), "match": meta.get("match") or {},
         "first_frame": meta.get("first_frame"), "events": mapped, "outages": gaps,
         **{k: meta.get(k) for k in ("options", "encoder", "b_frames", "size", "bitrate", "audio")},
+        **({"black": True} if meta.get("black") else {}),
     }
     recorder.write_sidecar(out, clip_meta)
     part.replace(out)  # 先写好 .json 再改名：面板看到这个 MP4 时它已经是一个剪辑

@@ -161,8 +161,19 @@ def collect_info():
         "对局中 Evo 的占用": _safe(evo_usage.recent),
     }
     if FROZEN:
-        info["Evo"]["Windows 图形设置"] = _safe(lambda: tester_info.gpu_preferences([(Path(sys.executable), "")]))
+        info["Evo"]["Windows 图形设置"] = _safe(lambda: tester_info.gpu_preferences(_graphics_exes()))
     return json.loads(mask_user(json.dumps(info, ensure_ascii=False, default=str)))
+
+
+def _graphics_exes():
+    """看 Windows 图形设置的程序：Evo.exe，还有 Evo 带的 obs64.exe（录整个屏幕时它跑错了显卡会给它选，反馈版 #117）。"""
+    import obs_engine
+
+    exes = [(Path(sys.executable), "")]
+    obs_dir = obs_engine.find_dir()
+    if obs_dir is not None:
+        exes.append((obs_engine.exe_path(obs_dir), ""))
+    return exes
 
 
 def render_info(info, files, obs_files=()):

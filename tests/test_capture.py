@@ -97,6 +97,11 @@ def rules_checks():
     capture.set_power_saving(EXE)
     out[f"图形设置：写进注册表，别的设置还在（{read_value()}）"] = (
         capture.gpu_preference(EXE) == "1" and read_value() == "AppStatus=4096;GpuPreference=1;")
+    capture.set_preference(EXE, "2")  # 内置 OBS 跑错显卡、屏幕接在独显上时选「高性能」（obs_engine.adapter_check）
+    out[f"图形设置：也能选「高性能」，别的设置照旧（{read_value()}）"] = (
+        capture.gpu_preference(EXE) == "2" and read_value() == "AppStatus=4096;GpuPreference=2;"
+        and capture.with_preference("GpuPreference=1;SwapEffectUpgradeEnable=1;", "2")
+        == "GpuPreference=2;SwapEffectUpgradeEnable=1;")
     remove_test_key()
     return out
 

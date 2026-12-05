@@ -676,6 +676,13 @@ class ObsRecording:
             meta["events"] = [e for e in meta["events"] if e["t"] <= meta["duration"]]
             meta["hud_changes"] = [t for t in meta["hud_changes"] if t <= meta["duration"]]
             meta["obs"]["stopped_early"] = True
+        try:  # 整段全黑（抓不到画面）：录像页标出来、日志说原因
+            black = recorder.black_video(self.ffmpeg, out, meta["duration"])
+        except Exception as e:  # 兜底：看不出来就不标，录像照常存
+            black = None
+            self.log(f"录像：看录像是不是全黑时出错（{type(e).__name__}: {e}），不影响录像")
+        if black and black["black"]:
+            meta["black"] = True
         recorder.make_thumbnail(self.ffmpeg, out, recorder.thumbnail_time(meta["events"], meta["duration"]))
         recorder.write_sidecar(out, meta)
         try:
@@ -684,7 +691,14 @@ class ObsRecording:
             self.log(f"录像：OBS 那边的原文件删不掉（{e.strerror or e}），还在 {source}")
         early = f"，OBS 中途被停了，只有前 {meta['duration']:.0f} 秒" if self.lost else ""
         self.log(f"录像：存好了 {out}（{self.LABEL} 录的，原样转成 MP4，{size_mb:.0f} MB，{len(meta['events'])} 个事件{early}）")
+        if meta.get("black"):
+            self.log(f"录像：这一局录出来整段是黑的（抽了 {black['frames']} 帧都是黑的，声音不受影响）。{self.black_hint()}")
         return out
+
+    def black_hint(self):
+        """录出来全黑时日志里接着说的（玩家自己的 OBS：多半是 OBS 里的源没画面）。"""
+        return ("请在 OBS 里看看预览有没有画面；笔记本上录整个屏幕（显示器采集）黑屏，多半是 OBS 跑在了没接屏幕的显卡上："
+                "在 Windows 设置 → 系统 → 屏幕 → 显示卡 里把 OBS 设成「节能」再试")
 
     def abort(self):
         """不要这一段了（靶场，见 match_recording）：让 OBS 停下，删掉它录的文件（Evo 让它录的，和收进 Evo 以后删原文件一样）。"""

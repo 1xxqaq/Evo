@@ -1177,6 +1177,33 @@ def checks(extra=None):
     for extra in (close, close.with_suffix(".json"), close.with_suffix(".jpg")):
         extra.unlink(missing_ok=True)
 
+    # 录完抽帧看出整段全黑（.json 里 black，2026-12-05 方案 D）：列表标"黑屏"，播放页标题旁标、播放器上面说为什么、怎么办
+    dark = {}
+    for who, embedded in (("内置", True), ("自己的", False)):
+        video = make_recording(base, NOW - timedelta(minutes=55 + embedded), f"黑屏{who}", 300)
+        meta = json.loads(video.with_suffix(".json").read_text(encoding="utf-8"))
+        meta.update({"black": True, "obs": {"embedded": embedded}})
+        video.with_suffix(".json").write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")
+        dark[who] = video
+    listed = client.get("/recordings").get_data(as_text=True)
+    black_cards = [c for c in re.findall(r'<article class="rec-card".*?</article>', listed, re.S) if "黑屏" in c]
+    page = {who: client.get("/recordings/watch", query_string={"v": f"{v.parent.name}/{v.stem}"}).get_data(as_text=True)
+            for who, v in dark.items()}
+    note = {who: text("".join(re.findall(r'<div class="banner-warn rec-black-note".*?</div>', raw, re.S)))
+            for who, raw in page.items()}
+    plain = client.get("/recordings/watch", query_string={"v": rid}).get_data(as_text=True)
+    out[f"黑屏的录像：列表卡片缩略图上标'黑屏'（{len(black_cards)} 张），读屏也念'画面是黑的'；有画面的不标"] = (
+        len(black_cards) == 2 and all('<span class="rec-tag">黑屏</span>' in c and "，画面是黑的" in c for c in black_cards)
+        and "rec-black-note" not in plain and ">黑屏<" not in plain)
+    out[f"黑屏的播放页：标题旁标'黑屏'，播放器上面一条说明（播放器用 aria-describedby 指着它）。内置 OBS 录的说 Evo 会自动换显卡、"
+        f"还黑请去反馈页发日志（{note['内置']}）；玩家自己的 OBS 录的教他看预览、把 OBS 设成节能（{note['自己的']}）"] = (
+        all('<span class="rec-tag inline">黑屏</span>' in raw and 'aria-describedby="rec-black-note"' in raw for raw in page.values())
+        and "画面是黑的" in note["内置"] and "自动换" in note["内置"] and 'href="/feedback">反馈页</a>' in page["内置"]
+        and "预览" in note["自己的"] and "节能" in note["自己的"] and "反馈页" not in note["自己的"])
+    for video in dark.values():
+        for extra in (video, video.with_suffix(".json"), video.with_suffix(".jpg")):
+            extra.unlink(missing_ok=True)
+
     r = client.get("/recordings/video", query_string={"v": rid}, headers={"Range": "bytes=0-9"})
     out[f"录像文件支持拖动：Range 请求回 206 和那一段（{r.status_code}，{len(r.data)} 字节）"] = (
         r.status_code == 206 and r.data == bytes(range(10)) and r.headers.get("Content-Type", "").startswith("video/mp4"))

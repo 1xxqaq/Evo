@@ -2009,6 +2009,12 @@ button.watch-mate:focus-visible { outline: 2px solid var(--p3-bg); outline-offse
 .rec-tag { position: absolute; left: 8px; top: 8px; padding: 2px 8px; border-radius: 999px; font-size: 12px;
   background: var(--warn-pill-bg); border: 1px solid var(--warn-pill-border); color: var(--warn-text); }
 .rec-tag.inline { position: static; vertical-align: middle; font-weight: 400; }
+/* 播放页：录出来整段全黑时播放器上面的说明（只是说明、点不了：不要 .banner-warn 悬停时的描边） */
+.rec-black-note { align-items: flex-start; margin-bottom: 12px; }
+.rec-black-note:hover { border-color: var(--warn-border); }
+.rec-black-note svg { flex: none; margin-top: 2px; }
+.rec-black-note p { margin: 0; line-height: 1.6; }
+.rec-black-note .banner-link { padding: 0 2px; }
 .rec-body { padding: 12px 14px 14px; display: flex; flex-direction: column; gap: 6px; }
 .rec-title { margin: 0; font-size: 15px; font-weight: 600; }
 .rec-title a { color: var(--text); text-decoration: none; }
