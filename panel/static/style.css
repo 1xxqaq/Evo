@@ -2304,12 +2304,6 @@ button.watch-mate:focus-visible { outline: 2px solid var(--p3-bg); outline-offse
 .rec-hl-chevron { flex: none; color: var(--muted); transition: transform 0.18s ease; }
 .rec-hl-more[open] .rec-hl-chevron { transform: rotate(180deg); }
 .rec-hl-foot { padding-bottom: 4px; }
-.rec-apps-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
-.rec-apps-head .btn { flex: none; }
-.rec-app-chip:has(input:checked) { border-color: var(--p3-bg); background: color-mix(in srgb, var(--p3-bg) 12%, var(--card)); }
-.rec-apps-add { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 10px; }
-.rec-apps-add input { flex: 1 1 200px; max-width: 280px; padding: 6px 10px; border: 1px solid var(--border); border-radius: 6px;
-  background: var(--card); color: var(--text); font: inherit; font-size: 13px; }
 .rec-keep-kills { display: inline-flex; align-items: center; gap: 6px; min-height: 36px; padding: 4px 10px; border: 1px solid var(--border);
   border-radius: 999px; font-size: 13px; color: var(--muted); background: var(--inset); }
 .rec-keep-kills input { width: 54px; padding: 3px 6px; border: 1px solid var(--border); border-radius: 6px; background: var(--card);

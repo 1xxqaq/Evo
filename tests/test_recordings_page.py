@@ -407,10 +407,9 @@ def main():
         for key in ("recording_enabled", panel_recordings.CHECK_KEY, "recording_size", "recording_fps",
                     "recording_quality", "recording_kbps", "recording_codec", "recording_limit_gb", "recording_audio_source", "recording_mic",
                     "recording_mic_volume", "recording_mode", "recording_highlights", "recording_keep_rules",
-                    "recording_audio_device", "recording_audio_apps"):
+                    "recording_audio_device"):
             app_settings.set_value(key, None)
         panel_recordings.PLAYBACK_DEVICES = None
-        panel_recordings.AUDIO_APPS = None
 
 
 def section(raw):
@@ -841,28 +840,6 @@ def settings_checks(client, token, base):
         _, said = note(client, "/settings/recording/quality", {**good, "audio_source": "system", "audio_device": ""}, token)
         out[f"改回 Windows 默认：设置里不再记设备（{said}）"] = (
             said.startswith("status:保存了") and app_settings.get("recording_audio_device") is None)
-
-        # 多音轨按应用分轨（2026-12-04）：切到 apps 露出应用列表、保存勾选应用、未运行已选应用保留、刷新接口与非法进程名拦截
-        panel_recordings.AUDIO_APPS = lambda: [{"exe": "oopz.exe", "name": "Oopz"}, {"exe": "cloudmusic.exe", "name": "网易云音乐"}]
-        box, said = note(client, "/settings/recording/quality",
-                         {**good, "audio_source": "apps", "audio_apps_present": "1",
-                          "audio_apps": ["oopz.exe", "discord.exe"]}, token)
-        refreshed = client.get("/settings/recording/audio-apps").get_json() or {}
-        bad_app = note(client, "/settings/recording/quality",
-                       {**good, "audio_source": "apps", "audio_apps_present": "1", "audio_apps": ["../evil.exe"]}, token)[1]
-        too_many = note(client, "/settings/recording/quality",
-                        {**good, "audio_source": "apps", "audio_apps_present": "1",
-                         "audio_apps": ["a.exe", "b.exe", "c.exe", "d.exe", "e.exe"]}, token)[1]
-        out[f"多音轨按应用分轨：保存自选应用，未运行的已选应用保留显示，刷新接口返回最新列表，非法/超限进程名不存（{said}）"] = (
-            said.startswith("status:保存了") and app_settings.get("recording_audio_source") == "apps"
-            and app_settings.get(recorder.AUDIO_APPS_KEY) == [{"exe": "oopz.exe", "name": "Oopz"},
-                                                              {"exe": "discord.exe", "name": "Discord"}]
-            and re.search(r'id="rec-apps-row"[^>]*hidden', box) is None
-            and 'value="oopz.exe" checked' in box and 'Discord（未运行）' in box
-            and refreshed.get("ok") is True and len(refreshed.get("apps") or []) == 3
-            and bad_app.startswith("alert:没保存") and too_many.startswith("alert:没保存"))
-        panel_recordings.AUDIO_APPS = None
-        note(client, "/settings/recording/quality", {**good, "audio_source": "system"}, token)
         _, said = note(client, "/settings/recording/quality", {**good, "audio_source": "everything"}, token)
         out["声音乱填的不保存"] = said.startswith("alert:没保存") and app_settings.get("recording_audio_source") == "system"
         box, said = note(client, "/settings/recording/mic", {"on": "1"}, token)

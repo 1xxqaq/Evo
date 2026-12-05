@@ -86,20 +86,6 @@ NO_NETWORK_PROXY = "http://127.0.0.1:9"
 PROXY_VARS = ("http_proxy", "https_proxy", "all_proxy", "no_proxy")
 NORMAL_PRIORITY_CLASS, CREATE_NEW_PROCESS_GROUP = 0x20, 0x200
 TRACK_NAMES = recorder.TRACK_TITLES  # 每条音轨的名字（和 Evo 自己录的一样）
-MAX_TRACKS = 6  # OBS 输出模式最多 6 条音轨（RecTracks 6 位掩码，Track1–Track6）
-# 多音轨按应用分轨时，常见语音/音乐/浏览器程序的友好显示名
-APP_NAMES = {
-    "discord.exe": "Discord", "kook.exe": "KOOK", "oopz.exe": "Oopz", "yy.exe": "YY",
-    "heyboxvoice.exe": "黑盒语音", "heybox.exe": "小黑盒", "ts3client_win64.exe": "TeamSpeak",
-    "ts5client.exe": "TeamSpeak", "cloudmusic.exe": "网易云音乐", "qqmusic.exe": "QQ 音乐",
-    "spotify.exe": "Spotify", "kugou.exe": "酷狗音乐", "chrome.exe": "Chrome",
-    "msedge.exe": "Edge", "firefox.exe": "Firefox", "wechat.exe": "微信", "weixin.exe": "微信",
-    "qq.exe": "QQ", "bilibili.exe": "哔哩哔哩", "steam.exe": "Steam",
-}
-IGNORED_AUDIO_APPS = {
-    "r5apex.exe", "r5apex_dx12.exe", "obs64.exe", "evo.exe", "audiodg.exe",
-    "svchost.exe", "system", "explorer.exe", "shellexperiencehost.exe",
-}
 
 _user32 = ctypes.windll.user32
 
@@ -564,99 +550,6 @@ def _device_name(ole32, device):
         _release(store)
 
 
-def friendly_app_name(exe):
-    """进程名 → 友好的音轨/选项显示名（如 oopz.exe → Oopz）。"""
-    low = (exe or "").strip().lower()
-    if low in APP_NAMES:
-        return APP_NAMES[low]
-    return Path(exe).stem if exe else ""
-
-
-def audio_apps():
-    """当前正在音频会话里注册过（放过声音）的应用程序 [{"exe": 小写进程名, "name": 显示名}]。
-    只读遍历所有活跃播放设备的 IAudioSessionManager2，用 game_detect.processes() 对应进程名（不打开游戏进程，原则 1）。
-    排除 Apex、OBS、Evo 和系统进程，按名字去重排序。出错返回 []。"""
-    import game_detect
-    procs = dict(game_detect.processes())
-    ole32 = ctypes.WinDLL("ole32")
-    hr = ole32.CoInitializeEx(None, 2)
-    seen, enum = {}, ctypes.c_void_p()
-    iid_mgr2 = _guid("77AA99A0-1BD6-484F-8BC7-2C654C9A9B6F")  # IAudioSessionManager2
-    iid_ctrl2 = _guid("BFB7FF88-7239-4FC9-8FA2-07C950BE9C6D")  # IAudioSessionControl2
-    try:
-        if ole32.CoCreateInstance(ctypes.byref(_guid("BCDE0395-E52F-467C-8E3D-C4579291692E")), None, 1,
-                                  ctypes.byref(_guid("A95664D2-9614-4F35-A746-DE8DB63617E6")), ctypes.byref(enum)) != 0:
-            return []
-        found = ctypes.c_void_p()
-        _com(enum, 3, 0, 1, ctypes.byref(found), argtypes=(ctypes.c_int, wt.DWORD, ctypes.POINTER(ctypes.c_void_p)))
-        try:
-            count = wt.UINT()
-            _com(found, 3, ctypes.byref(count), argtypes=(ctypes.POINTER(wt.UINT),))
-            for i in range(count.value):
-                device = ctypes.c_void_p()
-                _com(found, 4, i, ctypes.byref(device), argtypes=(wt.UINT, ctypes.POINTER(ctypes.c_void_p)))
-                mgr = ctypes.c_void_p()
-                try:
-                    _com(device, 3, ctypes.byref(iid_mgr2), 23, None, ctypes.byref(mgr),
-                         argtypes=(ctypes.c_void_p, wt.DWORD, ctypes.c_void_p, ctypes.POINTER(ctypes.c_void_p)))
-                    senum = ctypes.c_void_p()
-                    _com(mgr, 5, ctypes.byref(senum), argtypes=(ctypes.POINTER(ctypes.c_void_p),))
-                    try:
-                        scnt = wt.INT()
-                        _com(senum, 3, ctypes.byref(scnt), argtypes=(ctypes.POINTER(wt.INT),))
-                        for j in range(scnt.value):
-                            ctrl = ctypes.c_void_p()
-                            _com(senum, 4, j, ctypes.byref(ctrl), argtypes=(wt.INT, ctypes.POINTER(ctypes.c_void_p)))
-                            ctrl2 = ctypes.c_void_p()
-                            try:
-                                _com(ctrl, 0, ctypes.byref(iid_ctrl2), ctypes.byref(ctrl2),
-                                     argtypes=(ctypes.c_void_p, ctypes.POINTER(ctypes.c_void_p)))
-                                pid = wt.DWORD()
-                                _com(ctrl2, 14, ctypes.byref(pid), argtypes=(ctypes.POINTER(wt.DWORD),))
-                                exe = procs.get(pid.value)
-                                if exe and exe not in IGNORED_AUDIO_APPS and exe not in seen:
-                                    seen[exe] = friendly_app_name(exe)
-                            except OSError:
-                                pass
-                            finally:
-                                _release(ctrl2)
-                                _release(ctrl)
-                    finally:
-                        _release(senum)
-                except OSError:
-                    pass
-                finally:
-                    _release(mgr)
-                    _release(device)
-        finally:
-            _release(found)
-    except OSError:
-        pass
-    finally:
-        _release(enum)
-        if hr in (0, 1):
-            ole32.CoUninitialize()
-    return [{"exe": exe, "name": name} for exe, name in sorted(seen.items(), key=lambda kv: (kv[1].lower(), kv[0]))]
-
-
-def window_spec_for_exe(exe, processes=None):
-    """给 OBS 的 wasapi_process_output_capture 找某个应用进程对应的窗口写法（"标题:类名:程序名"）。
-    找不到窗口（最小化到托盘或还没开）时退回到 "::程序名"，配合 priority=2（按程序名匹配）。"""
-    low = (exe or "").strip().lower()
-    if not low:
-        return ""
-    if processes is None:
-        import game_detect
-        processes = game_detect.processes()
-    for pid, name in processes:
-        if name == low:
-            hwnd = recorder.find_window(pid)
-            if hwnd:
-                title, cls, _, _ = window_info(hwnd)
-                return window_spec(title, cls, low)
-    return window_spec("", "", low)
-
-
 def monitor_of(hwnd=None):
     """窗口在哪块显示器上（HMONITOR）；hwnd 是 None 时是主显示器。"""
     if hwnd:
@@ -745,9 +638,6 @@ RecUseRescale=false
 Track1Bitrate=160
 Track2Bitrate=160
 Track3Bitrate=160
-Track4Bitrate=160
-Track5Bitrate=160
-Track6Bitrate=160
 {names}""", encoding="utf-8")
     (profile / "recordEncoder.json").write_text(json.dumps(plan["encoder_settings"]), encoding="utf-8")
     sources, items = [], []
@@ -800,7 +690,6 @@ def make_plan(rules, options, encoder, capture, rec_dir):
     else:
         sources = [display]
     sound = None
-    extra_apps = []
     if options.audio and rules.get("audio", True):
         if options.audio_source == "system":
             sound = ("system", {"kind": "wasapi_output_capture", "name": GAME_AUDIO,  # 设置里选的播放设备（没选是默认）
@@ -808,27 +697,16 @@ def make_plan(rules, options, encoder, capture, rec_dir):
         elif capture.get("spec"):
             sound = ("game", {"kind": "wasapi_process_output_capture", "name": GAME_AUDIO,
                               "settings": {"window": capture["spec"], "priority": 2}})
-        if options.audio_source == "apps":
-            specs = capture.get("app_specs") or {}
-            for exe, label in options.audio_apps:
-                spec = specs.get(exe) or window_spec("", "", exe)
-                extra_apps.append((label or friendly_app_name(exe),
-                                   {"kind": "wasapi_process_output_capture", "name": f"应用声音：{label or exe}",
-                                    "settings": {"window": spec, "priority": 2}}))
-    mic = ("mic", {"kind": "wasapi_input_capture", "name": MIC, "settings": {"device_id": "default"},
-                   "volume": options.mic_volume / 100}) if options.audio and options.mic else None
-    # OBS 最多 MAX_TRACKS(6) 轨：多于 1 路声音时，第 1 轨为全部混音，其余每路各自独立一轨；优先保留游戏和麦克风
-    reserved = (1 if sound else 0) + (1 if mic else 0)
-    app_slots = max(0, (MAX_TRACKS - 1) - reserved) if (reserved + len(extra_apps)) > 1 else MAX_TRACKS
-    individual = ([sound] if sound else []) + extra_apps[:app_slots] + ([mic] if mic else [])
-    tracks = []
-    if len(individual) >= 2:
-        tracks = ["mix", *[label for label, _ in individual]]
-        for i, (_, src) in enumerate(individual):
-            sources.append({**src, "mixers": 1 | (1 << (i + 1))})
-    elif len(individual) == 1:
-        tracks = [individual[0][0]]
-        sources.append({**individual[0][1], "mixers": 1})
+    mic = {"kind": "wasapi_input_capture", "name": MIC, "settings": {"device_id": "default"},
+           "volume": options.mic_volume / 100} if options.audio and options.mic else None
+    tracks, names = [], {}
+    if sound and mic:  # 第 1 条混好的，后面原声各一条（和 Evo 自己录一样）
+        tracks = ["mix", sound[0], "mic"]
+        sources += [{**sound[1], "mixers": 1 | 2}, {**mic, "mixers": 1 | 4}]
+    elif sound or mic:
+        one = sound or ("mic", mic)
+        tracks = [one[0]]
+        sources.append({**one[1], "mixers": 1})
     names = {i: TRACK_NAMES.get(t, t) for i, t in enumerate(tracks, 1)}
     return {"canvas": canvas, "output": canvas, "fps": options.fps, "encoder": encoder, "adapter": capture.get("adapter"),
             "encoder_settings": encoder_settings(rules, encoder, bps / 1000), "rec_dir": rec_dir,
@@ -1058,8 +936,6 @@ class EmbeddedRecording(obs_control.ObsRecording):
             self.log(f"录像：这台电脑编不了 {opts.codec}，改用 {codec}")
             opts.codec = codec
         self._check_device(opts)
-        if opts.audio and opts.audio_source == "apps" and opts.audio_apps:
-            capture = {**capture, "app_specs": {exe: window_spec_for_exe(exe) for exe, _ in opts.audio_apps}}
         self.rec_dir.mkdir(parents=True, exist_ok=True)
         self.plan = make_plan(self.rules, opts, encoder, capture, self.rec_dir)
         self.encoder, self.capture_mode = encoder, capture["mode"]
@@ -1190,8 +1066,7 @@ class EmbeddedRecording(obs_control.ObsRecording):
         where = "只抓游戏窗口" if self.capture_mode == "window" else "整个主显示器"
         bf = self.plan["encoder_settings"].get("bf")
         device = f"（{self.options.audio_device_name or self.options.audio_device}）" if self.options.audio_device else ""
-        parts = [TRACK_NAMES.get(t, t) + (device if t == "system" else "") for t in self.plan["audio_tracks"] if t != "mix"]
-        sounds = ("、".join(parts[:-1]) + "和" + parts[-1]) if len(parts) > 1 else (parts[0] if parts else "")
+        sounds = "和".join(TRACK_NAMES.get(t, t) + (device if t == "system" else "") for t in self.plan["audio_tracks"] if t != "mix")
         gpu = f"显卡 {self.gpu}，" if self.gpu else ""
         return (f"录像：开始（内置 OBS {self.version}，{where}，{self.size[0]}×{self.size[1]} {fps:g} 帧，{self.encoder}，{gpu}"
                 f"{self.plan['bitrate'] / 1e6:.0f} Mbps，{f'B 帧 {bf}' if bf else '不开 B 帧'}{'，录' + sounds if sounds else ''}）")

@@ -71,15 +71,9 @@ def pure_checks(tmp):
     kept = recorder.options_from({"recording_quality": "small", "recording_size": "720p", "recording_fps": "30"}, rules)
     high_fps = recorder.options_from({"recording_fps": "120"}, rules)
     sound = recorder.options_from({"recording_audio_source": "system", "recording_mic": True}, rules)
-    apps = recorder.options_from({"recording_audio_source": "apps",
-                                  "recording_audio_apps": [{"exe": "Discord.exe", "name": "Discord"},
-                                                           {"exe": "../bad.exe", "name": "坏"},
-                                                           {"exe": "r5apex_dx12.exe", "name": "Apex"},
-                                                           {"exe": "oopz.exe", "name": "Oopz"}]}, rules)
     bad_sound = recorder.options_from({"recording_audio_source": "everything", "recording_mic": "yes"}, rules)
-    out["声音设置：默认只录 Apex、不录麦克风；选了电脑上所有的声音、多音轨应用分轨、麦克风照用；乱填的过滤掉"] = (
+    out["声音设置：默认只录 Apex、不录麦克风；选了电脑上所有的声音、麦克风照用；乱填的用默认"] = (
         (default.audio_source, default.mic) == ("game", False) and (sound.audio_source, sound.mic) == ("system", True)
-        and apps.audio_source == "apps" and apps.audio_apps == (("discord.exe", "Discord"), ("oopz.exe", "Oopz"))
         and (bad_sound.audio_source, bad_sound.mic) == ("game", False))
     out["画质设置：默认 1080p 60 帧标准；以前的、乱填的那一档用默认；设过的照用（支持 120 帧，帧数存成字符串也认）"] = (
         (default.size, default.fps, default.quality, default.codec) == ("1080p", 60, "standard", "h264")
