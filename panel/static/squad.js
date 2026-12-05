@@ -84,8 +84,12 @@
   function carText(car, now) {
     if (!car) return "你的车";
     var when = car.start === null || car.start === undefined ? "现在就打的" : whenText(car.start, now) + " 的";
-    return when + modeLabel(car.mode) + "车（" + (CFG.servers[car.server] || car.server) + "）";
+    return when + modeLabel(car.mode) + "车（" + serversText(car) + "）";
   }
+  function serversText(car) {  // 车选的服务器（可以多选，2026-12-05）："港服、新加坡服"
+    return (car.servers || []).map(function (k) { return CFG.servers[k] || k; }).join("、");
+  }
+  function onServer(car, key) { return !key || (car.servers || []).indexOf(key) >= 0; }
   function rankText(rank) {
     if (!rank || typeof rank.tier !== "number") return null;
     return CFG.tiers[rank.tier] + (rank.division ? " " + rank.division : "");
@@ -231,7 +235,7 @@
     var when = el("span", "sq-when" + (car.start === null ? " now" : ""), whenText(car.start, now));
     head.appendChild(when);
     var meta = el("span", "sq-meta");
-    meta.appendChild(el("span", "", CFG.servers[car.server] || car.server));
+    meta.appendChild(el("span", "", serversText(car)));
     meta.appendChild(el("span", "", car.join === "apply" ? "申请制" : "自由加入"));
     if (car.mode === "ranked") {
       var rr = rangeText(car.rank);
@@ -468,7 +472,7 @@
   function passes(car, now) {
     if (st.tab === "ranked" && car.mode !== "ranked") return false;
     if (st.tab === "other" && car.mode === "ranked") return false;
-    if (filters.server && car.server !== filters.server) return false;
+    if (!onServer(car, filters.server)) return false;  // 选了几个服务器的车，筛其中哪一个都看得到
     if (st.tab === "other" && filters.mode && car.mode !== filters.mode) return false;
     if (st.tab === "ranked" && filters.rank !== "" && car.rank) {
       var t = Number(filters.rank);
@@ -575,7 +579,7 @@
     var r = calRange();
     for (var i = 0; i < 7; i++) {
       var from = r[0] + i * 86400000, to = from + 86400000;
-      var dayCars = st.cal.cars.filter(function (c) { return c.start >= from && c.start < to && (!filters.server || c.server === filters.server); });
+      var dayCars = st.cal.cars.filter(function (c) { return c.start >= from && c.start < to && onServer(c, filters.server); });
       var col = el("section", "sq-cal-day" + (i === 0 ? " today" : ""));
       var d = new Date(from);
       var h = el("h3", "", i === 0 ? "今天" : i === 1 ? "明天" : WEEK[d.getDay()]);
@@ -588,7 +592,7 @@
         var b = el("button", "sq-cal-item" + (c.mode === "ranked" ? " ranked" : "") + (c.count >= c.size ? " full" : ""));
         b.type = "button";
         b.appendChild(el("span", "num", clock(c.start)));
-        b.appendChild(el("span", "", modeLabel(c.mode) + " · " + (CFG.servers[c.server] || c.server)));
+        b.appendChild(el("span", "", modeLabel(c.mode) + " · " + serversText(c)));
         b.appendChild(el("span", "muted", c.count + "/" + c.size + (c.count >= c.size ? " 满了" : "") + (findMine(c.id) ? " · 你在车上" : "")));
         b.setAttribute("aria-haspopup", "dialog");
         b.addEventListener("click", function () { openDetail(c, now); });
@@ -867,9 +871,11 @@
     var mode = createMode();
     var later = createWhen() === "later";
     if (later && !createForm.time.value) { formError(createForm, "今天已经没有能约的时间了，换一天"); return; }
+    var servers = [].slice.call(createForm.querySelectorAll("input[name=server]:checked")).map(function (c) { return c.value; });
+    if (!servers.length) { formError(createForm, "选一个服务器"); return; }
     var body = {
       mode: mode,
-      server: createForm.querySelector("input[name=server]:checked").value,
+      servers: servers,
       join: createForm.querySelector("input[name=join]:checked").value,
       start: later ? Number(createForm.time.value) / 1000 : null,
       seat: seatFrom(createForm)

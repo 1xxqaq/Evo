@@ -73,9 +73,13 @@ check((await call("/v1/nothing", alice)).status === 404, "没有的路径：404"
 check((await call("/v1/cars", alice, { method: "PUT" })).status === 405, "不支持的方法：405");
 
 // ---------- 建车的格式 ----------
-const base = { mode: "pubs", server: "hk", join: "open", start: null, seat: seat("512638703") };
+const base = { mode: "pubs", servers: ["hk"], join: "open", start: null, seat: seat("512638703") };
 check((await post("/v1/cars", alice, { ...base, mode: "solo" })).json.error === "bad_request", "认不得的模式：不收");
-check((await post("/v1/cars", alice, { ...base, server: "cn" })).json.error === "bad_request", "认不得的服务器：不收");
+check((await post("/v1/cars", alice, { ...base, servers: ["cn"] })).json.error === "bad_request", "认不得的服务器：不收");
+check((await post("/v1/cars", alice, { ...base, servers: [] })).json.error === "bad_request"
+  && (await post("/v1/cars", alice, { ...base, servers: undefined })).json.error === "bad_request", "一个服务器都没选：不收");
+check((await post("/v1/cars", alice, { ...base, servers: ["hk", "hk"] })).json.error === "bad_request"
+  && (await post("/v1/cars", alice, { ...base, servers: "hk" })).json.error === "bad_request", "服务器重复、不是列表：不收");
 check((await post("/v1/cars", alice, { ...base, join: "maybe" })).json.error === "bad_request", "认不得的加入方式：不收");
 check((await post("/v1/cars", alice, { ...base, seat: seat("abc123") })).json.error === "bad_oopz", "Oopz ID 不是纯数字：不收");
 check((await post("/v1/cars", alice, { ...base, seat: seat("1234") })).json.error === "bad_oopz", "Oopz ID 太短：不收");
@@ -127,7 +131,7 @@ const j3 = await post(`/v1/cars/${car1}/join`, bob, { seat: seat("20002", { mail
 check(j3.status === 200 && j3.json.slot === 3 && j3.json.departed === true, "第 3 个人上车：现在就打的车马上发车");
 check(DB.one("SELECT state FROM cars WHERE id = ?", car1).state === "departed", "车的状态：发车了");
 check(MAIL.sent.length === 2 && MAIL.sent.every((m) => m.kind === "departed") && MAIL.sent.some((m) => m.accountId === alice.id)
-  && MAIL.sent.some((m) => m.accountId === bob.id) && MAIL.sent[0].info.mode === "匹配" && MAIL.sent[0].info.server === "港服",
+  && MAIL.sent.some((m) => m.accountId === bob.id) && MAIL.sent[0].info.mode === "匹配" && MAIL.sent[0].info.server.join() === "港服",
   "发车邮件：只发给勾了的、登录的（匿名的勾了也不发）");
 check((await me(eve)).events.some((e) => e.kind === "departed"), "匿名的也收到\"发车了\"的消息");
 const eDone = await me(eve);
@@ -162,12 +166,13 @@ check(s.ratingOf(row(bob)) === null, "被评不满 3 次：不显示平均");
 
 // ---------- 申请制、预约 ----------
 const t1 = now + 3 * HOUR;  // 21:00
-const c2 = await post("/v1/cars", carol, { mode: "ranked", server: "sg", join: "apply", start: t1, rank: [4, 6], need: [2, 3],
+const c2 = await post("/v1/cars", carol, { mode: "ranked", servers: ["sg", "hk"], join: "apply", start: t1, rank: [4, 6], need: [2, 3],
   seat: seat("30003", { positions: [1], identities: ["lead", "gun"], card, mail: true }) });
 check(c2.status === 200 && c2.json.car.rank.join() === "4,6" && c2.json.car.need.join() === "2,3"
   && c2.json.car.members[0].positions.join() === "1" && c2.json.car.members[0].identities.join() === "lead,gun", "预约的排位车：段位范围、缺的号位、号位和身份");
+check(c2.json.car.servers.join() === "hk,sg", "服务器可以多选：按港服、新加坡服……的顺序排");
 const car2 = c2.json.car.id;
-const c3 = await post("/v1/cars", alice, { mode: "duos", server: "jp", join: "open", start: t1 + 30 * MIN, seat: seat("512638703") });
+const c3 = await post("/v1/cars", alice, { mode: "duos", servers: ["jp"], join: "open", start: t1 + 30 * MIN, seat: seat("512638703") });
 check(c3.status === 200, "爱丽丝建了一辆 21:30 的双人赛");
 const car3 = c3.json.car.id;
 check(c3.json.car.size === 2 && c3.json.car.rank === null && c3.json.car.need.length === 0, "双人赛：2 个人一车，没有段位范围、号位");
@@ -221,26 +226,26 @@ check(row(h).pigeons === 0, "被踢不算鸽子");
 // ---------- 鸽子：下车、解散 ----------
 // 车主在离开打还有 2 小时以上时解散（车上有人）：不算鸽子
 const i = ACCOUNT.add("ivy@example.com", "艾薇");
-const c4 = await post("/v1/cars", i, { mode: "fun", server: "eu", join: "open", start: now + 3 * HOUR + 14 * MIN, seat: seat("90009") });
+const c4 = await post("/v1/cars", i, { mode: "fun", servers: ["eu"], join: "open", start: now + 3 * HOUR + 14 * MIN, seat: seat("90009") });
 await post(`/v1/cars/${c4.json.car.id}/join`, h, { seat: seat("80008") });
 const d4 = await post(`/v1/cars/${c4.json.car.id}/leave`, i);
 check(d4.json.ok && d4.json.dissolved && d4.json.pigeon === false && row(i).pigeons === 0, "离开打 2 小时以上解散：不算鸽子");
 check((await me(h)).events.some((e) => e.kind === "cancelled" && e.reason === "dissolved"), "车上的人收到\"车主解散了\"");
 check(!(await me(i)).events.some((e) => e.kind === "cancelled"), "解散的车主自己不收\"车取消了\"");
 // 车主一个人时取消：不算
-const c5 = await post("/v1/cars", i, { mode: "fun", server: "eu", join: "open", start: slotIn(HOUR), seat: seat("90009") });
+const c5 = await post("/v1/cars", i, { mode: "fun", servers: ["eu"], join: "open", start: slotIn(HOUR), seat: seat("90009") });
 const d5 = await post(`/v1/cars/${c5.json.car.id}/leave`, i);
 check(d5.json.pigeon === false && DB.one("SELECT end_reason FROM cars WHERE id = ?", c5.json.car.id).end_reason === "owner_cancel",
   "车主一个人时取消：不算鸽子");
 // 离开打不到 2 小时、车上有人：算
-const c6 = await post("/v1/cars", i, { mode: "fun", server: "eu", join: "open", start: now + 89 * MIN, seat: seat("90009") });
+const c6 = await post("/v1/cars", i, { mode: "fun", servers: ["eu"], join: "open", start: now + 89 * MIN, seat: seat("90009") });
 await post(`/v1/cars/${c6.json.car.id}/join`, h, { seat: seat("80008") });
 check((await me(i)).cars[0].leave_pigeon === true, "页面先知道：现在解散会得鸽子");
 const d6 = await post(`/v1/cars/${c6.json.car.id}/leave`, i);
 check(d6.json.pigeon === true && row(i).pigeons === 1 && row(i).cars_n === 1, "离开打不到 2 小时解散：一只鸽子，也算参加过一辆");
 check((await me(i)).events.some((e) => e.kind === "pigeon" && e.why === "dissolved"), "得鸽子的人收到消息");
 // 上车的人：开打前 15 分钟以内下车算，之前不算
-const c7 = await post("/v1/cars", i, { mode: "fun", server: "eu", join: "open", start: now + 44 * MIN, seat: seat("90009") });
+const c7 = await post("/v1/cars", i, { mode: "fun", servers: ["eu"], join: "open", start: now + 44 * MIN, seat: seat("90009") });
 await post(`/v1/cars/${c7.json.car.id}/join`, h, { seat: seat("80008") });
 check((await me(h)).cars[0].leave_pigeon === false, "离开打还有 44 分钟：下车不算鸽子");
 const l7 = await post(`/v1/cars/${c7.json.car.id}/leave`, h);
@@ -251,7 +256,7 @@ now += 30 * MIN;  // 19:01，离开打 14 分钟
 check((await me(h)).cars[0].leave_pigeon === true, "离开打 14 分钟：下车会得鸽子");
 const l7b = await post(`/v1/cars/${c7.json.car.id}/leave`, h);
 check(l7b.json.pigeon === true && row(h).pigeons === 1, "开打前 15 分钟以内下车：一只鸽子");
-const anonLeave = await post("/v1/cars", eve, { mode: "fun", server: "eu", join: "open", start: slotIn(15 * MIN), seat: seat("10001") });
+const anonLeave = await post("/v1/cars", eve, { mode: "fun", servers: ["eu"], join: "open", start: slotIn(15 * MIN), seat: seat("10001") });
 check(anonLeave.json.ok, "匿名玩家建一辆 15 分钟后的车");
 await post(`/v1/cars/${anonLeave.json.car.id}/join`, frank, { seat: seat("60006") });
 check((await post(`/v1/cars/${anonLeave.json.car.id}/leave`, eve)).json.pigeon === false, "匿名的解散：不记鸽子");

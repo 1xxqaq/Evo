@@ -739,6 +739,9 @@ check(cleanText("一二三四五六七八九十一二三四五六七", 16).lengt
         "开打前 15 分钟：发到这个账户的邮箱，写清哪辆车、还差几个人");
   const d = squadMailBody("departed", { mode: "匹配", server: "日服", start: null });
   check(d.subject === "Evo 组队：发车了" && d.text.includes("现在就打的匹配车（日服）人齐了"), "发车：现在就打的车");
+  const multi = squadMailBody("departed", { mode: "匹配", server: ["港服", "新加坡服", "<b>火星服</b>"], start: null });
+  check(multi.text.includes("现在就打的匹配车（港服、新加坡服）人齐了") && !multi.html.includes("火星服"),
+        "一辆车选了几个服务器（2026-12-05）：都写上，认不得的名字不放进邮件");
   const ap = squadMailBody("applied", { mode: "双人赛", server: "欧服", start, pending: 2 });
   check(ap.text.includes("（现在有 2 个在等）") && ap.text.includes("30 分钟"), "有人申请：几个在等、30 分钟作废");
   check(squadMailBody("spam", {}) === null && await squadMail(env, a.account.id, "spam", {}) === false, "认不得的种类：不发");

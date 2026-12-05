@@ -109,7 +109,7 @@
         <legend>服务器</legend>
         <div class="sq-row">
           {% for key, name in servers.items() %}
-          <label class="sq-pick"><input type="radio" name="server" value="{{ key }}"{{ ' checked' if loop.first }}><span>{{ name }}</span></label>
+          <label class="sq-pick"><input type="checkbox" name="server" value="{{ key }}"{{ ' checked' if loop.first }}><span>{{ name }}</span></label>
           {% endfor %}
         </div>
       </fieldset>

@@ -47,7 +47,7 @@ import telemetry
 ROOT = Path(__file__).resolve().parent.parent
 TOKEN = "T" * 43
 NOW_MS = 1_765_000_000_000
-CAR = {"id": 5, "mode": "ranked", "server": "hk", "size": 3, "start": None, "count": 1, "state": "open",
+CAR = {"id": 5, "mode": "ranked", "servers": ["hk"], "size": 3, "start": None, "count": 1, "state": "open",
        "members": [{"slot": 1, "name": "黄指导", "owner": True}]}
 ME = {"ok": True, "now": NOW_MS, "me": {"player": "a:x", "nickname": "黄指导"}, "cars": [CAR], "departed": [],
       "rate": [], "applications": [], "active": True, "events": [], "last_event": 7}
@@ -171,16 +171,17 @@ def check_network(base):
     before = squad.woken_at()
     time.sleep(0.02)
     Handler.requests.clear()
-    car = squad.create("ranked", "hk", "apply", None, squad.seat([1], ["lead"], "123456"), rank=[3, 5], need=[2])
+    car = squad.create("ranked", ["hk"], "apply", None, squad.seat([1], ["lead"], "123456"), rank=[3, 5], need=[2])
     sent = Handler.requests[0][3]
     out["建车：发对的内容（排位带段位范围、缺的号位），回服务器给的车"] = (
         Handler.requests[0][:2] == ("POST", "/v1/cars") and car["id"] == 9
-        and sent == {"mode": "ranked", "server": "hk", "join": "apply", "start": None, "rank": [3, 5], "need": [2],
+        and sent == {"mode": "ranked", "servers": ["hk"], "join": "apply", "start": None, "rank": [3, 5], "need": [2],
                      "seat": {"oopz": "123456", "positions": [1], "identities": ["lead"], "mail": False}})
     out["建车以后：列表作废、叫醒托盘"] = not squad._list_cache and squad.woken_at() > before
-    squad.create("pubs", "jp", "open", 1_765_000_800, squad.seat(oopz="12345"))
+    squad.create("pubs", ["jp", "hk"], "open", 1_765_000_800, squad.seat(oopz="12345"))
     sent = Handler.requests[-1][3]
-    out["匹配车不带段位、号位；预约的时间换成毫秒"] = "rank" not in sent and "need" not in sent and sent["start"] == 1_765_000_800_000
+    out["匹配车不带段位、号位；预约的时间换成毫秒；服务器可以多选（原样发）"] = (
+        "rank" not in sent and "need" not in sent and sent["start"] == 1_765_000_800_000 and sent["servers"] == ["jp", "hk"])
     reply = squad.join(5, squad.seat(oopz="12345"))
     out["上车 / 申请：回服务器说的（申请了）"] = reply["applied"] and Handler.requests[-1][1] == "/v1/cars/5/join"
     squad.leave(5)
@@ -264,14 +265,14 @@ def check_local():
     squad.sync_ratings([
         {"id": 1, "mode": "ranked", "until": NOW_MS + 1000, "ratings": [{"slot": 2}], "rated_all": True},
         {"id": 2, "mode": "ranked", "until": NOW_MS + 1000, "ratings": [{"slot": 2}], "skipped": True},
-        {"id": 3, "mode": "pubs", "server": "jp", "size": 3, "start": None, "until": NOW_MS + 5000, "ratings": [{"slot": 1}], "x": 1},
+        {"id": 3, "mode": "pubs", "servers": ["jp"], "size": 3, "start": None, "until": NOW_MS + 5000, "ratings": [{"slot": 1}], "x": 1},
         {"id": 4, "mode": "ranked", "until": NOW_MS + 2000, "ratings": [{"slot": 3}]},
         {"id": 6, "mode": "ranked", "until": NOW_MS + 2000, "ratings": []},
         "坏的",
     ], now=now)
     pending = squad.pending_ratings(now=now)
     out["等我评分的车：评完的、不评了的、没人可评的不记，截止早的在前，只记车的摘要"] = (
-        [p["id"] for p in pending] == [4, 3] and pending[1]["car"] == {"id": 3, "mode": "pubs", "server": "jp", "size": 3, "start": None})
+        [p["id"] for p in pending] == [4, 3] and pending[1]["car"] == {"id": 3, "mode": "pubs", "servers": ["jp"], "size": 3, "start": None})
     out["过了截止时间的不算"] = [p["id"] for p in squad.pending_ratings(now=now + 3)] == [3]
     squad.add_rating({"id": 8, "mode": "duos"}, NOW_MS + 9000)
     squad.forget_rating(4)
@@ -289,10 +290,12 @@ def check_texts():
         squad.when_text(None) == "现在就打" and squad.when_text(at(5, 21), now) == "今天 21:00"
         and squad.when_text(at(6, 9, 15), now) == "明天 09:15" and squad.when_text(at(7, 21), now) == "后天 21:00"
         and squad.when_text(at(9, 21), now) == "12月9日 21:00")
-    ranked = {"mode": "ranked", "server": "hk", "start": at(5, 21)}
-    out["哪辆车：今天 21:00 的排位车（港服）/ 现在就打的双人赛车（日服）"] = (
+    ranked = {"mode": "ranked", "servers": ["hk"], "start": at(5, 21)}
+    out["哪辆车：今天 21:00 的排位车（港服）/ 现在就打的双人赛车（日服）/ 选了几个服务器的写在一起"] = (
         squad.car_text(ranked, now) == "今天 21:00 的排位车（港服）"
-        and squad.car_text({"mode": "duos", "server": "jp", "start": None}, now) == "现在就打的双人赛车（日服）"
+        and squad.car_text({"mode": "pubs", "servers": ["hk", "sg", "mars"], "start": None}, now) == "现在就打的匹配车（港服、新加坡服）"
+        and squad.car_text({"mode": "pubs", "servers": "hk", "start": None}, now) == "现在就打的匹配车"
+        and squad.car_text({"mode": "duos", "servers": ["jp"], "start": None}, now) == "现在就打的双人赛车（日服）"
         and squad.car_text(None) == "你的车")
     kinds = ["applied", "joined", "left", "kicked", "accepted", "rejected", "expired", "app_closed", "soon", "departed", "cancelled", "pigeon"]
     said = {k: squad.event_text({"kind": k, "car": ranked}, now) for k in kinds}
@@ -363,6 +366,11 @@ def check_panel():
     out["组队页打开不联网，有建车按钮、选项、各个弹窗"] = (
         page.status_code == 200 and not Handler.requests and 'id="sq-new"' in html and 'id="sq-create"' in html
         and 'id="sq-join"' in html and 'id="sq-confirm"' in html and "港服" in html and "匿名玩家" in html)
+    script = (ROOT / "panel" / "static" / "squad.js").read_text(encoding="utf-8")
+    out["建车框的服务器可以多选（2026-12-05）：勾选框、默认勾港服；一个都不勾不让建；筛哪个服务器都看得到选了它的车"] = (
+        '<input type="checkbox" name="server" value="hk" checked>' in html and 'type="radio" name="server"' not in html
+        and 'formError(createForm, "选一个服务器")' in script and "onServer(car, filters.server)" in script
+        and "onServer(c, filters.server)" in script)
     config = json.loads(re.search(r'<script type="application/json" id="sq-config">(.*?)</script>', html, re.S).group(1))
     out["页面拿到口令、选项、每个游戏账号的卡片（没认出过玩家名时当成一个账号）"] = (
         config["token"] == token and config["modes"]["duos"] == {"label": "双人赛", "size": 2} and len(config["accounts"]) == 1
@@ -389,12 +397,15 @@ def check_panel():
     out["改东西要口令"] = post("/squad/leave/5", with_token=False).status_code == 403 and post("/squad/skip/5", with_token=False).status_code == 403
     seat = {"oopz": "123456", "positions": [2, 9], "identities": ["gun"], "show": True, "account": 0, "mail": True}
     Handler.requests.clear()
-    res = post("/squad/create", {"mode": "ranked", "server": "hk", "join": "open", "start": None, "rank": [0, 7], "need": [], "seat": seat}).get_json()
+    res = post("/squad/create", {"mode": "ranked", "servers": ["hk"], "join": "open", "start": None, "rank": [0, 7], "need": [], "seat": seat}).get_json()
     sent = Handler.requests[0][3]
     out["匿名建车：不带卡片、不能勾邮件，号位只收认得的"] = (
         res["ok"] and res["car"]["id"] == 9 and sent["seat"] == {"oopz": "123456", "positions": [2], "identities": ["gun"], "mail": False})
     out["记住上次填的（下次自动填好）"] = squad.prefs()["oopz"] == "123456" and squad.prefs()["positions"] == [2]
     out["没选模式：不发请求"] = not post("/squad/create", {"mode": "x"}).get_json()["ok"] and len(Handler.requests) == 1
+    out["一个服务器都没选、认不得的服务器：不发请求，说'选一个服务器'"] = all(
+        post("/squad/create", {"mode": "pubs", "servers": s, "join": "open", "start": None, "seat": seat}).get_json()
+        == {"ok": False, "error": "选一个服务器"} for s in ([], ["mars"], "hk", None)) and len(Handler.requests) == 1
     out["格式不对：回 400"] = client.post("/squad/create", data={"data": "x", "token": token}).status_code == 400
 
     signed_in(True)
@@ -422,9 +433,9 @@ def check_panel():
     out["不评了：总览页的评分卡片跟着拿掉"] = all(p["id"] != 5 for p in squad.pending_ratings())
 
     now = time.time()
-    squad.add_rating({"id": 21, "mode": "ranked", "server": "hk", "size": 3, "start": None}, (now - 3600) * 1000 + squad.RATE_MS)
-    squad.add_rating({"id": 22, "mode": "duos", "server": "jp", "size": 2, "start": None}, (now - 26 * 3600) * 1000 + squad.RATE_MS)
-    squad.add_rating({"id": 23, "mode": "pubs", "server": "hk", "size": 3, "start": None}, (now - 10) * 1000)
+    squad.add_rating({"id": 21, "mode": "ranked", "servers": ["hk"], "size": 3, "start": None}, (now - 3600) * 1000 + squad.RATE_MS)
+    squad.add_rating({"id": 22, "mode": "duos", "servers": ["jp"], "size": 2, "start": None}, (now - 26 * 3600) * 1000 + squad.RATE_MS)
+    squad.add_rating({"id": 23, "mode": "pubs", "servers": ["hk"], "size": 3, "start": None}, (now - 10) * 1000)
     cards = panel_squad.rate_cards(now)
     out["总览页的评分卡片：截止早的在前；写哪天几点发车的什么车、哪天以前能评；过了 3 天的不要"] = (
         [c["id"] for c in cards] == [22, 21]
@@ -461,7 +472,7 @@ def check_watch():
     sounds._output = played.append
     notify = lambda body, title: shown.append((title, body))  # noqa: E731
     now = time.time()
-    car = {"id": 11, "mode": "ranked", "server": "hk", "start": None}
+    car = {"id": 11, "mode": "ranked", "servers": ["hk"], "start": None}
     events = [
         {"id": 1, "kind": "applied", "car": car, "at": now * 1000},
         {"id": 2, "kind": "joined", "car": car, "at": now * 1000},

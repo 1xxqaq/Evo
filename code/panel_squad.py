@@ -116,7 +116,7 @@ def rate_cards(now=None):
     for item in squad.pending_ratings(now):
         car = item["car"] or {}
         mode = squad.MODES.get(car.get("mode"), ("组队", 3))[0]
-        server = squad.SERVERS.get(car.get("server"))
+        server = squad.servers_text(car)
         left = panel_messages.when_text((item["until"] - squad.RATE_MS) / 1000, now)  # 发车的时刻（截止往前 3 天）
         out.append({"id": item["id"], "text": f"{left} 发车的{mode}车" + (f"（{server}）" if server else ""),
                     "until": squad.when_text(item["until"], now)})
@@ -201,8 +201,11 @@ def create():
     start = body.get("start")
     if start is not None and not isinstance(start, (int, float)):
         return jsonify({"ok": False, "error": "开打时间不对"})
+    servers = body.get("servers")
+    if not isinstance(servers, list) or not servers or not all(s in squad.SERVERS for s in servers):
+        return jsonify({"ok": False, "error": "选一个服务器"})
     try:
-        car = squad.create(mode, body.get("server"), body.get("join"), start, _seat(body.get("seat"), mode),
+        car = squad.create(mode, servers, body.get("join"), start, _seat(body.get("seat"), mode),
                            rank=body.get("rank"), need=body.get("need"))
     except squad.SquadError as e:
         return _fail(e)

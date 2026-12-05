@@ -251,7 +251,7 @@ def sync_ratings(rate_list, now=None):
             continue
         if c.get("skipped") or c.get("rated_all") or not c.get("ratings"):
             continue
-        summary = {k: c.get(k) for k in ("id", "mode", "server", "size", "start")}
+        summary = {k: c.get(k) for k in ("id", "mode", "servers", "size", "start")}
         keep[str(c["id"])] = {"car": summary, "until": c.get("until")}
     if keep != (_read_json(RATE_FILE).get("cars") or {}):
         _save_ratings(keep)
@@ -333,9 +333,9 @@ def _changed():
     wake()
 
 
-def create(mode, server, join, start, seat, rank=None, need=None):
-    """建一辆车。start：开打时间（秒，15 分钟整）；None 是现在就打。返回服务器回的车。"""
-    body = {"mode": mode, "server": server, "join": join, "start": None if start is None else int(start * 1000), "seat": seat}
+def create(mode, servers, join, start, seat, rank=None, need=None):
+    """建一辆车。servers：选的服务器（可以多选，至少一个）；start：开打时间（秒，15 分钟整），None 是现在就打。返回服务器回的车。"""
+    body = {"mode": mode, "servers": list(servers), "join": join, "start": None if start is None else int(start * 1000), "seat": seat}
     if mode == "ranked":
         body["rank"] = list(rank) if rank else [0, len(TIERS) - 1]
         body["need"] = list(need or [])
@@ -405,12 +405,19 @@ def when_text(start_ms, now=None):
     return f"{day} {when:%H:%M}"
 
 
+def servers_text(car):
+    """车选的服务器（可以多选，2026-12-05）："港服、新加坡服"；认不得的不写，一个都没有回空字符串。"""
+    keys = car.get("servers") if isinstance(car, dict) else None
+    keys = keys if isinstance(keys, list) else []
+    return "、".join(SERVERS[k] for k in keys if k in SERVERS)
+
+
 def car_text(car, now=None):
-    """消息里说哪辆车："今天 21:00 的排位车（港服）" / "现在就打的匹配车（日服）"。"""
+    """消息里说哪辆车："今天 21:00 的排位车（港服）" / "现在就打的匹配车（港服、新加坡服）"。"""
     if not isinstance(car, dict):
         return "你的车"
     mode = MODES.get(car.get("mode"), ("组队", 3))[0]
-    server = SERVERS.get(car.get("server"))
+    server = servers_text(car)
     start = car.get("start")
     when = when_text(start, now) + " 的" if start is not None else "现在就打的"
     return f"{when}{mode}车" + (f"（{server}）" if server else "")

@@ -106,17 +106,17 @@ async function seed() {
   };
   const join = (who, car, extra = {}) => call(`/v1/cars/${car.id}/join`, who, { method: "POST", body: { seat: seat(who, extra) } });
 
-  const r1 = await make(ace, { mode: "ranked", server: "hk", join: "open", start: null, rank: [4, 6], need: [3], seat: { positions: [1, 2], identities: ["lead", "gun"] } });
+  const r1 = await make(ace, { mode: "ranked", servers: ["hk"], join: "open", start: null, rank: [4, 6], need: [3], seat: { positions: [1, 2], identities: ["lead", "gun"] } });
   await join(bee, r1, { positions: [2], identities: ["gun"] });
-  await make(dog, { mode: "ranked", server: "hk", join: "apply", start: slot(3 * HOUR), rank: [5, 7], need: [2, 3], seat: { positions: [1], identities: ["lead"] } });
-  const r3 = await make(cat, { mode: "ranked", server: "sg", join: "open", start: slot(26 * HOUR), rank: [2, 4], need: [], seat: { positions: [3], identities: ["rookie"] } });
+  await make(dog, { mode: "ranked", servers: ["hk"], join: "apply", start: slot(3 * HOUR), rank: [5, 7], need: [2, 3], seat: { positions: [1], identities: ["lead"] } });
+  const r3 = await make(cat, { mode: "ranked", servers: ["hk", "sg"], join: "open", start: slot(26 * HOUR), rank: [2, 4], need: [], seat: { positions: [3], identities: ["rookie"] } });
   await join(gnu, r3, { positions: [2], identities: ["fun"] });
-  await make(fox, { mode: "ranked", server: "jp", join: "open", start: null, rank: [0, 7], need: [1, 2] });
-  const p1 = await make(eel, { mode: "pubs", server: "hk", join: "open", start: null });
+  await make(fox, { mode: "ranked", servers: ["jp"], join: "open", start: null, rank: [0, 7], need: [1, 2] });
+  const p1 = await make(eel, { mode: "pubs", servers: ["hk"], join: "open", start: null });
   await join(bots[8], p1);
-  await make(bots[7], { mode: "duos", server: "hk", join: "apply", start: slot(5 * HOUR) });
-  await make(bots[9], { mode: "fun", server: "eu", join: "open", start: slot(50 * HOUR) });
-  await make(bots[10], { mode: "wildcard", server: "use", join: "open", start: slot(4 * 24 * HOUR) });
+  await make(bots[7], { mode: "duos", servers: ["hk"], join: "apply", start: slot(5 * HOUR) });
+  await make(bots[9], { mode: "fun", servers: ["eu", "use", "usw"], join: "open", start: slot(50 * HOUR) });
+  await make(bots[10], { mode: "wildcard", servers: ["use"], join: "open", start: slot(4 * 24 * HOUR) });
 }
 
 // ---------- 机器人：你建的车，过一会儿有人来 ----------

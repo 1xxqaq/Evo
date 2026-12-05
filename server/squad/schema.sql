@@ -22,7 +22,7 @@ CREATE TABLE IF NOT EXISTS cars (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   owner TEXT NOT NULL,
   mode TEXT NOT NULL,                    -- ranked / pubs / duos / wildcard / fun
-  server TEXT NOT NULL,                  -- hk / sg / jp / eu / use / usw
+  servers TEXT NOT NULL,                 -- hk / sg / jp / eu / use / usw，可以多选（逗号隔开，如 "hk,sg"；2026-12-05 用户定的）
   size INTEGER NOT NULL,                 -- 几个人一车（双人赛 2，别的 3）
   join_mode TEXT NOT NULL,               -- open 自由加入 / apply 申请制
   start_at INTEGER,                      -- 预约的开打时间（15 分钟整）；现在就打的是 NULL

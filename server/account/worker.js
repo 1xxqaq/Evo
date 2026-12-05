@@ -241,7 +241,8 @@ export function squadMailBody(kind, info) {
   const make = SQUAD_TEXT[kind];
   if (!make || !info || typeof info !== "object") return null;
   const mode = SQUAD_MODES.includes(info.mode) ? info.mode : "组队";      // 只收认得的名字：邮件里不会出现别的字
-  const server = SQUAD_SERVERS.includes(info.server) ? info.server : "";
+  // 一辆车可以选几个服务器（2026-12-05）：组队服务器传名字的列表；以前传一个名字的也认
+  const server = (Array.isArray(info.server) ? info.server : [info.server]).filter((s) => SQUAD_SERVERS.includes(s)).join("、");
   const when = Number.isSafeInteger(info.start) ? `${beijingTime(info.start)} 的` : "现在就打的";
   const car = `${when}${mode}车${server ? `（${server}）` : ""}`;
   const [title, line] = make(car, { pending: Number(info.pending) || 0, missing: Number(info.missing) || 0 });

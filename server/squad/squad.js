@@ -29,7 +29,7 @@
 //   不带 since 只回 last_event（刚装的 Evo 不收以前的消息）。也算"联系了服务器"（车主掉线看这个）。
 //   departed：RECENT_MS 内刚发车的车（带 Oopz ID，匿名的也有）。
 //   {ok, now, me, cars, departed, rate, applications, events, last_event, active}
-// - POST /v1/cars {mode, server, join: open|apply, start: 毫秒或 null, rank: [低, 高], need: [号位], seat}：建一辆车，自己是车主
+// - POST /v1/cars {mode, servers: [hk|sg|…]（可以多选，至少一个；2026-12-05 用户定的）, join: open|apply, start: 毫秒或 null, rank: [低, 高], need: [号位], seat}：建一辆车，自己是车主
 //   seat = {oopz, positions: [1–3], identities: [lead|gun|rookie|fun], card, mail}（排位车才看号位、身份；card、mail 只收登录的）
 // - POST /v1/cars/编号/join {seat}：自由加入的直接上车（人齐、现在就打就马上发车）；申请制的提交申请
 // - POST /v1/cars/编号/leave：下车（车主下车 = 解散）。回 {ok, pigeon: 得没得鸽子}
@@ -59,6 +59,7 @@ export const MODES = {
   fun: { label: "娱乐", size: 3 },
 };
 export const SERVERS = { hk: "港服", sg: "新加坡服", jp: "日服", eu: "欧服", use: "美东服", usw: "美西服" };
+const SERVER_KEYS = Object.keys(SERVERS);  // 一辆车可以选几个服务器（2026-12-05 用户定的），按这个顺序排
 export const TIERS = ["菜鸟", "青铜", "白银", "黄金", "白金", "钻石", "大师", "猎杀者"];  // 同 Evo 的 config/ranks.json
 export const DIVIDED = 6;               // 大师（TIERS 里的编号）起不分段
 export const DIVISIONS = ["IV", "III", "II", "I"];
@@ -277,7 +278,7 @@ function memberView(m, car, viewer, withOopz) {
 }
 
 function summary(car) {
-  return { id: car.id, mode: car.mode, server: car.server, size: car.size, start: car.start_at };
+  return { id: car.id, mode: car.mode, servers: splitText(car.servers), size: car.size, start: car.start_at };
 }
 
 function carView(car, members, viewer = null, withOopz = false) {
@@ -390,7 +391,8 @@ async function mail(env, player, kind, car, extra = {}, now = Date.now()) {
   await env.DB.prepare("INSERT INTO mails (player, at) VALUES (?, ?)").bind(player, now).run();
   try {
     await env.MAIL.mail(player.slice(2), kind, {
-      mode: MODES[car.mode]?.label || car.mode, server: SERVERS[car.server] || car.server, start: car.start_at, ...extra,
+      mode: MODES[car.mode]?.label || car.mode, server: splitText(car.servers).map((k) => SERVERS[k]).filter(Boolean),
+      start: car.start_at, ...extra,
     });
     return true;
   } catch (e) {
@@ -490,9 +492,9 @@ async function createCar(env, request, who, me, now) {
   const body = await readJson(request);
   if (!body) return fail("bad_request");
   const mode = Object.hasOwn(MODES, body.mode) ? body.mode : null;
-  const server = Object.hasOwn(SERVERS, body.server) ? body.server : null;
+  const servers = pickSet(body.servers, SERVER_KEYS);
   const join = body.join === "open" || body.join === "apply" ? body.join : null;
-  if (!mode || !server || !join) return fail("bad_request");
+  if (!mode || !servers || !servers.length || !join) return fail("bad_request");
   let start = null;
   if (body.start !== undefined && body.start !== null) {
     if (!Number.isSafeInteger(body.start) || body.start % SLOT_MS !== 0) return fail("bad_time");
@@ -522,9 +524,9 @@ async function createCar(env, request, who, me, now) {
   if (other) return fail("conflict", 409, { car: summary(other) });
 
   const car = await env.DB.prepare(
-    "INSERT INTO cars (owner, mode, server, size, join_mode, start_at, rank_lo, rank_hi, need, created_at) "
+    "INSERT INTO cars (owner, mode, servers, size, join_mode, start_at, rank_lo, rank_hi, need, created_at) "
     + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING *",
-  ).bind(who.player, mode, server, MODES[mode].size, join, start, rankLo, rankHi, need.join(","), now).first();
+  ).bind(who.player, mode, servers.join(","), MODES[mode].size, join, start, rankLo, rankHi, need.join(","), now).first();
   await seatInto(env, car, who.player, seat, now);
   const members = await membersOf(env, [car.id]);
   return reply({ ok: true, car: carView(car, members, who.player, true) });
