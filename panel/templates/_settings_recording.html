@@ -85,8 +85,8 @@
     <noscript><button type="submit" class="btn">保存</button></noscript>
   </form>
 
-  {# 录哪些模式（2026-12-04 用户要的，比如只录排位；panel_recordings.save_modes、recorder.wanted_modes）：四个勾，默认全勾，
-     改了就存；一个都不勾存不上（页面重新打开、勾回存着的）。认不出模式的局怎么办见 match_recording.MatchRecorder._match_mode #}
+  {# 录哪些模式（2026-12-04 网友 PR #39 加的，比如只录排位；panel_recordings.save_modes、recorder.wanted_modes）：三个勾，默认全勾，
+     改了就存；一个都不勾存不上（页面重新打开、勾回存着的）。认不出模式的局照常录（2026-12-05 维护者定的），所以没有"其他" #}
   <form method="post" action="{{ url_for('recordings.save_modes') }}" class="setting rec-group rec-hl-pick" id="rec-modes-form" data-autosave
         role="group" aria-labelledby="rec-modes-name" aria-describedby="rec-modes-desc">
     <input type="hidden" name="token" value="{{ token }}">

@@ -589,8 +589,8 @@ def start_point_checks(client, token):
 
 
 def mode_filter_page_checks(client, token):
-    """设置页"录哪些模式"（2026-12-04 用户要的，比如只录排位）：四个勾默认全勾、改了就存；只勾排位存得上；
-    全勾上时不记（和没设过一样）；一个都不勾、不认得的值不存。"""
+    """设置页"录哪些模式"（2026-12-04 网友 PR #39 加的，比如只录排位）：排位 / 匹配 / 外卡三个勾默认全勾、改了就存；只勾排位存得上；
+    全勾上时不记（和没设过一样）；一个都不勾、不认得的值（含"其他"：认不出的照常录，2026-12-05 维护者定的）不存。"""
     out = {}
     app_settings.set_value("recording_modes", None)
 
@@ -601,10 +601,10 @@ def mode_filter_page_checks(client, token):
         return form, [v for v, on in boxes if on], [v for v, _ in boxes]
 
     form, on, all_ = picked()
-    out[f"录像开着时有'录哪些模式'：排位 / 匹配 / 外卡 / 其他四个勾，默认全勾（{on}），写着中途打开的照样录；改了就存"] = (
-        "录哪些模式" in form and all_ == ["ranked", "pubs", "wildcard", "other"] and on == all_
-        and all(f"<span>{n}</span>" in form for n in ("排位", "匹配", "外卡", "其他"))
-        and "照样录" in form and "data-autosave" in form)
+    out[f"录像开着时有'录哪些模式'：排位 / 匹配 / 外卡三个勾（没有其他），默认全勾（{on}），写着认不出的照样录；改了就存"] = (
+        "录哪些模式" in form and all_ == ["ranked", "pubs", "wildcard"] and on == all_
+        and all(f"<span>{n}</span>" in form for n in ("排位", "匹配", "外卡")) and "<span>其他</span>" not in form
+        and "认不出" in form and "照样录" in form and "data-autosave" in form)
     box, said = note(client, "/settings/recording/modes", {"modes": ["ranked"]}, token)
     _, on, _ = picked()
     out[f"只勾排位：存上了，写'从下一局开始生效'，页面上只有排位勾着（{said}，{on}）"] = (
@@ -613,12 +613,15 @@ def mode_filter_page_checks(client, token):
     out[f"一个都不勾：存不上，写至少要勾一种，还是只录排位（{said}）"] = (
         said.startswith("alert:没保存") and "至少" in said and app_settings.get("recording_modes") == ["ranked"])
     box, said = note(client, "/settings/recording/modes", {"modes": ["ranked", "人机"]}, token)
-    out[f"不认得的值不存（{said}）"] = said.startswith("alert:没保存") and app_settings.get("recording_modes") == ["ranked"]
-    fetched = client.post("/settings/recording/modes", data={"modes": ["other", "ranked", "pubs", "wildcard"], "token": token},
+    _, other_said = note(client, "/settings/recording/modes", {"modes": ["ranked", "other"]}, token)
+    out[f"不认得的值不存，'其他'也不收（{said}；{other_said}）"] = (
+        said.startswith("alert:没保存") and other_said.startswith("alert:没保存")
+        and app_settings.get("recording_modes") == ["ranked"])
+    fetched = client.post("/settings/recording/modes", data={"modes": ["ranked", "pubs", "wildcard"], "token": token},
                           headers={"X-Evo-Fetch": "1"}).get_json() or {}
     _, on, _ = picked()
     out[f"改了就存时回 JSON；全勾上不记（和没设过一样：以后加了新模式也录），页面上全勾着（{fetched}）"] = (
-        fetched.get("ok") is True and app_settings.get("recording_modes") is None and len(on) == 4)
+        fetched.get("ok") is True and app_settings.get("recording_modes") is None and len(on) == 3)
     return out
 
 

@@ -508,8 +508,8 @@ def match_checks(tmp):
 
 
 def mode_filter_checks(tmp):
-    """录哪些模式（2026-12-04 用户要的，比如只录排位）：开局横幅读到没勾的模式不开录；选传奇时开录的、录的途中才认出来的停下删掉；
-    看到了横幅、读不出是哪种（混战等）算其他；没看到横幅（中途才打开）的照样录；没设过全录。"""
+    """录哪些模式（2026-12-04 网友 PR #39 加的，比如只录排位）：开局横幅读到没勾的模式不开录；选传奇时开录的、录的途中才认出来的
+    停下删掉；认不出模式的（横幅没读出来、混战等、中途才打开没看到横幅）照常录（2026-12-05 维护者定的）；没设过全录。"""
     import match_recording
     out = {}
     clock = [0.0]
@@ -546,9 +546,10 @@ def mode_filter_checks(tmp):
         for w in m.workers:
             w.join(5)
 
-    out["没设过：全都勾上（和以前一样全录）；不认得的值不算"] = (
+    out["没设过：全都勾上（和以前一样全录）；不认得的值不算；认不出的（其他）总算勾上"] = (
         recorder.wanted_modes({}) == {"ranked", "pubs", "wildcard", "other"}
-        and recorder.wanted_modes({"recording_modes": ["ranked", "外星"]}) == {"ranked"}
+        and recorder.wanted_modes({"recording_modes": ["ranked", "外星"]}) == {"ranked", "other"}
+        and recorder.wanted_modes({"recording_modes": ["ranked", "other"]}) == {"ranked", "other"}
         and recorder.wanted_modes({"recording_modes": None}) == {"ranked", "pubs", "wildcard", "other"})
 
     # 没设过：匹配也录
@@ -610,20 +611,15 @@ def mode_filter_checks(tmp):
     m.close()
     settings.pop("recording_start")
 
-    # 看到了横幅、读不出是哪种（混战等）：认出左下角时算其他。只勾排位不录；勾上其他照常录
+    # 看到了横幅、读不出是哪种（横幅没读出来、混战等）：不知道，只勾排位也照常录完、拼 MP4（2026-12-05 维护者定的：读不出来的正常录）
     logs.clear()
     m, im = make(), FakeInMatch()
     play(m, im, None)
     said = [line for line in logs if "设置里没勾" in line]
-    other_skipped = FakeRecording.made == [] and len(said) == 1 and "其他" in said[0]
-    settings["recording_modes"] = ["ranked", "other"]
-    m2, im2 = make(), FakeInMatch()
-    play(m2, im2, None)
-    out[f"看到横幅、读不出模式（混战等）：算其他，只勾排位不录（{said}）、勾上其他照常录"] = (
-        other_skipped and len(FakeRecording.made) == 1 and FakeRecording.made[0].finished is not None)
+    unread = FakeRecording.made[0] if FakeRecording.made else None
+    out[f"看到横幅、读不出模式（混战等）：只勾排位也照常录完，不当作其他删掉（{said or '日志没说不录'}）"] = (
+        unread is not None and unread.finished is not None and not unread.aborted and not said)
     m.close()
-    m2.close()
-    settings["recording_modes"] = ["ranked"]
 
     # Evo 中途才打开（没看到横幅）：不知道是什么模式，照样录；后来认出外卡圆标（没勾外卡）：停下、删掉
     m, im = make(), FakeInMatch()
