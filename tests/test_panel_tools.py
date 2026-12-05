@@ -8,8 +8,9 @@
 - 页面上：每一项的参数、要填数字的默认值；右边的框、复制、贴到哪儿（Steam、EA App）；最下面感谢 shengerq，
   点名字用浏览器打开他的 GitHub
 - 启动项清单、工具页路由里不直接读写文件、不打开程序、不读注册表（launch_options.py、panel_tools.py）；
-  游戏设置和 Steam 启动项的本机读写都在 apex_config_files.py 等里，要玩家预览确认、退出游戏才写，写前备份到数据文件夹的
-  data/apex-config-backups；只读文件、链接（符号链接、目录联接）里的配置不碰，短文件名路径照常读
+  游戏设置的本机读写在 apex_config_files.py 等里，要玩家预览确认、退出游戏才写，写前备份到数据文件夹的
+  data/apex-config-backups（只留最近 20 次）；只读文件、链接（符号链接、目录联接）里的配置不碰，短文件名路径照常读。
+  Steam 启动项只读（2026-12-05 用户定的：只读取 + 复制），没有预览、写入的接口
 - 匿名统计的页面时长里有这两页
 
 运行：python tests/test_panel_tools.py
@@ -91,8 +92,9 @@ def checks():
 
     page = client.get("/tools/launch-options")
     html = page.get_data(as_text=True)
-    out["Steam 启动项：账号选择、应用按钮及确认弹窗在启动项页"] = all(
-        f'id="{name}"' in html for name in ("apex-steam-read", "apex-steam-account", "apex-steam-apply", "apex-config-dialog"))
+    out["Steam 启动项：启动项页有读取账号、选账号、读取启动项，没有\"应用到 Steam\"和写入确认弹窗（只读取 + 复制）"] = (
+        all(f'id="{name}"' in html for name in ("apex-steam-read", "apex-steam-dialog", "apex-steam-account", "apex-steam-load"))
+        and not any(name in html for name in ("apex-steam-apply", "apex-config-dialog", "应用到 Steam")))
     words = text(html)
     side = re.search(r'<a href="/tools"[^>]*>', html)
     out["启动项页能打开，侧边栏的\"工具\"选中（当前一组）"] = (
@@ -164,7 +166,8 @@ def local_config_checks(client, root):
     video.write_bytes('"VideoConfig"\r\n{\r\n\t"setting.configversion" "10"\r\n\t"setting.sound_volume" "0.50"\r\n}\x00'.encode("utf-16"))
     profile.write_bytes(b'reticle_color ""\r\n')
     settings.write_bytes(b'bind_US_standard "MOUSE2" "+toggle_zoom" 0\r\nmouse_sensitivity "2"\r\nuntouched "yes"\r\n')
-    steam.write_bytes(b'"UserLocalConfigStore" { "Software" { "Valve" { "Steam" { "apps" { "42" { "LaunchOptions" "other" } } } } } }')
+    steam.write_bytes(b'"UserLocalConfigStore" { "Software" { "Valve" { "Steam" { "apps" { "42" { "LaunchOptions" "other" }'
+                      b' "1172470" { "LaunchOptions" "-novid +custom \\"two  spaces\\" C:\\\\test" } } } } } }')
     token = panel_app.app.config["TOKEN"]
 
     def post(scope, action, **data):
@@ -195,8 +198,8 @@ def local_config_checks(client, root):
             and updated["colors"] == {"reticle": "#ff1000"} and b'untouched "yes"\r\n' in settings.read_bytes()
             and video.read_bytes() == original[video.name].replace('"0.50"'.encode("utf-16-le"), '"0.6"'.encode("utf-16-le"))
             and all((Path(applied.json["backup"]) / name).read_bytes() == raw for name, raw in original.items()))
-        out["本机配置：原件备份在数据文件夹的 data/apex-config-backups/game 里"] = (
-            Path(applied.json["backup"]).parent == backup_root / "apex-config-backups" / "game")
+        out["本机配置：原件备份在数据文件夹的 data/apex-config-backups 里"] = (
+            Path(applied.json["backup"]).parent == backup_root / "apex-config-backups")
         out["本机配置：拒绝未知字段和非法数值"] = all(
             post("game", "preview", changes=json.dumps(changes)).status_code == 400
             for changes in ({"arbitrary": 1}, {"mouseSens": 100}, {"mouseSens": True}))
@@ -204,18 +207,25 @@ def local_config_checks(client, root):
         selection = post("steam", "read").json["accounts"][0]
         selected = selection["key"]
         old_steam = steam.read_bytes()
-        line = r'-novid +custom "two  spaces" C:\test'
-        preview = post("steam", "preview", account=selected, changes=json.dumps({"launch": line})).json
-        processes.return_value = {"steam.exe"}
-        blocked = post("steam", "apply", preview=preview["preview"])
-        processes.return_value = {"explorer.exe"}
-        applied = post("steam", "apply", preview=preview["preview"])
-        out["Steam 启动项：按选中账号修改 Apex，保留其他游戏并备份原件"] = (
+        out["Steam 启动项：列出账号只给昵称和加了密的编号，读出选中账号的 Apex 那一行（不是别的游戏的）"] = (
             set(selection) == {"key", "name"} and selected != "123" and selection["name"] == "测试昵称"
-            and blocked.status_code == 400 and applied.status_code == 200
-            and post("steam", "read", account=selected).json == {"launch": line}
-            and b'"42" { "LaunchOptions" "other" }' in steam.read_bytes()
-            and (Path(applied.json["backup"]) / steam.name).read_bytes() == old_steam)
+            and post("steam", "read", account=selected).json == {"launch": r'-novid +custom "two  spaces" C:\test'}
+            and post("steam", "read", account="not-a-key").status_code == 400)
+        # 2026-12-05 用户定的：Steam 只读取 + 复制，Evo 不写 Steam 的文件
+        refused = [post("steam", action, account=selected, changes=json.dumps({"launch": "-novid"}), preview="x")
+                   for action in ("preview", "apply")]
+        out["Steam 启动项：只读，没有预览、写入的接口，Steam 的文件一个字节没变"] = (
+            all(response.status_code == 404 for response in refused) and steam.read_bytes() == old_steam
+            and not (backup_root / "apex-config-backups" / "steam").exists())
+
+    from apex_config_files import KEEP_BACKUPS
+    prune_root = root / "prune"
+    with patch("apex_config_files.KEEP_BACKUPS", 3):
+        made = [Path(write_changes([(ConfigFile.read(settings), settings.read_bytes())], prune_root, lambda: None))
+                for _ in range(5)]
+    kept = sorted(prune_root.glob("backup-*"))
+    out[f"本机配置：备份只留最近 {KEEP_BACKUPS} 次（这里改成 3 次试：写 5 次留最后 3 个）"] = (
+        KEEP_BACKUPS == 20 and kept == sorted(made[-3:]))
 
     originals = [ConfigFile.read(path) for path in (video, settings)]
     from apex_config_files import _atomic

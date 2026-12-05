@@ -1,4 +1,6 @@
-import { localConfig } from "./tools_apex_config.js";
+// 「自己配」上面的「Steam 启动项」：玩家同意以后读出本机 Steam 账号，再读选中账号现在的启动项、换进「自己配」（能撤销）。
+// 只读（2026-12-05 用户定的）：Evo 不写 Steam，改好以后玩家点「复制」自己粘贴。下面还有「导入已有启动项」读方案 JSON
+import { configRequest } from "./tools_apex_config.js";
 
 const steam = document.getElementById("apex-steam-options");
 const read = document.getElementById("apex-steam-read");
@@ -6,9 +8,9 @@ const permission = document.getElementById("apex-steam-dialog");
 const controls = document.getElementById("apex-steam-controls");
 const account = document.getElementById("apex-steam-account");
 const load = document.getElementById("apex-steam-load");
-const apply = document.getElementById("apex-steam-apply");
 const status = document.getElementById("apex-steam-status");
 const launch = window.EvoLaunch;
+const request = configRequest(steam);
 let busy = false;
 
 function tell(message, error = false) {
@@ -16,12 +18,10 @@ function tell(message, error = false) {
   status.dataset.error = error;
 }
 
-const config = localConfig(steam, "steam", tell);
-
 function updateButtons() {
   read.disabled = busy;
   account.disabled = busy;
-  load.disabled = apply.disabled = busy || !account.value;
+  load.disabled = busy || !account.value;
 }
 
 async function run(work) {
@@ -43,7 +43,7 @@ permission.addEventListener("close", () => {
   if (permission.returnValue !== "allow") return;
   void run(async () => {
     tell("正在读取 Steam 账号…");
-    const result = await config.request("read");
+    const result = await request("read");
     account.replaceChildren(new Option("选择 Steam 账号", ""));
     for (const entry of result.accounts) account.add(new Option(entry.name, entry.key));
     controls.hidden = !result.accounts.length;
@@ -58,14 +58,11 @@ account.addEventListener("change", () => {
 });
 load.addEventListener("click", () => void run(async () => {
   const before = JSON.stringify(launch.state());
-  const result = await config.request("read", { account: account.value });
+  const result = await request("read", { account: account.value });
   if (JSON.stringify(launch.state()) !== before) throw new Error("当前选择刚被修改，请重新读取");
   const imported = launch.import(result.launch);
-  tell(result.launch ? imported : "该账号的启动项为空，已清空当前选择。");
-}));
-apply.addEventListener("click", () => void run(async () => {
-  if (!launch.valid()) throw new Error("请先修正启动项中的数字");
-  await config.preview({ launch: launch.state().command }, () => "Apex 启动项", account.value);
+  tell(result.launch ? `${imported}改好以后点右边的「复制」，到 Steam 的启动选项里粘贴。`
+    : "该账号的启动项为空，已清空当前选择。");
 }));
 
 const file = document.getElementById("lo-import-file");

@@ -5,7 +5,9 @@
 {# 工具页的「启动项」（panel_tools.launch，2026-12-02 用户定的："像买菜一样，想要什么点什么，最后装在一个框里"）。
    左边按类别列出启动项（launch_options.GROUPS），点一下装进右边的框、再点一下拿出来；"选一个"的那几项（窗口模式、配音……）互相替换。
    要填数字的（锁帧、分辨率……）选上以后下面出现输入框，数字不对时不装进框、写明原因。
-   右边的框：拼好的一整行、"自己加"、复制、贴到哪儿。本机 Steam 读写在「Steam 启动项」中单独确认。
+   右边的框：拼好的一整行、"自己加"、复制、贴到哪儿。
+   左边最上面「读取 Steam 里的启动项」：玩家同意以后选账号，把那个账号现在的启动项换进来改（tools_launch_files.js，能撤销）；
+   只读（2026-12-05 用户定的）：Evo 不写 Steam，改好照样复制、自己粘贴。
    选了什么记在这台电脑上（localStorage 的 evo-launch），下次打开还在；读不到就从空的开始。
    上面两栏「自己配」「抄作业」（2026-12-02 用户定的）：抄作业是别的玩家分享的方案（community.py、server/community），
    点「抄作业」复制好那一行、也换进「自己配」里（能撤销）；登录了能分享现在选的（只传清单里的项，「自己加」的不传）、点赞、点踩。
@@ -55,13 +57,12 @@
   <div class="lo-main">
     <details class="card apex-launch-import" id="apex-steam-options"
              data-config-url="{{ url_for('tools.local_config', scope='steam', action='action') }}" data-token="{{ token }}">
-      <summary>Steam 启动项</summary>
+      <summary>读取 Steam 里的启动项</summary>
       <div class="apex-tool-bar lo-steam-tools">
         <button class="btn" id="apex-steam-read" type="button" aria-haspopup="dialog" aria-controls="apex-steam-dialog">读取 Steam 账号</button>
         <div id="apex-steam-controls" class="apex-tool-bar" hidden>
           <label class="apex-tool-field">Steam 账号<select id="apex-steam-account"></select></label>
           <button class="btn" type="button" id="apex-steam-load" disabled>读取启动项</button>
-          <button class="btn" type="button" id="apex-steam-apply" disabled>应用到 Steam</button>
         </div>
         <p class="apex-tool-status" id="apex-steam-status" role="status"></p>
       </div>
@@ -282,14 +283,13 @@
 <dialog class="dialog" id="apex-steam-dialog" aria-labelledby="apex-steam-dialog-title" aria-describedby="apex-steam-dialog-desc">
   <form method="dialog">
     <h2 id="apex-steam-dialog-title">允许 Evo 读取本机 Steam 账号列表吗？</h2>
-    <p class="dialog-desc" id="apex-steam-dialog-desc">Evo 会列出本机 Steam 昵称供你选择。昵称不会保存或上传。</p>
+    <p class="dialog-desc" id="apex-steam-dialog-desc">Evo 会列出这台电脑上登录过的 Steam 账号（只显示昵称）让你选，再读出那个账号现在的 Apex 启动项。只读不改 Steam，读到的不保存、不上传。</p>
     <div class="dialog-actions">
       <button class="btn" type="submit" value="cancel" autofocus>取消</button>
       <button class="btn btn-primary" type="submit" value="allow">允许读取</button>
     </div>
   </form>
 </dialog>
-{% include '_apex_config_dialog.html' %}
 {% endblock %}
 
 {% block scripts %}
@@ -314,8 +314,7 @@
       try { return JSON.parse(localStorage.getItem(KEY) || "{}") || {}; } catch (e) { return {}; }
     }
     function stateNow() {
-      var state = { on: [], vals: {}, extra: extra.value, command: cmd.dataset.empty === "false" ? cmd.textContent : "",
-        tips: tipsOn.map(function (t) { return { id: t.id, args: t.args }; }) };
+      var state = { on: [], vals: {}, extra: extra.value, tips: tipsOn.map(function (t) { return { id: t.id, args: t.args }; }) };
       items.forEach(function (it) {
         if (isOn(it)) state.on.push(it.dataset.id);
         inputs(it).forEach(function (inp) { state.vals[it.dataset.id + "." + inp.dataset.key] = inp.value; });
@@ -536,7 +535,6 @@
       apply: function (state) { applyState(state); save(); },
       has: function (id) { return items.some(function (it) { return it.dataset.id === id; }); },
       import: importLaunch,
-      valid: function () { return !warn.textContent; },
       // 「非官方」（下面最后一段脚本用）：选没选上、点一下装进 / 拿出、选上了几项、
       // 列表读到以后对一遍（已经不在列表里的拿掉，返回拿掉的启动项）、选上的变了时叫一声
       tipOn: function (id) { return tipsOn.some(function (t) { return t.id === id; }); },

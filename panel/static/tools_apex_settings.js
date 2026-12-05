@@ -403,7 +403,7 @@ import { localConfig } from "./tools_apex_config.js";
     void importFile(files[0]);
   });
 
-  const config = localConfig(form, "game", tell);
+  const config = localConfig(form, tell);
   const appliedFields = JSON.parse(form.dataset.appliedFields);
   for (const key of Object.keys(fields)) {
     if (!appliedFields.includes(key)) form.elements.namedItem(key).closest("label").firstChild.textContent += "（仅方案）";

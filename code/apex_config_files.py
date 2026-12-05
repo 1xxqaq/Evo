@@ -1,12 +1,18 @@
-"""Apex 和 Steam 配置的保留格式读写，写入前保存原件并检查文件版本。"""
+"""Apex 和 Steam 配置的保留格式读写，写入前保存原件并检查文件版本。
+
+Steam 的文件只读（2026-12-05 用户定的）：write_changes 只用来写 Apex 的游戏设置。"""
 
 import hashlib
 import os
 import re
+import shutil
 import stat
 import tempfile
 from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
+
+KEEP_BACKUPS = 20  # 写游戏设置前的备份只留最近 20 次，免得越堆越多
 
 
 class ConfigError(ValueError):
@@ -135,7 +141,7 @@ def write_changes(changes, backup_root, guard):
             raise ConfigError(f"{file.path.name} 被设成了只读（可能是你为了拉伸分辨率设的），Evo 不会改它；要改请先取消只读")
     guard()
     backup_root.mkdir(parents=True, exist_ok=True)
-    backup = Path(tempfile.mkdtemp(prefix="backup-", dir=backup_root))
+    backup = Path(tempfile.mkdtemp(prefix=datetime.now().strftime("backup-%Y%m%d-%H%M%S-%f-"), dir=backup_root))
     for file, _ in changes:
         (backup / file.path.name).write_bytes(file.raw)
     written = []
@@ -159,4 +165,15 @@ def write_changes(changes, backup_root, guard):
         if isinstance(error, ConfigError):
             raise
         raise ConfigError(f"写入失败，原文件备份在 {backup}") from error
+    _prune_backups(backup_root, backup)
     return str(backup)
+
+
+def _prune_backups(backup_root, current):
+    """写成功以后只留最近 KEEP_BACKUPS 次的备份：这次的一定留，别的按文件夹名（以时间开头）从新到旧留。
+    只在写成功以后删，写失败的那次留着；链接不碰。"""
+    folders = sorted((folder for folder in backup_root.glob("backup-*") if folder != current
+                      and folder.is_dir() and not folder.is_symlink() and not folder.is_junction()),
+                     key=lambda folder: folder.name, reverse=True)
+    for folder in folders[KEEP_BACKUPS - 1:]:
+        shutil.rmtree(folder, ignore_errors=True)

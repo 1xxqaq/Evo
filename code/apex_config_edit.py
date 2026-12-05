@@ -51,14 +51,13 @@ CFG_LINE = re.compile(r'^[ \t]*([A-Za-z_][\w.]*)[ \t]+("(?:\\[^\r\n]|[^"\\\r\n])
 AIM_LINE = re.compile(r'^[ \t]*bind_US_standard[ \t]+"MOUSE2"[ \t]+("[^"\r\n]*")[ \t]+0[ \t]*(?://[^\r\n]*)?\r?$', re.M | re.I)
 
 
-def require_closed(steam=False):
+def require_closed():
+    """Apex 开着时不写（游戏开着时可能会用自己的设置盖掉文件）。"""
     names = game_detect.process_names()
     if not names:
         raise ConfigError("无法确认程序是否已退出，请重试")
     if names & game_detect.GAME_PROCESSES:
         raise ConfigError("请先退出 Apex，再应用设置")
-    if steam and names & {"steam.exe", "steamwebhelper.exe"}:
-        raise ConfigError("请从 Steam 菜单退出客户端，再应用启动项")
 
 
 def _enum(choices):

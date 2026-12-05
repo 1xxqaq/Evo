@@ -1,11 +1,6 @@
-export function localConfig(owner, scope, notify) {
-  const dialog = document.getElementById("apex-config-dialog");
-  const diff = document.getElementById("apex-config-diff");
-  const isSteam = scope === "steam";
-  let pending;
-  let writing = false;
-
-  async function request(action, data = {}) {
+// 问 panel_tools.local_config（本机配置）的接口。owner 上有 data-config-url（结尾的 action 换成 read / preview / apply）和 data-token
+export function configRequest(owner) {
+  return async function request(action, data = {}) {
     const url = owner.dataset.configUrl.replace(/action$/, action);
     const response = await fetch(url, {
       method: "POST", body: new URLSearchParams({ token: owner.dataset.token, ...data }),
@@ -13,17 +8,21 @@ export function localConfig(owner, scope, notify) {
     const result = await response.json().catch(() => ({}));
     if (!response.ok || result.error) throw new Error(result.error || "操作失败，请重试");
     return result;
-  }
+  };
+}
 
-  async function preview(changes, labelFor, account = "") {
+// 游戏设置：预览改动（_apex_config_dialog.html 的弹窗），玩家点"确认应用"才写。Steam 启动项只读，不用这个
+export function localConfig(owner, notify) {
+  const dialog = document.getElementById("apex-config-dialog");
+  const diff = document.getElementById("apex-config-diff");
+  const request = configRequest(owner);
+  let pending;
+  let writing = false;
+
+  async function preview(changes, labelFor) {
     if (writing) throw new Error("正在应用，请稍等");
-    const result = await request("preview", { changes: JSON.stringify(changes), account });
+    const result = await request("preview", { changes: JSON.stringify(changes) });
     if (!result.changes.length) return notify("配置已一致，没有需要应用的改动");
-    document.getElementById("apex-config-dialog-title").textContent = isSteam
-      ? `应用到 Steam 账号「${result.accountName}」` : "应用到 Apex 游戏设置";
-    document.getElementById("apex-config-dialog-desc").textContent = isSteam
-      ? "请先退出 Steam 和 Apex。Evo 会先备份原配置，再应用以下改动。"
-      : "请先退出 Apex。Evo 会先备份原配置，再应用以下改动。";
     diff.replaceChildren();
     for (const change of result.changes) {
       const item = document.createElement("li");
