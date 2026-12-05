@@ -58,7 +58,8 @@ SECTIONS = [
                               "code/watch_douyu.py", "code/flv_relay.py", "code/watch_douyin.py", "code/watch_bilibili.py", "code/watch_twitch.py", "code/hls_relay.py", "code/danmaku.py", "code/douyin_chat.py", "code/bili_login.py", "code/douyu_login.py", "code/login_window.py",
                               "code/secret_store.py", "code/qr.py"]),
     ("页面", "反馈版", ["code/panel_feedback.py", "code/feedback.py"]),
-    ("页面", "工具（百宝箱）", ["code/panel_tools.py", "code/launch_options.py", "code/community.py", "tools/community_options.py"]),
+    ("页面", "工具（百宝箱）", ["code/panel_tools.py", "code/launch_options.py", "code/community.py", "code/steam_nicknames.py",
+                               "code/apex_config_edit.py", "code/apex_config_files.py", "code/steam_apex_options.py", "tools/community_options.py"]),
     ("页面", "组队大厅和消息中心", [
         "code/panel_squad.py", "code/squad.py", "code/squad_card.py", "code/squad_watch.py", "code/messages.py", "code/panel_messages.py",
         ("server/squad/", "组队大厅的服务器 squad.evotracker.cn（Cloudflare Worker + D1，还没部署）：squad.js 建车、上车 / 申请、发车、"

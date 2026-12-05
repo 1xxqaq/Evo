@@ -1,0 +1,12 @@
+{# 游戏设置方案「应用到游戏」的确认：列出要改的几项（tools_apex_config.js 填），点"确认应用"才写。Steam 启动项只读，不用它 #}
+<dialog class="dialog" id="apex-config-dialog" aria-labelledby="apex-config-dialog-title" aria-describedby="apex-config-dialog-desc">
+  <form method="dialog">
+    <h2 id="apex-config-dialog-title">应用到 Apex 游戏设置</h2>
+    <p class="dialog-desc" id="apex-config-dialog-desc">请先退出 Apex。Evo 会先备份原配置，再应用以下改动。</p>
+    <ul class="apex-config-diff" id="apex-config-diff"></ul>
+    <div class="dialog-actions">
+      <button class="btn" type="submit" value="cancel" autofocus>取消</button>
+      <button class="btn btn-primary" type="submit" value="allow">确认应用</button>
+    </div>
+  </form>
+</dialog>
